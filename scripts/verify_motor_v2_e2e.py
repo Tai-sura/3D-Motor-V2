@@ -151,7 +151,75 @@ def run_functional_flows(browser, errors, report):
     assert m_xr["xray"] is True and m_xr["sectionActive"] is False
     page.screenshot(path=str(OUT_DIR / "motor_xray.png"))
 
-    # 3b. Exploded-View Zero-Overlap 3D Box3 Audit (6 configurations)
+    # 3b. Option A (8-item V1 pedagogical highlights) + Meshopt GLB check
+    page.evaluate("() => { window.__sim.setPaused(true); window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.setViewMode('cutaway'); window.__sim.setExplode(0); window.__sim.setSimpleTurns(4); window.__sim.setHandMode('both'); window.__sim.setShowEye(true); window.__sim.jumpToAngle(0); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().hasFlemingLeftGlb === true", timeout=20000)
+    page.wait_for_timeout(350)
+    snap_t4 = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    page.screenshot(path=str(OUT_DIR / "v1_dual_hands_4turn_eye.png"))
+
+    page.evaluate("() => window.__sim.setSimpleTurns(1)")
+    page.wait_for_timeout(120)
+    snap_t1 = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    turn_ratio = snap_t4["torque"] / max(abs(snap_t1["torque"]), 1e-12)
+    assert abs(turn_ratio - 4.0) < 1e-4, f"Expected 4x torque ratio for 4-turn vs 1-turn, got {turn_ratio}"
+    page.evaluate("() => window.__sim.setSimpleTurns(4)")
+
+    # 90° insulating gap pink arc + 2D inertia pill + Play dead-spot inertia nudge
+    page.evaluate("() => { window.__sim.setHandMode('left'); window.__sim.setShowEye(false); window.__sim.jumpToAngle(90); }")
+    page.wait_for_timeout(300)
+    banner_90 = page.evaluate("() => document.getElementById('modeBanner').className")
+    assert "status-gap" in banner_90, f"Expected status-gap banner at 90 deg, got: {banner_90}"
+    page.screenshot(path=str(OUT_DIR / "v1_gap_inertia_90.png"))
+    page.click("#btnPlay")
+    page.wait_for_timeout(450)
+    after_nudge = page.evaluate("() => window.__sim.getPhysicsSnapshot().thetaDeg")
+    assert after_nudge > 95.0, f"Expected 90 deg dead-spot play nudge to advance past 95 deg, got {after_nudge}"
+    page.evaluate("() => window.__sim.setPaused(true)")
+
+    # 105° commutated state (cyan status-swap banner)
+    page.evaluate("() => window.__sim.jumpToAngle(105)")
+    page.wait_for_timeout(280)
+    banner_105 = page.evaluate("() => document.getElementById('modeBanner').className")
+    assert "status-swap" in banner_105, f"Expected status-swap banner at 105 deg, got: {banner_105}"
+    page.screenshot(path=str(OUT_DIR / "v1_commutated_105.png"))
+
+    # Direct leads twisting at 180° (red status-err banner + wiresTwisted)
+    page.evaluate("() => { window.__sim.setRingType('direct'); window.__sim.jumpToAngle(180); }")
+    page.wait_for_timeout(300)
+    banner_180 = page.evaluate("() => document.getElementById('modeBanner').className")
+    snap_180 = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    assert "status-err" in banner_180, f"Expected status-err banner for direct twisted wires, got: {banner_180}"
+    assert snap_180.get("wiresTwisted") is True, f"Expected wiresTwisted=true at 180 deg direct, got: {snap_180}"
+    page.screenshot(path=str(OUT_DIR / "v1_direct_twisted.png"))
+
+    # Part Picker dropdown + Study Drawer (12-row bilingual glossary) + Eco Mode roundtrip
+    page.evaluate("() => { window.__sim.setRingType('commutator'); window.__sim.jumpToAngle(30); }")
+    page.select_option("#partPicker", "commutatorRig")
+    page.wait_for_timeout(150)
+    assert "換向器" in page.inner_text("#partInspectorBody")
+    page.click("#studyDrawerSummary")
+    page.wait_for_timeout(200)
+    glossary_rows = page.evaluate("() => document.querySelectorAll('#studyDrawer .glossary-tbl tbody tr').length")
+    assert glossary_rows >= 12, f"Expected >= 12 glossary rows in study drawer, got {glossary_rows}"
+    page.locator("#studyDrawer").scroll_into_view_if_needed()
+    page.wait_for_timeout(150)
+    page.screenshot(path=str(OUT_DIR / "v1_study_drawer.png"))
+    page.click("#studyDrawerSummary")
+    page.wait_for_timeout(100)
+
+    page.click("#btnTogEco")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => window.__sim.getState().pres.ecoMode") is True
+    assert page.get_attribute("#btnTogEco", "aria-pressed") == "true"
+    page.click("#btnTogEco")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => window.__sim.getState().pres.ecoMode") is False
+
+    # Restore S3 defaults before explode audits
+    page.evaluate("() => { window.__sim.setRingType('commutator'); window.__sim.setShowEye(false); window.__sim.setHandMode('left'); window.__sim.setSimpleTurns(4); }")
+
+    # 3c. Exploded-View Zero-Overlap 3D Box3 Audit (6 configurations)
     explode_configs = [
         ("s3_practical_100", 3, "practical", "commutator", 1.0, 35, "explode_s3_practical.png"),
         ("s3_practical_85", 3, "practical", "commutator", 0.85, 90, None),
@@ -273,9 +341,18 @@ def run_functional_flows(browser, errors, report):
 
     # 10. Scene metrics check (lazy fleming-left GLB loaded after S3!)
     sm = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert sm["hasFlemingLeftGlb"] is True, f"Expected fleming-left.glb loaded via MeshoptDecoder, got: {sm}"
     report["flows"] = {
         "rule31Clean": True,
         "allStationsAndPresets": True,
+        "optionAFeatures": {
+            "hasFlemingLeftGlb": sm["hasFlemingLeftGlb"],
+            "turnRatio4vs1": round(turn_ratio, 4),
+            "afterGapNudgeDeg": round(after_nudge, 2),
+            "directTwisted": True,
+            "glossaryRows": glossary_rows,
+            "ecoModeRoundtrip": True,
+        },
         "explodeCutawayXrayRoundtrip": True,
         "explodeOverlaps": explode_audits,
         "langTogglePreserved": True,

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadFlemingLeftHandTemplate, FlemingLeftHandRig } from './flemingHand.js';
 import { Exploder, Xray, Section, Labels, Picker } from './explodeKit.js';
 import {
   createLaminationMaps,
@@ -335,6 +335,7 @@ export class EmSceneEngine {
     });
     key.shadow.bias = -0.0005;
     key.shadow.radius = 3;
+    this.keyLight = key;
     this.scene.add(key);
 
     const rim = new THREE.DirectionalLight(0x7dd3fc, 0.95);
@@ -373,6 +374,7 @@ export class EmSceneEngine {
       decalS: createPoleDecal('S', '#2563eb'),
       odot: createBadgeTexture('odot', '#111827', '#f59e0b', '#f59e0b'),
       otimes: createBadgeTexture('otimes', '#111827', '#f59e0b', '#f59e0b'),
+      open: createBadgeTexture('open', '#1e293b', '#94a3b8', '#64748b'),
     };
 
     // Scene roots for each station
@@ -391,9 +393,12 @@ export class EmSceneEngine {
       },
     });
 
-    // Lazy-loaded Fleming Left-Hand GLB (717 KB)
+    // Lazy-loaded Meshopt Fleming Left-Hand GLB (717 KB)
     this.flemingLeftGlb = null;
     this.flemingLoading = false;
+    this.flemingLeftA = null;
+    this.flemingLeftB = null;
+    this.flemingLeftS2 = null;
 
     // Build all stages
     this._buildS1Stage();
@@ -402,7 +407,8 @@ export class EmSceneEngine {
     this._buildS5Stage();
 
     // Independent animation clocks
-    this.pulseTime = 0; // Decoupled directional current/flux pulse clock
+    this.pulseTime = 0; // Decoupled directional flux/motion clock (pauses when paused)
+    this.flowTime = 0; // Independent conventional-current flow clock (animates even while paused!)
     this.lastRenderMs = performance.now();
     this.activeStation = 3;
     this.currentLang = 'zh';
@@ -416,6 +422,13 @@ export class EmSceneEngine {
     canvas.addEventListener('webglcontextrestored', () => {
       this._contextLost = false;
     });
+  }
+
+  setEcoMode(on) {
+    const eco = Boolean(on);
+    this.renderer.shadowMap.enabled = !eco;
+    if (this.keyLight) this.keyLight.castShadow = !eco;
+    this.renderer.setPixelRatio(eco ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   }
 
   resize(width, height) {
@@ -449,33 +462,30 @@ export class EmSceneEngine {
   ensureFlemingLeftLoaded() {
     if (this.flemingLeftGlb || this.flemingLoading) return;
     this.flemingLoading = true;
-    const loader = new GLTFLoader();
-    loader.load(
-      './assets/models/fleming-left.glb',
-      (gltf) => {
-        const model = gltf.scene;
-        const box = new THREE.Box3().setFromObject(model);
-        const size = box.getSize(new THREE.Vector3());
-        const center = box.getCenter(new THREE.Vector3());
-        const maxDim = Math.max(size.x, size.y, size.z) || 1;
-        model.position.sub(center);
-        const wrap = new THREE.Group();
-        wrap.add(model);
-        wrap.scale.setScalar(0.68 / maxDim);
-        this.flemingLeftGlb = wrap;
-        if (this.machine.flemingLeftSlot) {
-          this.machine.flemingLeftSlot.add(wrap.clone(true));
+    loadFlemingLeftHandTemplate('./assets/models/fleming-left.glb')
+      .then((tpl) => {
+        this.flemingLeftGlb = tpl;
+        if (this.machine.flemingLeftSlotA && !this.flemingLeftA) {
+          this.flemingLeftA = new FlemingLeftHandRig(tpl);
+          this.flemingLeftA.group.scale.setScalar(0.52);
+          this.machine.flemingLeftSlotA.add(this.flemingLeftA.group);
         }
-        if (this.s2.flemingLeftSlot) {
-          this.s2.flemingLeftSlot.add(wrap.clone(true));
+        if (this.machine.flemingLeftSlotB && !this.flemingLeftB) {
+          this.flemingLeftB = new FlemingLeftHandRig(tpl);
+          this.flemingLeftB.group.scale.setScalar(0.52);
+          this.machine.flemingLeftSlotB.add(this.flemingLeftB.group);
+        }
+        if (this.s2.flemingLeftSlot && !this.flemingLeftS2) {
+          this.flemingLeftS2 = new FlemingLeftHandRig(tpl);
+          this.flemingLeftS2.group.scale.setScalar(0.68);
+          this.s2.flemingLeftSlot.add(this.flemingLeftS2.group);
         }
         this.flemingLoading = false;
-      },
-      undefined,
-      () => {
+      })
+      .catch((err) => {
+        console.warn('Failed to load fleming-left.glb:', err);
         this.flemingLoading = false;
-      }
-    );
+      });
   }
 
   // -------------------------------------------------------------------------
@@ -1107,14 +1117,36 @@ export class EmSceneEngine {
 
     const simpleCoil1 = new THREE.Group();
     simpleCoil1.add(buildRectHalfCoil(-1, coilMatA, 0.45, 0.88), buildRectHalfCoil(1, coilMatB, 0.45, 0.88));
-    // Front current badges anchored on coil sides (depthTest true so Exterior housing occludes them!)
+
+    // 4-turn bundled simple coil (strictly inside simpleCoil1 Box3 so zero explode regressions)
+    const simpleCoil4 = new THREE.Group();
+    const turnOffsets = [-0.052, -0.017, 0.017, 0.052];
+    turnOffsets.forEach((off, idx) => {
+      const xOff = 0.44 + off * 0.5;
+      const yOff = (idx - 1.5) * 0.022;
+      const zOff = (idx - 1.5) * 0.02;
+      const zFront = 0.28 + zOff;
+      const zBack = -0.56 - zOff;
+      const buildTurnHalf = (sideSign, mat) => {
+        const pts = [
+          new THREE.Vector3(sideSign * 0.16, yOff, zFront + 0.12),
+          new THREE.Vector3(sideSign * xOff, yOff, zFront),
+          new THREE.Vector3(sideSign * xOff, yOff, zBack),
+          new THREE.Vector3(0, yOff, zBack - 0.08),
+        ];
+        return makeMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 32, 0.022, 10, false), mat);
+      };
+      simpleCoil4.add(buildTurnHalf(-1, coilMatA), buildTurnHalf(1, coilMatB));
+    });
+
+    // Front current badges anchored on coilSpin so both 1-turn and 4-turn simple builds show live odot/otimes/open
     const badgeA = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.odot, depthTest: true }));
     badgeA.scale.set(0.22, 0.22, 1);
     badgeA.position.set(-0.45, 0, 0.39);
     const badgeB = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.otimes, depthTest: true }));
     badgeB.scale.set(0.22, 0.22, 1);
     badgeB.position.set(0.45, 0, 0.39);
-    simpleCoil1.add(badgeA, badgeB);
+    coilSpin.add(badgeA, badgeB);
 
     const multiCoilDrum = new THREE.Group();
     for (let k = 0; k < 6; k++) {
@@ -1147,7 +1179,7 @@ export class EmSceneEngine {
       coilSpin.add(b);
       currentBeads.push(b);
     }
-    coilSpin.add(simpleCoil1, multiCoilDrum);
+    coilSpin.add(simpleCoil1, simpleCoil4, multiCoilDrum);
 
     // 8. COMMUTATOR / SLIP RINGS (Hot-Swappable!)
     const commutatorRig = makePart('commutatorRig', { stage: 1, explode: [0, 0, 2.92] });
@@ -1156,15 +1188,17 @@ export class EmSceneEngine {
     const micaMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85, metalness: 0.05 });
     const copperCommA = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.9, roughness: 0.24 });
     const copperCommB = new THREE.MeshStandardMaterial({ color: 0xb45309, metalness: 0.9, roughness: 0.26 });
+    const redRingMat = new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.45, roughness: 0.28 });
+    const blueRingMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.45, roughness: 0.28 });
     const brassRingMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.92, roughness: 0.22 });
 
-    // Split-ring (2 half-cylinders with visible dark mica gap at 90/270 deg)
+    // Split-ring (Red half = Side A, Blue half = Side B, visible dark mica gap at 90/270 deg)
     const splitRing2 = new THREE.Group();
     const coreHub = makeMesh(new THREE.CylinderGeometry(0.195, 0.195, 0.29, 28).rotateX(Math.PI / 2), micaMat);
     coreHub.position.z = 0.6;
-    const halfLeft = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, Math.PI * 0.54, Math.PI * 0.92, copperCommA);
+    const halfLeft = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, Math.PI * 0.54, Math.PI * 0.92, redRingMat);
     halfLeft.position.z = 0.6;
-    const halfRight = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, -Math.PI * 0.46, Math.PI * 0.92, copperCommB);
+    const halfRight = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, -Math.PI * 0.46, Math.PI * 0.92, blueRingMat);
     halfRight.position.z = 0.6;
     splitRing2.add(coreHub, halfLeft, halfRight);
 
@@ -1197,6 +1231,7 @@ export class EmSceneEngine {
     const carbonMat = new THREE.MeshStandardMaterial({ map: this.tex.carbon, roughness: 0.88, metalness: 0.08 });
     const wireMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.55 });
     const wireMatNeg = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.55 });
+    const leadMatOpen = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.65 });
 
     const brushLeft = new THREE.Group();
     const brushRight = new THREE.Group();
@@ -1236,15 +1271,25 @@ export class EmSceneEngine {
     // 10. EXTERNAL COUPLING (stage 0 so frontShield never passes through it mid-animation!)
     const externalCoupling = makePart('externalCoupling', { stage: 0, explode: [0, 0, 3.74] });
     const motorPack = new THREE.Group();
-    const packBody = makeMesh(new RoundedBoxGeometry(1.12, 0.44, 0.56, 2, 0.04), mkCastMat(0x1e293b));
-    packBody.position.set(0, -0.88, 1.56);
+    const packBody = makeMesh(new RoundedBoxGeometry(1.12, 0.44, 0.50, 2, 0.04), mkCastMat(0x1e293b));
+    packBody.position.set(0, -0.88, 1.54);
     const termP = makeMesh(new THREE.CylinderGeometry(0.055, 0.055, 0.08, 16), wireMat);
-    termP.position.set(-0.34, -0.64, 1.48);
+    termP.position.set(0.34, -0.64, 1.48);
     const termN = makeMesh(new THREE.CylinderGeometry(0.055, 0.055, 0.08, 16), wireMatNeg);
-    termN.position.set(0.34, -0.64, 1.48);
+    termN.position.set(-0.34, -0.64, 1.48);
     const switchArm = makeMesh(new RoundedBoxGeometry(0.18, 0.05, 0.06, 2, 0.01), brassMat);
     switchArm.position.set(0, -0.64, 1.62);
-    motorPack.add(packBody, termP, termN, switchArm);
+
+    // Standard 3D DC Battery cell symbol mounted on front face of motorPack (stays inside z<=1.84 Box3!)
+    const batterySymbol = new THREE.Group();
+    batterySymbol.position.set(0, -0.88, 1.81);
+    const batLong = makeMesh(new RoundedBoxGeometry(0.045, 0.30, 0.045, 2, 0.008), new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.2 }), { cast: false });
+    batLong.position.x = 0.11;
+    const batShort = makeMesh(new RoundedBoxGeometry(0.075, 0.16, 0.045, 2, 0.008), new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.42, metalness: 0.3 }), { cast: false });
+    batShort.position.x = -0.11;
+    const batBar = makeMesh(new THREE.BoxGeometry(0.16, 0.03, 0.025), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }), { cast: false });
+    batterySymbol.add(batLong, batShort, batBar);
+    motorPack.add(packBody, termP, termN, switchArm, batterySymbol);
 
     const genLoad = new THREE.Group();
     const bulbSocket = makeMesh(new THREE.CylinderGeometry(0.12, 0.14, 0.2, 20), brassMat);
@@ -1280,7 +1325,46 @@ export class EmSceneEngine {
     genLoad.add(bulbSocket, bulbGlass, filament, crankArm, bulbLight);
     externalCoupling.add(motorPack, genLoad);
 
-    // 11. DYNAMIC 3D VECTOR OVERLAYS (F, v, Fleming Left GLB / Procedural Right Hand)
+    // 10b. NO-COMMUTATOR DYNAMIC TWISTING DIRECT LEADS (mounted on root outside assembly!)
+    const directLeadsGroup = new THREE.Group();
+    const directWireA = makeMesh(new THREE.BufferGeometry(), wireMat, { cast: true });
+    const directWireB = makeMesh(new THREE.BufferGeometry(), wireMatNeg, { cast: true });
+    const jointGeo = new THREE.SphereGeometry(0.044, 12, 10);
+    const directJointA = makeMesh(jointGeo, coilMatA, { cast: false });
+    const directJointB = makeMesh(jointGeo, coilMatB, { cast: false });
+    const grommetGeo = new THREE.TorusGeometry(0.036, 0.012, 10, 18);
+    const grommetMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.25 });
+    const grommetL = makeMesh(grommetGeo, grommetMat, { cast: false });
+    grommetL.position.set(-0.30, 0, 1.15);
+    const grommetR = makeMesh(grommetGeo, grommetMat, { cast: false });
+    grommetR.position.set(0.30, 0, 1.15);
+    directLeadsGroup.add(directWireA, directWireB, directJointA, directJointB, grommetL, grommetR);
+    directLeadsGroup.visible = false;
+    root.add(directLeadsGroup);
+    this._lastDirectTheta = NaN;
+
+    // 10c. 3D Stylized Orange Eye Indicator (mounted on root outside assembly)
+    const eyeGroup = new THREE.Group();
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.36 });
+    const scleraMat = new THREE.MeshStandardMaterial({ color: 0xfff7ed, roughness: 0.35 });
+    const irisMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22 });
+    const lid1 = makeMesh(new THREE.CylinderGeometry(0.016, 0.016, 0.28, 10), eyeMat, { cast: false });
+    lid1.rotation.z = Math.PI / 2 - 0.36;
+    lid1.position.set(0, 0.06, 0);
+    const lid2 = makeMesh(new THREE.CylinderGeometry(0.016, 0.016, 0.28, 10), eyeMat, { cast: false });
+    lid2.rotation.z = Math.PI / 2 + 0.36;
+    lid2.position.set(0, -0.06, 0);
+    const eyeball = makeMesh(new THREE.SphereGeometry(0.075, 16, 12), scleraMat, { cast: false });
+    eyeball.position.set(0, 0, -0.025);
+    const iris = makeMesh(new THREE.SphereGeometry(0.042, 12, 10), irisMat, { cast: false });
+    iris.position.set(0, 0, -0.072);
+    eyeGroup.add(lid1, lid2, eyeball, iris);
+    eyeGroup.position.set(0, 0.08, 2.38);
+    eyeGroup.scale.setScalar(1.08);
+    eyeGroup.visible = false;
+    root.add(eyeGroup);
+
+    // 11. DYNAMIC 3D VECTOR OVERLAYS (F, v, Pink Inertia Arc, Dual Fleming Left GLB / Right Hand)
     const vectorRig = new THREE.Group();
     const fArrowA = createVectorArrow(VEC_COLORS.F, 0.036, 0.095, 0.21);
     const fArrowB = createVectorArrow(VEC_COLORS.F, 0.036, 0.095, 0.21);
@@ -1288,11 +1372,29 @@ export class EmSceneEngine {
     const vArrowB = createVectorArrow(VEC_COLORS.v, 0.036, 0.095, 0.21);
     vectorRig.add(fArrowA, fArrowB, vArrowA, vArrowB);
 
-    const flemingLeftSlot = new THREE.Group();
-    flemingLeftSlot.position.set(-0.55, 0.45, 0.4);
+    // Pink curved INERTIA arrow displayed strictly in 90° insulating gap
+    const inertiaGroup = new THREE.Group();
+    const inertiaMat = new THREE.MeshStandardMaterial({
+      color: 0xf472b6,
+      emissive: 0xec4899,
+      emissiveIntensity: 0.3,
+      roughness: 0.3,
+    });
+    const arcMesh = makeMesh(new THREE.TorusGeometry(0.32, 0.028, 12, 32, Math.PI * 0.72), inertiaMat, { cast: false });
+    arcMesh.rotation.z = Math.PI * 0.14;
+    const arcTip = makeMesh(new THREE.ConeGeometry(0.076, 0.16, 14), inertiaMat, { cast: false });
+    arcTip.position.set(0.29, 0.136, 0);
+    arcTip.rotation.z = -Math.PI * 0.86;
+    inertiaGroup.add(arcMesh, arcTip);
+    inertiaGroup.position.set(0, 0.76, 0.25);
+    inertiaGroup.visible = false;
+    vectorRig.add(inertiaGroup);
+
+    const flemingLeftSlotA = new THREE.Group();
+    const flemingLeftSlotB = new THREE.Group();
     const flemingRightRig = buildProceduralRightHandRig();
     flemingRightRig.position.set(-0.62, 0.52, 0.4);
-    vectorRig.add(flemingLeftSlot, flemingRightRig);
+    vectorRig.add(flemingLeftSlotA, flemingLeftSlotB, flemingRightRig);
     root.add(vectorRig);
 
     // Exploder, WeakMap Xray, and Section bound strictly to `assembly`
@@ -1338,6 +1440,7 @@ export class EmSceneEngine {
       armatureCoils,
       coilSpin,
       simpleCoil1,
+      simpleCoil4,
       multiCoilDrum,
       badgeA,
       badgeB,
@@ -1353,21 +1456,85 @@ export class EmSceneEngine {
       brushRight,
       leadLeft,
       leadRight,
+      leadMatPos: wireMat,
+      leadMatNeg: wireMatNeg,
+      leadMatOpen,
       externalCoupling,
       motorPack,
+      termP,
+      termN,
+      batterySymbol,
       genLoad,
       switchArm,
       filamentMat,
       bulbLight,
       crankArm,
+      directLeadsGroup,
+      directWireA,
+      directWireB,
+      directJointA,
+      directJointB,
+      eyeGroup,
+      inertiaGroup,
       vectorRig,
       fArrowA,
       fArrowB,
       vArrowA,
       vArrowB,
-      flemingLeftSlot,
+      flemingLeftSlotA,
+      flemingLeftSlotB,
       flemingRightRig,
     };
+  }
+
+  _updateDirectLeads(thetaRad) {
+    const m = this.machine;
+    if (!m || !m.directWireA) return;
+    const tau2 = Math.PI * 2;
+    const normTheta = ((thetaRad % tau2) + tau2) % tau2;
+    const rLead = 0.28;
+    const rEnd = 0.30;
+    const z0 = 0.44;
+    const z1 = 1.15;
+
+    const xA = -rLead * Math.cos(normTheta);
+    const yA = rLead * Math.sin(normTheta);
+    m.directJointA.position.set(xA, yA, z0);
+    m.directJointB.position.set(-xA, -yA, z0);
+
+    const ptsA = [];
+    const ptsB = [];
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const e = u * u * (3 - 2 * u);
+      const z = z0 + (z1 - z0) * u;
+      // Waist bulges outside frontBearing (r=0.26) so both twisting strands stay 100% visible with zero metal clip
+      const r = rLead + (rEnd - rLead) * u + 0.04 * Math.sin(Math.PI * u);
+      const angA = Math.PI - (1 - e) * normTheta;
+      const angB = angA + Math.PI;
+      ptsA.push(new THREE.Vector3(r * Math.cos(angA), r * Math.sin(angA), z));
+      ptsB.push(new THREE.Vector3(r * Math.cos(angB), r * Math.sin(angB), z));
+    }
+
+    ptsA.push(
+      new THREE.Vector3(-0.42, -0.22, 1.24),
+      new THREE.Vector3(-0.44, -0.52, 1.40),
+      new THREE.Vector3(-0.34, -0.64, 1.48)
+    );
+    ptsB.push(
+      new THREE.Vector3(0.42, -0.22, 1.24),
+      new THREE.Vector3(0.44, -0.52, 1.40),
+      new THREE.Vector3(0.34, -0.64, 1.48)
+    );
+
+    const curveA = new THREE.CatmullRomCurve3(ptsA, false, 'centripetal', 0.5);
+    const curveB = new THREE.CatmullRomCurve3(ptsB, false, 'centripetal', 0.5);
+    m.directWireA.geometry.dispose();
+    m.directWireB.geometry.dispose();
+    m.directWireA.geometry = new THREE.TubeGeometry(curveA, 48, 0.021, 10, false);
+    m.directWireB.geometry = new THREE.TubeGeometry(curveB, 48, 0.021, 10, false);
+    this._lastDirectTheta = thetaRad;
   }
 
   // -------------------------------------------------------------------------
@@ -1496,9 +1663,13 @@ export class EmSceneEngine {
     const p = state.pres;
     this.activeStation = state.station;
 
-    // Decoupled directional pulse clock (prevents wagon-wheel reversal at high RPM)
+    // Decoupled directional motion clock vs always-alive conventional-current flow clock
+    const clampedDt = Math.min(dtSec, 0.05);
     if (!p.paused) {
-      this.pulseTime += Math.min(dtSec, 0.05) * (p.speed || 1);
+      this.pulseTime += clampedDt * (p.speed || 1);
+    }
+    if (p.animateCurrent !== false) {
+      this.flowTime += clampedDt * (p.paused ? 0.65 : p.speed || 1);
     }
 
     // Station visibility
@@ -1517,11 +1688,11 @@ export class EmSceneEngine {
     } else if (state.station === 1) {
       this.picker.setParts([]);
       this.labels.setEnabled(false);
-      this._syncS1(s);
+      this._syncS1(s, p);
     } else if (state.station === 2) {
       this.picker.setParts([]);
       this.labels.setEnabled(false);
-      this._syncS2(s);
+      this._syncS2(s, p);
     } else if (state.station === 5) {
       this.picker.setParts([]);
       this.labels.setEnabled(false);
@@ -1543,7 +1714,7 @@ export class EmSceneEngine {
     this.labels.update();
   }
 
-  _syncS1(s) {
+  _syncS1(s, p) {
     const o = this.s1;
     o.straight.visible = s.s1Mode === 'wire';
     o.coilGrp.visible = s.s1Mode === 'coil';
@@ -1552,6 +1723,7 @@ export class EmSceneEngine {
     const I = s.s1Current;
     const sign = I >= 0 ? 1 : -1;
     const spd = Math.min(2.2, Math.abs(I) * 0.18 + 0.25);
+    const animFlow = !p || p.animateCurrent !== false;
 
     if (s.s1Mode === 'wire') {
       const res = computeStraightWireB({ I, r: s.s1Radius });
@@ -1570,8 +1742,8 @@ export class EmSceneEngine {
         rg.scale.set(1, 1, sign);
       });
       o.straightBeads.forEach((b, i) => {
-        b.visible = Math.abs(I) > 0.05;
-        const u = ((this.pulseTime * spd * 0.35 + i / o.straightBeads.length) % 1 + 1) % 1;
+        b.visible = Math.abs(I) > 0.05 && animFlow;
+        const u = ((this.flowTime * spd * 0.35 + i / o.straightBeads.length) % 1 + 1) % 1;
         b.position.set(0, sign * (u * 2.8 - 1.4), 0);
       });
       o.gripCue.rotation.z = sign > 0 ? 0 : Math.PI;
@@ -1580,8 +1752,8 @@ export class EmSceneEngine {
       o.coilAxisArrow.rotation.x = sign > 0 ? Math.PI / 2 : -Math.PI / 2;
       o.coilAxisArrow.visible = Math.abs(I) > 0.05;
       o.coilBeads.forEach((b, i) => {
-        b.visible = Math.abs(I) > 0.05;
-        const a = (this.pulseTime * spd * sign + (i / o.coilBeads.length) * Math.PI * 2);
+        b.visible = Math.abs(I) > 0.05 && animFlow;
+        const a = (this.flowTime * spd * sign + (i / o.coilBeads.length) * Math.PI * 2);
         b.position.set(Math.cos(a) * 0.85, Math.sin(a) * 0.85, 0);
       });
     } else {
@@ -1596,15 +1768,16 @@ export class EmSceneEngine {
       o.solFieldGroup.visible = res.polarity !== 'none';
       o.solFieldGroup.rotation.y = sign > 0 ? 0 : Math.PI;
       o.solBeads.forEach((b, i) => {
-        b.visible = Math.abs(I) > 0.05;
-        const t = ((this.pulseTime * spd * 0.18 * sign + i / o.solBeads.length) % 1 + 1) % 1;
+        b.visible = Math.abs(I) > 0.05 && animFlow;
+        const t = ((this.flowTime * spd * 0.18 * sign + i / o.solBeads.length) % 1 + 1) % 1;
         b.position.copy(o.solCurve.getPoint(t));
       });
     }
   }
 
-  _syncS2(s) {
+  _syncS2(s, p) {
     const o = this.s2;
+    const animFlow = !p || p.animateCurrent !== false;
     o.single.visible = s.s2Mode === 'wire';
     o.parallel.visible = s.s2Mode === 'parallel';
     o.charge.visible = s.s2Mode === 'charge';
@@ -1617,9 +1790,21 @@ export class EmSceneEngine {
       o.forceArrow.rotation.z = s.s2Current >= 0 ? 0 : Math.PI;
       o.forceArrow.setLength(0.28 + 0.72 * sinT * (Math.abs(s.s2Current) / 8));
       const sign = s.s2Current >= 0 ? 1 : -1;
+      if (this.flemingLeftS2) {
+        const showH = Boolean(!p || p.showHand) && sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
+        this.flemingLeftS2.group.visible = showH;
+        if (showH) {
+          this.flemingLeftS2.orientTo(
+            new THREE.Vector3(1, 0, 0),
+            new THREE.Vector3(0, 0, sign),
+            new THREE.Vector3(0, sign, 0)
+          );
+          this.flemingLeftS2.setVectorsVisible({ B: true, F: true, I: true });
+        }
+      }
       o.sBeads.forEach((b, i) => {
-        b.visible = Math.abs(s.s2Current) > 0.05;
-        const u = ((this.pulseTime * 0.45 * sign + i / o.sBeads.length) % 1 + 1) % 1;
+        b.visible = Math.abs(s.s2Current) > 0.05 && animFlow;
+        const u = ((this.flowTime * 0.45 * sign + i / o.sBeads.length) % 1 + 1) % 1;
         b.position.set(0, 0, u * 1.9 - 0.95);
       });
     } else if (s.s2Mode === 'parallel') {
@@ -1649,13 +1834,13 @@ export class EmSceneEngine {
       const s1Sign = s.s2Current >= 0 ? 1 : -1;
       const s2Sign = s.s2SameDir ? s1Sign : -s1Sign;
       o.pBeads1.forEach((b, i) => {
-        b.visible = Math.abs(s.s2Current) > 0.05;
-        const u = ((this.pulseTime * 0.4 * s1Sign + i / o.pBeads1.length) % 1 + 1) % 1;
+        b.visible = Math.abs(s.s2Current) > 0.05 && animFlow;
+        const u = ((this.flowTime * 0.4 * s1Sign + i / o.pBeads1.length) % 1 + 1) % 1;
         b.position.set(-half, u * 2.6 - 1.3, 0);
       });
       o.pBeads2.forEach((b, i) => {
-        b.visible = Math.abs(s.s2Current2) > 0.05;
-        const u = ((this.pulseTime * 0.4 * s2Sign + i / o.pBeads2.length) % 1 + 1) % 1;
+        b.visible = Math.abs(s.s2Current2) > 0.05 && animFlow;
+        const u = ((this.flowTime * 0.4 * s2Sign + i / o.pBeads2.length) % 1 + 1) % 1;
         b.position.set(half, u * 2.6 - 1.3, 0);
       });
     } else {
@@ -1718,19 +1903,24 @@ export class EmSceneEngine {
     m.radialField.visible = isPractical && (isGen || s.magnetEnabled);
     m.fieldGroup.visible = p.showBField && (isGen || s.magnetEnabled) && showOverlays;
     m.lamCoreMesh.visible = s.softIronCore;
-    m.simpleCoil1.visible = !isPractical;
+    m.simpleCoil1.visible = !isPractical && s.simpleTurns !== 4;
+    m.simpleCoil4.visible = !isPractical && s.simpleTurns === 4;
     m.multiCoilDrum.visible = isPractical;
 
     const ringType = isGen ? s.genRingType : s.motorRingType;
+    const isDirect = !isGen && ringType === 'direct' && state.station !== 0;
     m.slipRings.visible = ringType === 'slip';
     m.splitRing2.visible = ringType === 'commutator' && !isPractical;
     m.multiComm.visible = ringType === 'commutator' && isPractical;
 
+    // Hide carbon brushes when direct leads bypass commutator
+    m.brushLeft.visible = !isDirect;
+    m.brushRight.visible = !isDirect;
     // Offset carbon brushes axially onto separate slip rings (sr1 @ 0.52, sr2 @ 0.68) to prevent short-circuit!
     m.brushLeft.position.z = ringType === 'slip' ? -0.08 : 0;
     m.brushRight.position.z = ringType === 'slip' ? 0.08 : 0;
-    m.leadLeft.visible = explodeT <= 0.12;
-    m.leadRight.visible = explodeT <= 0.12;
+    m.leadLeft.visible = !isDirect && explodeT <= 0.12;
+    m.leadRight.visible = !isDirect && explodeT <= 0.12;
 
     // External polarity visuals
     m.nFlat.material.color.setHex(s.polesSwapped ? VEC_COLORS.S : VEC_COLORS.N);
@@ -1747,6 +1937,9 @@ export class EmSceneEngine {
     m.motorPack.visible = !isGen && state.station !== 0;
     m.genLoad.visible = isGen;
     m.switchArm.rotation.z = s.circuitClosed ? 0 : 0.48;
+    m.batterySymbol.rotation.y = s.batteryReversed ? Math.PI : 0;
+    m.termP.material = s.batteryReversed ? m.leadMatNeg : m.leadMatPos;
+    m.termN.material = s.batteryReversed ? m.leadMatPos : m.leadMatNeg;
 
     // Rotation convention: CW from +Z => rotation.z = -thetaRad
     const theta = s.thetaRad;
@@ -1756,13 +1949,30 @@ export class EmSceneEngine {
     m.fanSpin.rotation.z = -theta;
     m.crankArm.rotation.z = -theta;
 
+    // 3D Orange Eye front marker
+    m.eyeGroup.visible = (state.station === 3 || state.station === 4) && Boolean(p.showEye) && showOverlays;
+
+    // Direct twisting flexible leads (S3 ringType === 'direct')
+    m.directLeadsGroup.visible = isDirect && explodeT <= 0.12;
+    if (isDirect) {
+      if (!Number.isFinite(this._lastDirectTheta) || Math.abs(theta - this._lastDirectTheta) > 1e-4) {
+        this._updateDirectLeads(theta);
+      }
+      const dOpen = !s.circuitClosed;
+      m.directWireB.material = dOpen ? m.leadMatOpen : (s.batteryReversed ? m.leadMatNeg : m.leadMatPos);
+      m.directWireA.material = dOpen ? m.leadMatOpen : (s.batteryReversed ? m.leadMatPos : m.leadMatNeg);
+    }
+
     // Compute exact SSOT physics state
     if (isGen) {
+      m.inertiaGroup.visible = false;
+      m.leadLeft.material = s.genLoadConnected ? m.leadMatPos : m.leadMatOpen;
+      m.leadRight.material = s.genLoadConnected ? m.leadMatNeg : m.leadMatOpen;
       const gs = computeGeneratorState({
         thetaRad: theta,
         omegaRadS: s.genOmega,
         B: s.fieldB,
-        N: isPractical ? 60 : 20,
+        N: isPractical ? 60 : s.simpleTurns * 5,
         ringType: s.genRingType,
         poleType: isPractical ? 'curved' : 'flat',
         coilCount: isPractical ? 6 : 1,
@@ -1775,15 +1985,15 @@ export class EmSceneEngine {
       m.filamentMat.emissiveIntensity = s.genLoadConnected ? 0.15 + pNorm * 2.4 : 0.02;
       m.bulbLight.intensity = s.genLoadConnected ? pNorm * 1.4 : 0;
 
-      // Badges & current beads (decoupled pulseTime; hidden on open circuit or exploded view!)
+      // Badges (open dashed when open-circuit!) & always-alive current beads
       const iDir = s.genLoadConnected ? gs.iA_sign : 0;
-      m.badgeA.visible = showOverlays && p.showVectors && iDir !== 0 && !isPractical;
-      m.badgeB.visible = showOverlays && p.showVectors && iDir !== 0 && !isPractical;
-      m.badgeA.material.map = iDir > 0 ? this.tex.odot : this.tex.otimes;
-      m.badgeB.material.map = iDir > 0 ? this.tex.otimes : this.tex.odot;
+      m.badgeA.visible = showOverlays && p.showVectors && !isPractical;
+      m.badgeB.visible = showOverlays && p.showVectors && !isPractical;
+      m.badgeA.material.map = iDir > 0 ? this.tex.odot : iDir < 0 ? this.tex.otimes : this.tex.open;
+      m.badgeB.material.map = iDir > 0 ? this.tex.otimes : iDir < 0 ? this.tex.odot : this.tex.open;
       m.currentBeads.forEach((b, idx) => {
-        b.visible = showOverlays && iDir !== 0;
-        const t = ((this.pulseTime * 0.8 * Math.sign(iDir) + idx / m.currentBeads.length) % 1 + 1) % 1;
+        b.visible = showOverlays && iDir !== 0 && p.animateCurrent !== false;
+        const t = ((this.flowTime * 0.8 * Math.sign(iDir) + idx / m.currentBeads.length) % 1 + 1) % 1;
         const side = idx < 4 ? -1 : 1;
         b.position.set(side * 0.45, 0, side < 0 ? -0.58 + t * 0.88 : 0.3 - t * 0.88);
       });
@@ -1811,14 +2021,17 @@ export class EmSceneEngine {
       m.fArrowA.visible = showOverlays && p.showVectors && s.genLoadConnected && gs.fLenzA_sign !== 0;
       m.fArrowB.visible = m.fArrowA.visible;
 
-      m.flemingLeftSlot.visible = false;
+      m.flemingLeftSlotA.visible = false;
+      m.flemingLeftSlotB.visible = false;
+      m.flemingRightRig.rotation.y = s.polesSwapped ? Math.PI : 0;
       m.flemingRightRig.visible = showOverlays && p.showHand;
     } else {
+      const effectiveN = isPractical ? 60 : s.simpleTurns;
       const ms = computeMotorState({
         thetaRad: theta,
         B: s.fieldB,
         I: s.motorCurrent,
-        N: isPractical ? 60 : s.motorTurns,
+        N: effectiveN,
         poleType: isPractical ? 'curved' : 'flat',
         ringType: s.motorRingType,
         coilCount: isPractical ? 6 : 1,
@@ -1829,15 +2042,20 @@ export class EmSceneEngine {
         softIronCore: s.softIronCore,
       });
 
+      // Open-circuit grey external wires during insulating gap or switch open
+      const leadsOpen = !s.circuitClosed || ms.allInGap;
+      m.leadRight.material = leadsOpen ? m.leadMatOpen : (s.batteryReversed ? m.leadMatNeg : m.leadMatPos);
+      m.leadLeft.material = leadsOpen ? m.leadMatOpen : (s.batteryReversed ? m.leadMatPos : m.leadMatNeg);
+
       const iDir = ms.iA;
-      m.badgeA.visible = showOverlays && p.showVectors && iDir !== 0 && !isPractical && state.station !== 0;
-      m.badgeB.visible = showOverlays && p.showVectors && iDir !== 0 && !isPractical && state.station !== 0;
-      m.badgeA.material.map = iDir > 0 ? this.tex.odot : this.tex.otimes;
-      m.badgeB.material.map = iDir > 0 ? this.tex.otimes : this.tex.odot;
+      m.badgeA.visible = showOverlays && p.showVectors && !isPractical && state.station !== 0;
+      m.badgeB.visible = showOverlays && p.showVectors && !isPractical && state.station !== 0;
+      m.badgeA.material.map = iDir > 0 ? this.tex.odot : iDir < 0 ? this.tex.otimes : this.tex.open;
+      m.badgeB.material.map = iDir > 0 ? this.tex.otimes : iDir < 0 ? this.tex.odot : this.tex.open;
       const spd = Math.min(2.0, 0.25 + s.motorCurrent * 0.28);
       m.currentBeads.forEach((b, idx) => {
-        b.visible = showOverlays && iDir !== 0;
-        const t = ((this.pulseTime * spd * Math.sign(iDir) + idx / m.currentBeads.length) % 1 + 1) % 1;
+        b.visible = showOverlays && iDir !== 0 && p.animateCurrent !== false;
+        const t = ((this.flowTime * spd * Math.sign(iDir) + idx / m.currentBeads.length) % 1 + 1) % 1;
         const side = idx < 4 ? -1 : 1;
         b.position.set(side * 0.45, 0, side < 0 ? -0.58 + t * 0.88 : 0.3 - t * 0.88);
       });
@@ -1845,11 +2063,16 @@ export class EmSceneEngine {
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
       const rA = 0.45;
-      m.fArrowA.position.set(-rA * cosT, rA * sinT, 0);
-      m.fArrowB.position.set(rA * cosT, -rA * sinT, 0);
+      const xA = -rA * cosT;
+      const yA = rA * sinT;
+      const xB = rA * cosT;
+      const yB = -rA * sinT;
+
+      m.fArrowA.position.set(xA, yA, 0);
+      m.fArrowB.position.set(xB, yB, 0);
       m.fArrowA.rotation.z = ms.fA_sign >= 0 ? 0 : Math.PI;
       m.fArrowB.rotation.z = ms.fA_sign >= 0 ? Math.PI : 0;
-      const fLen = THREE.MathUtils.clamp(0.26 + Math.abs(ms.torque) * 9.5, 0.24, 0.78);
+      const fLen = THREE.MathUtils.clamp(0.26 + Math.abs(ms.torque) * 32.0, 0.24, 0.82);
       m.fArrowA.setLength(fLen);
       m.fArrowB.setLength(fLen);
       m.fArrowA.visible = showOverlays && p.showVectors && ms.fA_sign !== 0 && state.station !== 0;
@@ -1858,11 +2081,59 @@ export class EmSceneEngine {
       m.vArrowA.visible = false;
       m.vArrowB.visible = false;
 
-      if (showOverlays && p.showHand && state.station !== 0) {
+      // Pink curved inertia arrow strictly at 90° insulating gap
+      m.inertiaGroup.visible = state.station === 3 && ms.inGap && showOverlays;
+      m.inertiaGroup.scale.x = s.batteryReversed !== s.polesSwapped ? -1 : 1;
+
+      // Dual realistic Meshopt Fleming Left Hands (Side A / Side B / Both / Off)
+      const handMode = p.handMode || 'left';
+      const canShowHand =
+        showOverlays &&
+        p.showHand &&
+        state.station !== 0 &&
+        handMode !== 'none' &&
+        s.magnetEnabled &&
+        s.circuitClosed &&
+        ms.iA !== 0 &&
+        ms.fA_sign !== 0;
+      if (showOverlays && p.showHand && state.station !== 0 && handMode !== 'none') {
         this.ensureFlemingLeftLoaded();
-        m.flemingLeftSlot.visible = true;
-      } else {
-        m.flemingLeftSlot.visible = false;
+      }
+      const bVec = new THREE.Vector3(s.polesSwapped ? -1 : 1, 0, 0);
+      const showLA = canShowHand && (handMode === 'left' || handMode === 'both');
+      const showLB = canShowHand && (handMode === 'right' || handMode === 'both');
+      m.flemingLeftSlotA.visible = showLA;
+      m.flemingLeftSlotB.visible = showLB;
+      const hRad = 0.60;
+      if (showLA && this.flemingLeftA) {
+        const hxA = THREE.MathUtils.clamp(-hRad * cosT, -0.56, 0.52);
+        const hyA = THREE.MathUtils.clamp(hRad * sinT, -0.46, 0.64);
+        m.flemingLeftSlotA.position.set(hxA, hyA, 1.22);
+        this.flemingLeftA.orientTo(
+          bVec,
+          new THREE.Vector3(0, 0, ms.iA > 0 ? 1 : -1),
+          new THREE.Vector3(0, ms.fA_sign > 0 ? 1 : -1, 0)
+        );
+        this.flemingLeftA.setVectorsVisible({
+          B: p.showBField && s.magnetEnabled,
+          F: p.showVectors,
+          I: s.circuitClosed && ms.iA !== 0,
+        });
+      }
+      if (showLB && this.flemingLeftB) {
+        const hxB = THREE.MathUtils.clamp(hRad * cosT, -0.56, 0.52);
+        const hyB = THREE.MathUtils.clamp(-hRad * sinT, -0.46, 0.64);
+        m.flemingLeftSlotB.position.set(hxB, hyB, 1.22);
+        this.flemingLeftB.orientTo(
+          bVec,
+          new THREE.Vector3(0, 0, ms.iB > 0 ? 1 : -1),
+          new THREE.Vector3(0, ms.fB_sign > 0 ? 1 : -1, 0)
+        );
+        this.flemingLeftB.setVectorsVisible({
+          B: p.showBField && s.magnetEnabled,
+          F: p.showVectors,
+          I: s.circuitClosed && ms.iB !== 0,
+        });
       }
       m.flemingRightRig.visible = false;
     }

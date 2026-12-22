@@ -345,4 +345,30 @@ test('EM-040', 'Generator curved pole mode flags fluxIsApprox true', () => {
   assert.equal(curved.fluxIsApprox, true);
 });
 
-console.log(`\nALL ${passed}/40 EM PHYSICS SSOT TESTS PASSED`);
+test('EM-041', 'Direct leads have no insulating gap at 90 deg and flag twisted wires past 150 deg', () => {
+  const at90 = computeMotorState({ thetaRad: Math.PI / 2, coilCount: 1, ringType: 'direct' });
+  assert.equal(at90.inGap, false);
+  assert.equal(at90.openCircuit, false);
+  const at135 = computeMotorState({ thetaRad: (135 * Math.PI) / 180, coilCount: 1, ringType: 'direct' });
+  assert.ok(at135.torque < 0, 'direct leads reverse torque past 90 deg');
+  assert.equal(at135.wiresTwisted, false);
+  assert.equal(at135.modeNote, 'direct_brake');
+  const at200 = computeMotorState({ thetaRad: (200 * Math.PI) / 180, coilCount: 1, ringType: 'direct' });
+  assert.equal(at200.wiresTwisted, true);
+  assert.equal(at200.modeNote, 'direct_twisted');
+});
+
+test('EM-042', 'Simple coil 4-turn vs 1-turn scales torque by exact 4.0x', () => {
+  const t1 = computeMotorState({ thetaRad: 0, B: 0.25, I: 2, N: 1, poleType: 'flat', coilCount: 1 }).torque;
+  const t4 = computeMotorState({ thetaRad: 0, B: 0.25, I: 2, N: 4, poleType: 'flat', coilCount: 1 }).torque;
+  approx(t4 / t1, 4.0, 1e-12);
+});
+
+test('EM-043', 'Commutator at 105 deg swaps coil current and keeps positive CW torque', () => {
+  const s105 = computeMotorState({ thetaRad: (105 * Math.PI) / 180, coilCount: 1, ringType: 'commutator' });
+  assert.equal(s105.swapped, true);
+  assert.equal(s105.modeNote, 'commutated');
+  assert.ok(s105.torque > 0, 'commutated torque at 105 deg must remain positive CW');
+});
+
+console.log(`\nALL ${passed}/43 EM PHYSICS SSOT TESTS PASSED`);

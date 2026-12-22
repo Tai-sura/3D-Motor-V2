@@ -34,6 +34,7 @@ import {
   PRESETS,
   TOUR_CHAPTERS,
   QUIZ_QUESTIONS,
+  STUDY_CONTENT,
 } from './i18nData.js';
 
 // Camera presets per station
@@ -76,6 +77,7 @@ applyAllowlistedDeepLinks(state);
 const stateStack = new SessionStateStack();
 
 let motorOmega = 0; // dynamic angular speed for S3 motor (rad/s visual integration)
+let gapKickActive = false;
 let tourAutoPlaying = true;
 let tourStartMs = performance.now();
 let tourAudioEl = null; // Stage 4 Audio-Master hook (stays null while silent preview)
@@ -126,7 +128,11 @@ const dom = {
   stationControls: $('stationControls'),
   inspectorBlock: $('inspectorBlock'),
   partTag: $('partTag'),
+  partPicker: $('partPicker'),
   partInspectorBody: $('partInspectorBody'),
+  studyDrawer: $('studyDrawer'),
+  studyDrawerSummary: $('studyDrawerSummary'),
+  studyDrawerBody: $('studyDrawerBody'),
   presetGrid: $('presetGrid'),
   btnPlay: $('btnPlay'),
   playIcon: $('playIcon'),
@@ -137,6 +143,7 @@ const dom = {
   btnTogVectors: $('btnTogVectors'),
   btnTogBField: $('btnTogBField'),
   btnTogHand: $('btnTogHand'),
+  btnTogEco: $('btnTogEco'),
   tourBar: $('tourBar'),
   tourHeading: $('tourHeading'),
   tourTitle: $('tourTitle'),
@@ -226,12 +233,71 @@ function updateStaticCopy() {
   renderStationTabs();
   renderPresetButtons();
   renderStationControls();
+  populatePartPicker();
   renderInspector();
+  renderStudyDrawer();
   refreshEngineLabels();
   updateTransportUI();
   updateTourUI();
   if (state.learn.quizOpen) renderQuiz();
   updateTelemetry();
+}
+
+function populatePartPicker() {
+  if (!dom.partPicker) return;
+  const zh = isZh();
+  dom.partPicker.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = t('partPickerPlaceholder');
+  dom.partPicker.appendChild(placeholder);
+  for (const [id, entry] of Object.entries(PART_INFO)) {
+    const info = zh ? entry.zh : entry.en;
+    const opt = document.createElement('option');
+    opt.value = id;
+    opt.textContent = info.name;
+    dom.partPicker.appendChild(opt);
+  }
+  dom.partPicker.value = state.learn.selectedPart || '';
+}
+
+function renderStudyDrawer() {
+  if (!dom.studyDrawerBody) return;
+  const zh = isZh();
+  const data = STUDY_CONTENT[zh ? 'zh' : 'en'];
+  const eq = data.eqByStation[state.station] || data.eqByStation[0];
+  const steps = data.stepsByStation[state.station] || data.stepsByStation[0];
+  let condText = zh ? '公式適用於目前設定。' : 'Equations valid under current settings.';
+  let condWarn = false;
+  if (state.station === 3) {
+    if (!state.sci.circuitClosed) {
+      condText = zh ? '⚠ 開關斷開：I = 0，τ = 0（暫停驅動）' : '⚠ Switch open: I = 0, τ = 0';
+      condWarn = true;
+    } else if (!state.sci.magnetEnabled) {
+      condText = zh ? '⚠ 磁場 B = 0：無磁力與力矩' : '⚠ Field B = 0: zero force & torque';
+      condWarn = true;
+    } else if (state.sci.motorRingType === 'direct') {
+      condText = zh ? '⚠ 無換向器：過 90° 力矩反向且導線扭絞' : '⚠ No commutator: torque reverses past 90°';
+      condWarn = true;
+    } else if (state.sci.motorRingType === 'slip') {
+      condText = zh ? '⚠ 雙滑環：過 90° 力矩反向震盪' : '⚠ Slip rings: torque reverses past 90°';
+      condWarn = true;
+    }
+  } else if (state.station === 4 && !state.sci.genLoadConnected) {
+    condText = zh ? '開路：感生電動勢 ε 存在，但 I_ind = 0、楞次阻力 = 0。' : 'Open circuit: ε present, I_ind = 0, Lenz drag = 0.';
+  }
+  const rowsHtml = data.glossaryRows
+    .map(([z, e, d]) => `<tr><td>${z}</td><td>${e}</td><td>${d}</td></tr>`)
+    .join('');
+  dom.studyDrawerBody.innerHTML = `
+    <div class="study-eq">${eq}</div>
+    <div class="study-cond${condWarn ? ' warn' : ''}">${condText}</div>
+    <ol class="study-steps">${steps.map((s) => `<li>${s}</li>`).join('')}</ol>
+    <table class="glossary-tbl">
+      <thead><tr>${data.glossaryHead.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  `;
 }
 
 function renderStationTabs() {
@@ -286,6 +352,7 @@ function renderInspector() {
   if (!show) return;
 
   const pid = state.learn.selectedPart;
+  if (dom.partPicker) dom.partPicker.value = pid && PART_INFO[pid] ? pid : '';
   if (!pid || !PART_INFO[pid]) {
     dom.partTag.classList.add('hidden');
     dom.partInspectorBody.innerHTML = `<p style="color:var(--muted)">${t('partEmpty')}</p>`;
@@ -558,29 +625,58 @@ function renderStationControls() {
           s.machineBuild = v;
           if (v === 'practical') s.softIronCore = true;
           renderStationControls();
+          renderStudyDrawer();
           updateTelemetry();
         },
         'active-cyan'
       )
     );
-    // Ring type
+    // 1-Turn vs 4-Turn bundled simple coil
+    if (s.machineBuild !== 'practical') {
+      grp.appendChild(
+        mkSegGroup(
+          zh ? '線圈匝數（簡易版）' : 'Simple Coil Turns',
+          [
+            { value: 1, label: t('turns1') },
+            { value: 4, label: t('turns4') },
+          ],
+          s.simpleTurns === 4 ? 4 : 1,
+          (v) => {
+            s.simpleTurns = v === 4 ? 4 : 1;
+            renderStationControls();
+            updateTelemetry();
+          },
+          'active-cyan'
+        )
+      );
+    }
+    // Ring type (S3 includes No Commutator direct twisting leads!)
+    const ringOpts = isGen
+      ? [
+          { value: 'commutator', label: t('ringComm') },
+          { value: 'slip', label: t('ringSlip') },
+        ]
+      : [
+          { value: 'direct', label: t('ringDirect') },
+          { value: 'commutator', label: t('ringComm') },
+          { value: 'slip', label: t('ringSlip') },
+        ];
     grp.appendChild(
       mkSegGroup(
         zh ? '換向部件' : 'Ring Assembly',
-        [
-          { value: 'commutator', label: t('ringComm') },
-          { value: 'slip', label: t('ringSlip') },
-        ],
+        ringOpts,
         isGen ? s.genRingType : s.motorRingType,
         (v) => {
           if (isGen) s.genRingType = v;
           else s.motorRingType = v;
           renderStationControls();
+          renderStudyDrawer();
           updateTelemetry();
         }
       )
     );
-    // Angle scrub slider (useful in paused inspection)
+    // Angle scrub slider + 4 exam keyframe shortcuts
+    const curDegRounded = Math.round(((normalizeAngleRad(s.thetaRad) * 180) / Math.PI)) % 360;
     grp.appendChild(
       mkSlider(
         zh ? '轉子角度 θ' : 'Coil Angle θ',
@@ -588,17 +684,76 @@ function renderStationControls() {
           min: 0,
           max: 360,
           step: 1,
-          value: Math.round(((s.thetaRad * 180) / Math.PI) % 360),
+          value: curDegRounded,
           format: (v) => `${v}°`,
         },
         (v) => {
           s.thetaRad = (v * Math.PI) / 180;
           state.pres.paused = true;
+          motorOmega = 0;
+          gapKickActive = false;
           updateTransportUI();
           updateTelemetry();
         }
       )
     );
+    const kfDefs = isGen
+      ? [
+          { deg: 0, lbl: zh ? '0° |ε|最大' : '0° |ε| Max' },
+          { deg: 45, lbl: '45°' },
+          { deg: 90, lbl: zh ? '90° Φ最大' : '90° Φ Max' },
+          { deg: 180, lbl: zh ? '180° 反向' : '180° Flip' },
+        ]
+      : [
+          { deg: 0, lbl: zh ? '0° τ最大' : '0° τ Max' },
+          { deg: 45, lbl: '45°' },
+          { deg: 90, lbl: zh ? '90° 縫+慣性' : '90° Gap' },
+          { deg: 105, lbl: zh ? '105° 換向' : '105° Swap' },
+        ];
+    const kfRow = document.createElement('div');
+    kfRow.className = 'kf-row';
+    for (const kf of kfDefs) {
+      const kb = document.createElement('button');
+      kb.type = 'button';
+      kb.className = `kf-btn${Math.abs(curDegRounded - kf.deg) <= 2 ? ' active' : ''}`;
+      kb.textContent = kf.lbl;
+      kb.dataset.kfDeg = String(kf.deg);
+      kb.addEventListener('click', () => {
+        s.thetaRad = (kf.deg * Math.PI) / 180;
+        state.pres.paused = true;
+        motorOmega = 0;
+        gapKickActive = false;
+        renderStationControls();
+        updateTransportUI();
+        updateTelemetry();
+      });
+      kfRow.appendChild(kb);
+    }
+    grp.appendChild(kfRow);
+
+    if (!isGen) {
+      // 4-way Fleming Left-Hand comparison mode
+      grp.appendChild(
+        mkSegGroup(
+          zh ? '弗萊明左手示範' : 'Fleming Left-Hand',
+          [
+            { value: 'none', label: t('handNone') },
+            { value: 'left', label: t('handLeft') },
+            { value: 'right', label: t('handRight') },
+            { value: 'both', label: t('handBoth') },
+          ],
+          p.handMode || 'left',
+          (v) => {
+            p.handMode = v;
+            if (v !== 'none') p.showHand = true;
+            renderStationControls();
+            updateTransportUI();
+          },
+          'active-cyan'
+        )
+      );
+    }
+
     grp.appendChild(
       mkSlider(
         zh ? '磁場強度 B' : 'Field Strength B',
@@ -618,12 +773,14 @@ function renderStationControls() {
       const tg = document.createElement('div');
       tg.className = 'toggle-grid';
       tg.append(
-        mkSwitch(s.circuitClosed ? t('switchClosed') : t('switchOpen'), s.circuitClosed, (v) => { s.circuitClosed = v; renderStationControls(); updateTelemetry(); }, !s.circuitClosed),
-        mkSwitch(s.magnetEnabled ? t('magnetOn') : t('magnetOff'), s.magnetEnabled, (v) => { s.magnetEnabled = v; renderStationControls(); updateTelemetry(); }, !s.magnetEnabled),
+        mkSwitch(s.circuitClosed ? t('switchClosed') : t('switchOpen'), s.circuitClosed, (v) => { s.circuitClosed = v; if (!v) motorOmega = 0; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }, !s.circuitClosed),
+        mkSwitch(s.magnetEnabled ? t('magnetOn') : t('magnetOff'), s.magnetEnabled, (v) => { s.magnetEnabled = v; if (!v) motorOmega = 0; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }, !s.magnetEnabled),
         mkSwitch(t('batRev'), s.batteryReversed, (v) => { s.batteryReversed = v; renderStationControls(); updateTelemetry(); }),
         mkSwitch(t('poleSwap'), s.polesSwapped, (v) => { s.polesSwapped = v; renderStationControls(); updateTelemetry(); }),
         mkSwitch(t('ironCore'), s.softIronCore, (v) => { s.softIronCore = v; renderStationControls(); updateTelemetry(); }),
-        mkSwitch(t('backEmf'), s.backEmfEnabled, (v) => { s.backEmfEnabled = v; renderStationControls(); updateTelemetry(); })
+        mkSwitch(t('backEmf'), s.backEmfEnabled, (v) => { s.backEmfEnabled = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(t('showEye'), Boolean(p.showEye), (v) => { p.showEye = v; renderStationControls(); }),
+        mkSwitch(t('flowAnim'), p.animateCurrent !== false, (v) => { p.animateCurrent = v; renderStationControls(); })
       );
       grp.appendChild(tg);
     } else {
@@ -637,9 +794,11 @@ function renderStationControls() {
       const tg = document.createElement('div');
       tg.className = 'toggle-grid';
       tg.append(
-        mkSwitch(s.genLoadConnected ? t('loadOn') : t('loadOff'), s.genLoadConnected, (v) => { s.genLoadConnected = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(s.genLoadConnected ? t('loadOn') : t('loadOff'), s.genLoadConnected, (v) => { s.genLoadConnected = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }),
         mkSwitch(t('poleSwap'), s.polesSwapped, (v) => { s.polesSwapped = v; renderStationControls(); updateTelemetry(); }),
-        mkSwitch(t('ironCore'), s.softIronCore, (v) => { s.softIronCore = v; renderStationControls(); updateTelemetry(); })
+        mkSwitch(t('ironCore'), s.softIronCore, (v) => { s.softIronCore = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(t('showEye'), Boolean(p.showEye), (v) => { p.showEye = v; renderStationControls(); }),
+        mkSwitch(t('flowAnim'), p.animateCurrent !== false, (v) => { p.animateCurrent = v; renderStationControls(); })
       );
       grp.appendChild(tg);
     }
@@ -692,7 +851,7 @@ function renderStationControls() {
 // =========================================================================
 // LIVE TELEMETRY (Strictly from emPhysics.js SSOT at 3 sf)
 // =========================================================================
-function setMetrics(cells, badgeText = '', bannerText = '') {
+function setMetrics(cells, badgeText = '', bannerText = '', bannerClass = '') {
   dom.telemetryGrid.innerHTML = cells
     .map(
       (c) => `
@@ -703,11 +862,9 @@ function setMetrics(cells, badgeText = '', bannerText = '') {
     )
     .join('');
   dom.stageBadge.textContent = badgeText;
+  dom.modeBanner.className = bannerText ? `mode-banner ${bannerClass}` : 'mode-banner hidden';
   if (bannerText) {
     dom.modeBanner.textContent = bannerText;
-    dom.modeBanner.classList.remove('hidden');
-  } else {
-    dom.modeBanner.classList.add('hidden');
   }
 }
 
@@ -729,7 +886,7 @@ function getPhysicsSnapshot() {
       thetaRad: s.thetaRad,
       omegaRadS: s.genOmega,
       B: s.fieldB,
-      N: isPractical ? 60 : 20,
+      N: isPractical ? 60 : (s.simpleTurns || 4) * 5,
       ringType: s.genRingType,
       poleType: isPractical ? 'curved' : 'flat',
       coilCount: isPractical ? 6 : 1,
@@ -749,7 +906,7 @@ function getPhysicsSnapshot() {
     thetaRad: s.thetaRad,
     B: s.fieldB,
     I: s.motorCurrent,
-    N: isPractical ? 60 : s.motorTurns,
+    N: isPractical ? 60 : (s.simpleTurns || 4),
     poleType: isPractical ? 'curved' : 'flat',
     ringType: s.motorRingType,
     coilCount: isPractical ? 6 : 1,
@@ -817,7 +974,8 @@ function updateTelemetry() {
           { k: 'θ', v: `${s.s2AngleDeg}°` },
         ],
         `S2 · F = ${formatAutoPrefix(snap.F, 'N')}`,
-        snap.isParallel ? (zh ? '導線平行磁場線：sin 0° = 0 ⇒ 零磁力。' : 'Parallel to B: sin 0° = 0 ⇒ F = 0 N.') : ''
+        snap.isParallel ? (zh ? '導線平行磁場線：sin 0° = 0 ⇒ 零磁力。' : 'Parallel to B: sin 0° = 0 ⇒ F = 0 N.') : '',
+        snap.isParallel ? 'status-off' : ''
       );
     } else if (s.s2Mode === 'parallel') {
       const label = snap.interaction === 'attract' ? (zh ? '互相吸引' : 'Attract') : snap.interaction === 'repel' ? (zh ? '互相排斥' : 'Repel') : 'F = 0';
@@ -859,7 +1017,8 @@ function updateTelemetry() {
       `S4 · ${s.genRingType === 'slip' ? 'A.C.' : 'D.C.'} · θ=${deg}° · ε=${formatSigFigs(snap.emfOut, 3)} V`,
       s.genLoadConnected
         ? (zh ? '負載燈泡已接通：產生感生電流及反向楞次阻力矩。' : 'Bulb load connected: Lenz braking torque opposes rotation.')
-        : (zh ? '開路空轉：ε 存在但 I_ind = 0、阻力矩 = 0。' : 'Open circuit: ε exists, I_ind = 0, zero Lenz drag.')
+        : (zh ? '開路空轉：ε 存在但 I_ind = 0、阻力矩 = 0。' : 'Open circuit: ε exists, I_ind = 0, zero Lenz drag.'),
+      s.genLoadConnected ? 'status-ok' : 'status-off'
     );
     return;
   }
@@ -878,16 +1037,40 @@ function updateTelemetry() {
     return;
   }
 
-  // S0 / S3 Motor
+  // S0 / S3 Motor — full semantic causal status banner
   const deg = Math.round(snap.thetaDeg);
-  const noteMap = {
-    switch_open: zh ? '開關已斷開：I = 0，零力矩。' : 'Switch open: I = 0, zero torque.',
-    no_field: zh ? '外部磁場 B = 0：零磁力。' : 'Magnetic field off: zero force.',
-    torque_reversed: zh ? '陷阱示範！裝了雙滑環，過 90° 後力矩反向拉回垂直位。' : 'Slip-ring trap! Torque reversed past 90°, stalling coil.',
-    in_gap: zh ? '碳刷正跨過換向器絕緣縫（開路），靠慣性越過 90°。' : 'Brushes crossing insulating gap; inertia carries coil through.',
-    dead_spot: zh ? '90° 垂直死點：力臂為零。' : 'Vertical dead spot (90°): zero torque arm.',
-    oscillating: zh ? '雙滑環模式：即將在 90° 位置來回震盪停止。' : 'Slip-ring mode: oscillates toward 90°.',
-  };
+  const expectedCW = Boolean(s.batteryReversed) === Boolean(s.polesSwapped);
+  let bannerText = '';
+  let bannerCls = '';
+  if (state.station !== 0) {
+    switch (snap.modeNote) {
+      case 'switch_open':
+        bannerText = t('statusSwitchOpen'); bannerCls = 'status-off'; break;
+      case 'no_field':
+        bannerText = t('statusNoB'); bannerCls = 'status-off'; break;
+      case 'direct_twisted':
+        bannerText = t('statusDirectTwisted'); bannerCls = 'status-err'; break;
+      case 'direct_brake':
+        bannerText = t('statusDirectBrake'); bannerCls = 'status-err'; break;
+      case 'direct_oscillating':
+        bannerText = t('statusDirectOsc'); bannerCls = 'status-err'; break;
+      case 'torque_reversed':
+        bannerText = t('statusSlipRev'); bannerCls = 'status-err'; break;
+      case 'oscillating':
+        bannerText = t('statusSlipOsc'); bannerCls = 'status-err'; break;
+      case 'in_gap':
+        bannerText = gapKickActive ? t('statusGapKick') : t('statusGap'); bannerCls = 'status-gap'; break;
+      case 'dead_spot':
+        bannerText = t('statusDeadSpot'); bannerCls = 'status-gap'; break;
+      case 'commutated':
+        bannerText = t('statusCommutated'); bannerCls = 'status-swap'; break;
+      default:
+        bannerText = state.pres.paused
+          ? (expectedCW ? t('statusPauseCW') : t('statusPauseCCW'))
+          : (expectedCW ? t('statusRunCW') : t('statusRunCCW'));
+        bannerCls = 'status-ok';
+    }
+  }
   const cells = [
     { k: 'θ', v: `${deg}°`, cls: 'is-gold' },
     { k: 'τ', v: `${formatSigFigs(snap.torque_mNm, 3)} mN m`, cls: 'is-violet' },
@@ -903,7 +1086,7 @@ function updateTelemetry() {
               {
                 B: s.fieldB,
                 I: s.motorCurrent,
-                N: s.machineBuild === 'practical' ? 60 : s.motorTurns,
+                N: s.machineBuild === 'practical' ? 60 : (s.simpleTurns || 4),
                 poleType: s.machineBuild === 'practical' ? 'curved' : 'flat',
                 ringType: s.motorRingType,
                 coilCount: s.machineBuild === 'practical' ? 6 : 1,
@@ -918,7 +1101,8 @@ function updateTelemetry() {
   setMetrics(
     cells,
     `${state.station === 0 ? 'S0' : 'S3'} · θ=${deg}° · τ=${formatSigFigs(snap.torque_mNm, 3)} mN m`,
-    state.station === 0 ? '' : noteMap[snap.modeNote] || ''
+    bannerText,
+    bannerCls
   );
 }
 
@@ -947,6 +1131,7 @@ function setStation(id) {
   renderPresetButtons();
   renderStationControls();
   renderInspector();
+  renderStudyDrawer();
   refreshEngineLabels();
   updateTelemetry();
 }
@@ -1008,6 +1193,7 @@ function updateTransportUI() {
   syncTog(dom.btnTogVectors, state.pres.showVectors);
   syncTog(dom.btnTogBField, state.pres.showBField);
   syncTog(dom.btnTogHand, state.pres.showHand);
+  if (dom.btnTogEco) syncTog(dom.btnTogEco, Boolean(state.pres.ecoMode));
   dom.btnTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
   dom.btnQuizTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
 }
@@ -1340,10 +1526,48 @@ document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
   b.addEventListener('click', () => setCamPreset(b.dataset.cam));
 });
 
-dom.btnPlay.addEventListener('click', () => {
+function applyGapInertiaNudgeIfNeeded() {
+  if (state.station !== 3) return;
+  const isPractical = state.sci.machineBuild === 'practical';
+  const ms = computeMotorState({
+    thetaRad: state.sci.thetaRad,
+    B: state.sci.fieldB,
+    I: state.sci.motorCurrent,
+    N: isPractical ? 60 : (state.sci.simpleTurns || 4),
+    poleType: isPractical ? 'curved' : 'flat',
+    ringType: state.sci.motorRingType,
+    coilCount: isPractical ? 6 : 1,
+    batteryReversed: state.sci.batteryReversed,
+    polesSwapped: state.sci.polesSwapped,
+    magnetEnabled: state.sci.magnetEnabled,
+    circuitClosed: state.sci.circuitClosed,
+    softIronCore: state.sci.softIronCore,
+  });
+  if (state.sci.magnetEnabled && state.sci.circuitClosed && (ms.allInGap || ms.deadSpot) && Math.abs(motorOmega) < 0.25) {
+    const expectedDir = state.sci.batteryReversed !== state.sci.polesSwapped ? -1 : 1;
+    motorOmega = 1.6 * expectedDir;
+    gapKickActive = true;
+  }
+}
+
+function togglePlay() {
   state.pres.paused = !state.pres.paused;
+  if (!state.pres.paused) applyGapInertiaNudgeIfNeeded();
   updateTransportUI();
-});
+  updateTelemetry();
+}
+
+dom.btnPlay.addEventListener('click', togglePlay);
+
+if (dom.partPicker) {
+  dom.partPicker.addEventListener('change', (e) => {
+    const pid = e.target.value || null;
+    state.learn.selectedPart = pid;
+    engine.labels.setFocus(pid);
+    renderInspector();
+    updateMobileCaption(pid);
+  });
+}
 
 dom.btnReset.addEventListener('click', () => {
   const keepLang = state.prefs.lang;
@@ -1356,6 +1580,8 @@ dom.btnReset.addEventListener('click', () => {
   state.learn.activePreset = null;
   state.learn.selectedPart = null;
   motorOmega = 0;
+  gapKickActive = false;
+  engine.setEcoMode(false);
   document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
     b.classList.toggle('active', b.dataset.cam === 'iso');
   });
@@ -1363,6 +1589,7 @@ dom.btnReset.addEventListener('click', () => {
   snapCamForStation(keepStation);
   renderStationControls();
   renderInspector();
+  renderStudyDrawer();
   renderPresetButtons();
   updateTransportUI();
   updateTelemetry();
@@ -1388,6 +1615,14 @@ dom.btnTogHand.addEventListener('click', () => {
   state.pres.showHand = !state.pres.showHand;
   updateTransportUI();
 });
+if (dom.btnTogEco) {
+  dom.btnTogEco.addEventListener('click', () => {
+    state.pres.ecoMode = !state.pres.ecoMode;
+    engine.setEcoMode(state.pres.ecoMode);
+    resizeAll();
+    updateTransportUI();
+  });
+}
 
 // Keyboard shortcuts + Modal Focus Trap
 document.addEventListener('keydown', (e) => {
@@ -1412,8 +1647,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.code === 'Space' && !state.learn.quizOpen && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
     e.preventDefault();
-    state.pres.paused = !state.pres.paused;
-    updateTransportUI();
+    togglePlay();
   }
 });
 
@@ -1426,6 +1660,11 @@ function tick(nowMs) {
   const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
+  // Always advance 2D/3D conventional-current animation phase even while paused
+  if (state.pres.animateCurrent !== false) {
+    state.pres._flowPhase = ((state.pres._flowPhase || 0) + dt * (state.pres.paused ? 0.65 : state.pres.speed || 1) * 0.85) % 1;
+  }
+
   if (!state.pres.paused) {
     const spd = state.pres.speed || 1;
     if (state.station === 0) {
@@ -1436,7 +1675,7 @@ function tick(nowMs) {
         thetaRad: state.sci.thetaRad,
         B: state.sci.fieldB,
         I: state.sci.motorCurrent,
-        N: isPractical ? 60 : state.sci.motorTurns,
+        N: isPractical ? 60 : (state.sci.simpleTurns || 4),
         poleType: isPractical ? 'curved' : 'flat',
         ringType: state.sci.motorRingType,
         coilCount: isPractical ? 6 : 1,
@@ -1448,11 +1687,13 @@ function tick(nowMs) {
         backEmfEnabled: state.sci.backEmfEnabled,
         omegaRadS: Math.abs(motorOmega),
       });
+      if (!ms.allInGap && !ms.deadSpot) gapKickActive = false;
       if (!state.sci.circuitClosed || !state.sci.magnetEnabled) {
         motorOmega *= Math.exp(-5.0 * dt);
       } else {
         const tauNorm = ms.torque / Math.max(ms.peakRefTorque, 1e-4);
-        motorOmega += (tauNorm * 14.0 - 4.0 * motorOmega) * dt * spd;
+        const turnSpeedFactor = isPractical ? 1.1 : (state.sci.simpleTurns === 4 ? 1.05 : 0.72);
+        motorOmega += (tauNorm * 14.0 * turnSpeedFactor - 4.0 * motorOmega) * dt * spd;
       }
       state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + motorOmega * dt * spd);
     } else if (state.station === 4) {
@@ -1501,6 +1742,7 @@ document.addEventListener('visibilitychange', () => {
 // =========================================================================
 // INIT & QA HOOKS
 // =========================================================================
+if (state.pres.ecoMode) engine.setEcoMode(true);
 updateStaticCopy();
 dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
 if (state.pres.theatreMode) toggleTheatre(true);
@@ -1517,17 +1759,27 @@ window.__sim = {
   setLang: (lang) => { state.prefs.lang = lang === 'en' ? 'en' : 'zh'; saveLang(state.prefs.lang); updateStaticCopy(); },
   setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); renderStationControls(); snapCamForStation(state.station); },
   setViewMode: (vm) => { if (['exterior', 'cutaway', 'xray'].includes(vm)) { state.pres.viewMode = vm; renderStationControls(); } },
-  setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; if (b === 'practical') state.sci.softIronCore = true; renderStationControls(); updateTelemetry(); } },
+  setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; if (b === 'practical') state.sci.softIronCore = true; renderStationControls(); renderStudyDrawer(); updateTelemetry(); } },
+  setSimpleTurns: (n) => { state.sci.simpleTurns = Number(n) === 4 ? 4 : 1; renderStationControls(); updateTelemetry(); },
+  setHandMode: (m) => { if (['none', 'left', 'right', 'both'].includes(m)) { state.pres.handMode = m; if (m !== 'none') state.pres.showHand = true; renderStationControls(); updateTransportUI(); } },
+  setShowEye: (v) => { state.pres.showEye = Boolean(v); renderStationControls(); },
+  setAnimateCurrent: (v) => { state.pres.animateCurrent = Boolean(v); renderStationControls(); },
+  setEcoMode: (v) => { state.pres.ecoMode = Boolean(v); engine.setEcoMode(state.pres.ecoMode); resizeAll(); updateTransportUI(); },
+  jumpToAngle: (deg) => { state.sci.thetaRad = normalizeAngleRad((Number(deg) * Math.PI) / 180); state.pres.paused = true; motorOmega = 0; gapKickActive = false; renderStationControls(); updateTransportUI(); updateTelemetry(); },
   setRingType: (r) => {
-    if (['commutator', 'slip'].includes(r)) {
-      if (state.station === 4) state.sci.genRingType = r;
-      else state.sci.motorRingType = r;
+    if (['commutator', 'slip', 'direct'].includes(r)) {
+      if (state.station === 4) {
+        if (r !== 'direct') state.sci.genRingType = r;
+      } else {
+        state.sci.motorRingType = r;
+      }
       renderStationControls();
+      renderStudyDrawer();
       updateTelemetry();
     }
   },
   setAngleDeg: (deg) => { state.sci.thetaRad = normalizeAngleRad((Number(deg) * Math.PI) / 180); updateTelemetry(); },
-  setPaused: (v) => { state.pres.paused = Boolean(v); updateTransportUI(); },
+  setPaused: (v) => { state.pres.paused = Boolean(v); if (!state.pres.paused) applyGapInertiaNudgeIfNeeded(); updateTransportUI(); },
   applyPreset,
   toggleTheatre,
   openTour,
@@ -1537,7 +1789,7 @@ window.__sim = {
   closeQuiz: () => closeQuiz(true),
   answerQuiz: (id, idx) => { state.learn.quizAnswers[id] = idx; if (state.learn.quizOpen) renderQuiz(); },
   toggleTeacherMode: (v) => { state.learn.teacherMode = typeof v === 'boolean' ? v : !state.learn.teacherMode; updateTransportUI(); if (state.learn.quizOpen) renderQuiz(); },
-  pickPart: (id) => { state.learn.selectedPart = id; renderInspector(); updateMobileCaption(id); },
+  pickPart: (id) => { state.learn.selectedPart = id; engine.labels.setFocus(id); renderInspector(); updateMobileCaption(id); },
   setCamPreset,
   auditExplodeOverlaps: () => engine.auditExplodeOverlaps(),
   getSceneMetrics: () => engine.getMetrics(),

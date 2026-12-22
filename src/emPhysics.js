@@ -351,7 +351,7 @@ export function computeMotorState({
     // Commutation rule:
     //   Side A on Left (cos >= 0) -> commSign = +1 (odot +Z for batSign=+1 => Force +Y => CW)
     //   Side A on Right (cos < 0) -> commSign = -1 (otimes -Z => Force -Y => still CW!)
-    //   Slip ring never reverses current inside the coil -> commSign = +1 always (oscillates!)
+    //   Slip ring & direct leads never reverse current inside the coil -> commSign = +1 always (oscillates!)
     const inLeftHalf = Math.cos(alpha) >= 0;
     const swapped = ringType === 'commutator' && !inLeftHalf;
     const commSign = ringType === 'commutator' ? (inLeftHalf ? 1 : -1) : 1;
@@ -366,7 +366,7 @@ export function computeMotorState({
     // Force direction on Side A: l_A × B = (iA * Z) × (bSign * X) = iA * bSign * (+Y)
     const fA_sign = coilCurrentOpen || !magnetEnabled || bMag < 1e-12 || iA === 0 ? 0 : iA * bSign;
     const fB_sign = -fA_sign;
-    // Torque contribution normalized by 1/sqrt or 1/count so total rated N remains comparable
+    // Torque contribution normalized by 1/count so total rated N remains comparable
     const weight = 1 / count;
     const rawCoilTorque =
       coilCurrentOpen || !magnetEnabled || bMag < 1e-12 || zeroI
@@ -376,7 +376,7 @@ export function computeMotorState({
     // Simplify check: when batSign=+1, bSign=+1, commutator:
     //   Left half (cos>0): iA=+1, geoFactor>0 => tau > 0 (CW)
     //   Right half (cos<0): iA=-1, geoFactor<0 => tau > 0 (CW)!
-    //   Slip ring, right half: iA=+1, geoFactor<0 => tau < 0 (CCW reversal -> jams at 90 deg!)
+    //   Slip ring / direct, right half: iA=+1, geoFactor<0 => tau < 0 (CCW reversal -> jams at 90 deg!)
     const cs = {
       index: k,
       alphaRad: alpha,
@@ -402,14 +402,19 @@ export function computeMotorState({
     circuitClosed &&
     count === 1 &&
     (Math.abs(deg - 90) < 10 || Math.abs(deg - 270) < 10);
+  const wiresTwisted = ringType === 'direct' && deg > 150 && deg < 345;
 
   let modeNote = 'running';
   if (!circuitClosed) modeNote = 'switch_open';
   else if (!magnetEnabled || bMag < 1e-12) modeNote = 'no_field';
+  else if (ringType === 'direct' && Math.cos(norm) < 0)
+    modeNote = wiresTwisted ? 'direct_twisted' : 'direct_brake';
   else if (ringType === 'slip' && Math.cos(norm) < 0) modeNote = 'torque_reversed';
   else if (allInGap) modeNote = 'in_gap';
   else if (deadSpot) modeNote = 'dead_spot';
+  else if (ringType === 'direct') modeNote = 'direct_oscillating';
   else if (ringType === 'slip') modeNote = 'oscillating';
+  else if (primaryCoil.swapped) modeNote = 'commutated';
 
   // Ideal max torque for scaling plots (1-coil peak at theta=0)
   const peakRefTorque = Math.max(
@@ -436,6 +441,7 @@ export function computeMotorState({
     allInGap,
     openCircuit,
     swapped: primaryCoil.swapped,
+    wiresTwisted,
     iA: primaryCoil.iA,
     iB: primaryCoil.iB,
     fA_sign: primaryCoil.fA_sign,

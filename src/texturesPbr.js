@@ -236,6 +236,14 @@ export function createBadgeTexture(symbol, bgHex = '#0f172a', fgHex = '#f59e0b',
     ctx.moveTo(182, 74);
     ctx.lineTo(74, 182);
     ctx.stroke();
+  } else if (symbol === 'open') {
+    ctx.strokeStyle = fgHex;
+    ctx.lineWidth = 14;
+    ctx.setLineDash([24, 18]);
+    ctx.beginPath();
+    ctx.arc(128, 128, 62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
   } else {
     ctx.fillStyle = fgHex;
     ctx.font = '800 96px system-ui, sans-serif';

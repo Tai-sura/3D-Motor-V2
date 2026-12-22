@@ -422,12 +422,15 @@ export function renderCrossSection2D(canvas, state) {
   ctx.lineTo(bx, by);
   ctx.stroke();
 
+  const flowPhase = ((state.pres._flowPhase || 0) % 1 + 1) % 1;
+  const animFlow = state.pres.animateCurrent !== false;
+
   if (isGen) {
     const gs = computeGeneratorState({
       thetaRad: s.thetaRad,
       omegaRadS: s.genOmega,
       B: s.fieldB,
-      N: isPractical ? 60 : 20,
+      N: isPractical ? 60 : (s.simpleTurns || 4) * 5,
       ringType: s.genRingType,
       poleType: isPractical ? 'curved' : 'flat',
       coilCount: isPractical ? 6 : 1,
@@ -451,7 +454,7 @@ export function renderCrossSection2D(canvas, state) {
       thetaRad: s.thetaRad,
       B: s.fieldB,
       I: s.motorCurrent,
-      N: isPractical ? 60 : s.motorTurns,
+      N: isPractical ? 60 : (s.simpleTurns || 4),
       poleType: isPractical ? 'curved' : 'flat',
       ringType: s.motorRingType,
       coilCount: isPractical ? 6 : 1,
@@ -461,12 +464,216 @@ export function renderCrossSection2D(canvas, state) {
       circuitClosed: s.circuitClosed,
       softIronCore: s.softIronCore,
     });
-    if (ms.fA_sign !== 0) {
-      drawArrow2D(ctx, ax, ay, ax, ay - ms.fA_sign * fLenPx, C.violet, 2.4);
-      drawArrow2D(ctx, bx, by, bx, by - ms.fB_sign * fLenPx, C.violet, 2.4);
+
+    // Mini Commutator / Direct Leads / Slip Rings + DC Battery Circuit in S3 Simple Build
+    if (state.station === 3 && !isPractical) {
+      const ringR = unit * 0.22;
+      const batY = Math.min(h - 26, cy + unit * 0.86);
+      const wireX = Math.min(cx - ringR - 14, unit * 0.72);
+      const posCol = '#ef4444';
+      const negCol = '#3b82f6';
+      const rightWireCol = ms.allInGap || !s.circuitClosed ? '#64748b' : (s.batteryReversed ? negCol : posCol);
+      const leftWireCol = ms.allInGap || !s.circuitClosed ? '#64748b' : (s.batteryReversed ? posCol : negCol);
+
+      const drawBattery2D = () => {
+        const rightLong = !s.batteryReversed;
+        const longH = Math.min(9, unit * 0.14);
+        const shortH = longH * 0.5;
+        ctx.save();
+        // Long thin plate (+) is ALWAYS red; short thick plate (-) is ALWAYS grey
+        ctx.strokeStyle = rightLong ? C.red : '#94a3b8';
+        ctx.lineWidth = rightLong ? 2.4 : 4.2;
+        ctx.beginPath();
+        ctx.moveTo(cx + 8, batY - (rightLong ? longH : shortH));
+        ctx.lineTo(cx + 8, batY + (rightLong ? longH : shortH));
+        ctx.stroke();
+
+        ctx.strokeStyle = rightLong ? '#94a3b8' : C.red;
+        ctx.lineWidth = rightLong ? 4.2 : 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx - 8, batY - (rightLong ? shortH : longH));
+        ctx.lineTo(cx - 8, batY + (rightLong ? shortH : longH));
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      if (s.motorRingType === 'direct') {
+        const lxA = cx - ringR * cosT;
+        const lyA = cy - ringR * sinT;
+        const lxB = cx + ringR * cosT;
+        const lyB = cy + ringR * sinT;
+        const dirLeftCol = !s.circuitClosed ? '#64748b' : (s.batteryReversed ? posCol : negCol);
+        const dirRightCol = !s.circuitClosed ? '#64748b' : (s.batteryReversed ? negCol : posCol);
+        ctx.save();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = dirLeftCol;
+        ctx.beginPath();
+        ctx.moveTo(lxA, lyA);
+        ctx.bezierCurveTo(lxA - 22, cy + unit * 0.42, cx - wireX * 0.9, batY - 8, cx - 9, batY);
+        ctx.stroke();
+        ctx.strokeStyle = dirRightCol;
+        ctx.beginPath();
+        ctx.moveTo(lxB, lyB);
+        ctx.bezierCurveTo(lxB + 22, cy + unit * 0.52, cx + wireX * 0.9, batY - 4, cx + 9, batY);
+        ctx.stroke();
+
+        if (s.circuitClosed && ms.iA !== 0 && animFlow) {
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([5, 9]);
+          ctx.lineDashOffset = -flowPhase * 14 * ms.batSign;
+          ctx.beginPath();
+          ctx.moveTo(lxA, lyA);
+          ctx.bezierCurveTo(lxA - 22, cy + unit * 0.42, cx - wireX * 0.9, batY - 8, cx - 9, batY);
+          ctx.stroke();
+          ctx.lineDashOffset = flowPhase * 14 * ms.batSign;
+          ctx.beginPath();
+          ctx.moveTo(lxB, lyB);
+          ctx.bezierCurveTo(lxB + 22, cy + unit * 0.52, cx + wireX * 0.9, batY - 4, cx + 9, batY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.fillStyle = C.red;
+        ctx.beginPath();
+        ctx.arc(lxA, lyA, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = C.blue;
+        ctx.beginPath();
+        ctx.arc(lxB, lyB, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        drawBattery2D();
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = leftWireCol;
+        ctx.beginPath();
+        ctx.moveTo(cx - ringR - 9, cy);
+        ctx.lineTo(cx - wireX, cy);
+        ctx.lineTo(cx - wireX, batY);
+        ctx.lineTo(cx - 9, batY);
+        ctx.stroke();
+        ctx.strokeStyle = rightWireCol;
+        ctx.beginPath();
+        ctx.moveTo(cx + ringR + 9, cy);
+        ctx.lineTo(cx + wireX, cy);
+        if (s.circuitClosed) {
+          ctx.lineTo(cx + wireX, batY);
+          ctx.lineTo(cx + 9, batY);
+        } else {
+          ctx.lineTo(cx + wireX, cy + unit * 0.34);
+          ctx.moveTo(cx + wireX, cy + unit * 0.56);
+          ctx.lineTo(cx + wireX, batY);
+          ctx.lineTo(cx + 9, batY);
+        }
+        ctx.stroke();
+
+        if (!s.circuitClosed) {
+          ctx.strokeStyle = '#fb7185';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx + wireX, cy + unit * 0.56);
+          ctx.lineTo(cx + wireX + 10, cy + unit * 0.4);
+          ctx.stroke();
+        } else if (!ms.allInGap && ms.iA !== 0 && animFlow) {
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([5, 9]);
+          ctx.lineDashOffset = -flowPhase * 14 * ms.batSign;
+          ctx.beginPath();
+          ctx.moveTo(cx - ringR - 9, cy);
+          ctx.lineTo(cx - wireX, cy);
+          ctx.lineTo(cx - wireX, batY);
+          ctx.lineTo(cx - 9, batY);
+          ctx.stroke();
+          ctx.lineDashOffset = flowPhase * 14 * ms.batSign;
+          ctx.beginPath();
+          ctx.moveTo(cx + ringR + 9, cy);
+          ctx.lineTo(cx + wireX, cy);
+          ctx.lineTo(cx + wireX, batY);
+          ctx.lineTo(cx + 9, batY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        drawBattery2D();
+
+        // Stationary carbon brushes
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(cx - ringR - 11, cy - 4.5, 10, 9);
+        ctx.fillRect(cx + ringR + 1, cy - 4.5, 10, 9);
+
+        if (s.motorRingType === 'commutator') {
+          const rot = s.thetaRad;
+          const halfArc = (74 * Math.PI) / 180;
+          ctx.lineWidth = 5.5;
+          ctx.beginPath();
+          ctx.strokeStyle = C.red;
+          ctx.arc(cx, cy, ringR, Math.PI + rot - halfArc, Math.PI + rot + halfArc);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.strokeStyle = '#0ea5e9';
+          ctx.arc(cx, cy, ringR, rot - halfArc, rot + halfArc);
+          ctx.stroke();
+        } else {
+          // Concentric dual brass slip rings
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#eab308';
+          ctx.beginPath();
+          ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = '#ca8a04';
+          ctx.beginPath();
+          ctx.arc(cx, cy, ringR * 0.72, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
-    drawBadge(ctx, ax, ay, badgeR, ms.iA, '#fb923c');
-    drawBadge(ctx, bx, by, badgeR, ms.iB, '#38bdf8');
+
+    const bundleCount = !isPractical && s.simpleTurns === 4 ? 4 : 1;
+    const fScale = bundleCount === 4 ? 1.12 : 0.85;
+    if (ms.fA_sign !== 0) {
+      drawArrow2D(ctx, ax, ay, ax, ay - ms.fA_sign * fLenPx * fScale, C.violet, 2.4);
+      drawArrow2D(ctx, bx, by, bx, by - ms.fB_sign * fLenPx * fScale, C.violet, 2.4);
+    }
+
+    const drawBundle = (wx, wy, iVal, col) => {
+      if (bundleCount === 1) {
+        drawBadge(ctx, wx, wy, badgeR, iVal, col);
+        return;
+      }
+      const subR = Math.max(5.2, badgeR * 0.62);
+      const spacing = subR * 1.45;
+      const tx = -sinT;
+      const ty = cosT;
+      for (let k = 0; k < 4; k++) {
+        const off = (k - 1.5) * spacing * 0.55;
+        drawBadge(ctx, wx + tx * off, wy + ty * off, subR, iVal, col);
+      }
+    };
+    drawBundle(ax, ay, ms.iA, '#fb923c');
+    drawBundle(bx, by, ms.iB, '#38bdf8');
+
+    // Pink Inertia Pill strictly during 90° insulating gap
+    if (state.station === 3 && ms.inGap) {
+      ctx.save();
+      const label = zh ? '⇒ 靠慣性衝過 90°' : '⇒ Inertia past 90°';
+      ctx.font = '700 10px "Noto Sans HK", system-ui, sans-serif';
+      const tw = ctx.measureText(label).width + 16;
+      const py = 26;
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.22)';
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(cx - tw / 2, py - 9, tw, 18, 9);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fbcfe8';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, cx, py + 0.5);
+      ctx.restore();
+    }
   }
 
   ctx.fillStyle = C.muted;
@@ -675,7 +882,7 @@ export function renderGraph2D(canvas, state) {
     const params = {
       omegaRadS: s.genOmega,
       B: s.fieldB,
-      N: isPractical ? 60 : 20,
+      N: isPractical ? 60 : (s.simpleTurns || 4) * 5,
       ringType: s.genRingType,
       poleType: isPractical ? 'curved' : 'flat',
       coilCount: isPractical ? 6 : 1,
@@ -828,7 +1035,7 @@ export function renderGraph2D(canvas, state) {
   const params = {
     B: s.fieldB,
     I: s.motorCurrent,
-    N: isPractical ? 60 : s.motorTurns,
+    N: isPractical ? 60 : (s.simpleTurns || 4),
     poleType: isPractical ? 'curved' : 'flat',
     ringType: s.motorRingType,
     coilCount: isPractical ? 6 : 1,
@@ -840,10 +1047,11 @@ export function renderGraph2D(canvas, state) {
   };
   const curve = sampleMotorTorqueCurve(params, 180);
   const cur = computeMotorState({ ...params, thetaRad: s.thetaRad });
+  const ref4Turn = 4 * s.fieldB * (s.softIronCore ? 2.5 : 1) * Math.max(0.05, Math.abs(s.motorCurrent)) * 0.004;
   const scaleMax = Math.max(
     Math.abs(curve.maxTorque),
     Math.abs(curve.minTorque),
-    cur.peakRefTorque * 0.4,
+    isPractical ? cur.peakRefTorque * 0.4 : ref4Turn,
     1e-4
   );
   const midY = padT + gh / 2;
@@ -866,7 +1074,12 @@ export function renderGraph2D(canvas, state) {
   ctx.stroke();
   ctx.restore();
 
-  ctx.strokeStyle = C.violet;
+  ctx.strokeStyle =
+    !s.magnetEnabled || !s.circuitClosed
+      ? '#64748b'
+      : s.motorRingType === 'direct' || s.motorRingType === 'slip'
+      ? C.red
+      : C.violet;
   ctx.lineWidth = 2.3;
   ctx.beginPath();
   curve.points.forEach((pt, i) => {

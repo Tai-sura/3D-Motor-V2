@@ -27,7 +27,8 @@ export function createInitialState() {
       // S3 Motor
       motorCurrent: 2.0,
       motorTurns: 10,
-      motorRingType: 'commutator', // 'commutator' | 'slip'
+      simpleTurns: 4, // 1 | 4 bundled coil turns when machineBuild === 'simple'
+      motorRingType: 'commutator', // 'commutator' | 'slip' | 'direct'
       batteryReversed: false,
       magnetEnabled: true,
       circuitClosed: true,
@@ -63,6 +64,11 @@ export function createInitialState() {
       showBField: true,
       showVectors: true,
       showHand: true,
+      handMode: 'left', // 'none' | 'left' | 'right' | 'both'
+      showEye: false,
+      animateCurrent: !(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+      ecoMode: false,
+      _flowPhase: 0,
       theatreMode: false,
       drawerOpen: false,
       sideCollapsed: false,
@@ -134,9 +140,10 @@ export class SessionStateStack {
   }
 }
 
-const VALID_RING = new Set(['commutator', 'slip']);
+const VALID_RING = new Set(['commutator', 'slip', 'direct']);
 const VALID_BUILD = new Set(['simple', 'practical']);
 const VALID_VIEW = new Set(['exterior', 'cutaway', 'xray']);
+const VALID_HAND = new Set(['none', 'left', 'right', 'both']);
 
 /**
  * Explicit allowlist URL deep-link parser (internal QA / teacher use only).
@@ -165,14 +172,29 @@ export function applyAllowlistedDeepLinks(state, search = window.location.search
   if (q.has('ring')) {
     const r = q.get('ring');
     if (VALID_RING.has(r)) {
-      if (state.station === 4) state.sci.genRingType = r;
-      else state.sci.motorRingType = r;
+      if (state.station === 4) {
+        if (r !== 'direct') state.sci.genRingType = r;
+      } else {
+        state.sci.motorRingType = r;
+      }
     }
   }
   if (q.has('build')) {
     const b = q.get('build');
     if (VALID_BUILD.has(b)) state.sci.machineBuild = b;
   }
+  if (q.has('turns')) {
+    const tv = Number(q.get('turns'));
+    if (tv === 1 || tv === 4) state.sci.simpleTurns = tv;
+  }
+  if (q.has('hand')) {
+    const h = q.get('hand');
+    if (VALID_HAND.has(h)) state.pres.handMode = h;
+  }
+  if (q.get('eye') === '1') state.pres.showEye = true;
+  if (q.get('eye') === '0') state.pres.showEye = false;
+  if (q.get('eco') === '1') state.pres.ecoMode = true;
+  if (q.get('eco') === '0') state.pres.ecoMode = false;
   if (q.has('view')) {
     const vm = q.get('view');
     if (VALID_VIEW.has(vm)) state.pres.viewMode = vm;
