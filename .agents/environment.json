@@ -1,0 +1,3 @@
+{
+  "install": "node -v && python3 -c \"import av, playwright, PIL; print('3D-Motor-V2 environment OK')\""
+}

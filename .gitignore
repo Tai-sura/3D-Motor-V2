@@ -1,0 +1,22 @@
+# Dependencies & Python virtual environments
+node_modules/
+.venv/
+.venv*/
+__pycache__/
+*.py[cod]
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.blend1
+
+# Local QA / temporary captures
+qa-out/
+shots/
+tmp/
+
+# Secrets (never commit)
+.env
+.env.*
+!.env.example

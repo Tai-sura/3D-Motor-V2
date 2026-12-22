@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {
+      "path": ".agents/skills"
+    },
+    {
+      "path": "../uniplus-stem-kit/.agents/skills"
+    }
+  ]
+}

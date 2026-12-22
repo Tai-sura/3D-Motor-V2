@@ -1,0 +1,103 @@
+{
+  "project": "3D-Motor-V2",
+  "updatedAt": "2026-12-22",
+  "assets": [
+    {
+      "assetId": "threejs-r169-vendored",
+      "path": "vendor/three/",
+      "kind": "code",
+      "source": "Three.js r169 (vendored from 3D-Motor @ fbe4f93640b7b8088c127f6231021dcb7c1eeae0)",
+      "sourceUrl": "https://github.com/mrdoob/three.js",
+      "license": "MIT",
+      "modified": false,
+      "attributionRequired": true,
+      "attributionText": "Three.js r169 (MIT License)",
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Permitted under MIT License with copyright notice.",
+      "notes": "Includes OrbitControls, RoomEnvironment, RoundedBoxGeometry, GLTFLoader, BufferGeometryUtils, meshopt_decoder.module.js."
+    },
+    {
+      "assetId": "fleming-left-hand-glb",
+      "path": "assets/models/fleming-left.glb",
+      "kind": "glb",
+      "source": "Tai-sura/3D-Motor @ fbe4f93640b7b8088c127f6231021dcb7c1eeae0 (adapted from PHY-Fleming-s-hands-rule)",
+      "sourceUrl": "https://github.com/Tai-sura/3D-Motor",
+      "license": "MIT",
+      "modified": false,
+      "attributionRequired": true,
+      "attributionText": "3D Fleming's Left-Hand Rule Model (MIT License)",
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Internal Uni+ MIT asset.",
+      "notes": "Reusable 3D Fleming's Left-Hand visual reference model."
+    },
+    {
+      "assetId": "cloudai-x-threejs-skills",
+      "path": ".agents/skills/threejs-{fundamentals,geometry,materials,lighting,textures,loaders,interaction,animation,labels,performance}/",
+      "kind": "other",
+      "source": "CloudAI-X/threejs-skills @ 208aaaf983468db1eb9d110ad3cb53afbd0039eb",
+      "sourceUrl": "https://github.com/CloudAI-X/threejs-skills",
+      "license": "MIT",
+      "modified": false,
+      "attributionRequired": true,
+      "attributionText": "CloudAI-X/threejs-skills (MIT License)",
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Development-time AI agent skill references only; not shipped in runtime web bundle.",
+      "notes": "10 curated Three.js core, geometry, PBR material, lighting, texture, loader, interaction, animation, label, and performance skills."
+    },
+    {
+      "assetId": "moh4696-open-3d-skills",
+      "path": ".agents/skills/{site-check,exploded-view}/",
+      "kind": "other",
+      "source": "Moh4696/open-3d-skills @ abb53d2322de84e18c644c4fb43bbddd2cb6ca7e",
+      "sourceUrl": "https://github.com/Moh4696/open-3d-skills",
+      "license": "MIT",
+      "modified": false,
+      "attributionRequired": true,
+      "attributionText": "Moh4696/open-3d-skills (MIT License)",
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Development-time QA and exploded-view skill references; scripts/serve.py derived from site-check.",
+      "notes": "Includes headless Chromium + WebKit visual check harness (site-check) and 3D exploded-view guidance."
+    },
+    {
+      "assetId": "scottstts-threejs-awesome-graphics-skills",
+      "path": ".agents/skills/{threejs-procedural-geometry,threejs-procedural-materials,threejs-lighting-and-gi}/",
+      "kind": "other",
+      "source": "scottstts/Threejs-Awesome-Graphics-Agent-Skills @ 9384ecd3073733427b21748eb07d10b288142392",
+      "sourceUrl": "https://github.com/scottstts/Threejs-Awesome-Graphics-Agent-Skills",
+      "license": "MIT",
+      "modified": true,
+      "attributionRequired": true,
+      "attributionText": "scottstts/Threejs-Awesome-Graphics-Agent-Skills (MIT License)",
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Development-time procedural PBR & lighting agent skill references only; not shipped in runtime web bundle.",
+      "notes": "3 curated procedural geometry, procedural PBR materials, and GI lighting skills for Route A. Unrelated binary demo textures/examples (soil/moss/denim/jelly/frame/vehicle demos) were pruned while keeping all SKILL.md, references/, scripts/, agents/, and geometry-quality-kit/."
+    },
+    {
+      "assetId": "canton-voice-agent-v1.1.2",
+      "path": ".agents/skills/canton-voice-agent/SKILL.md",
+      "kind": "other",
+      "source": "Uni+ canton-voice-agent v1.1.2 (staged from Google Drive; uses LSHK jyutping-table CC BY 4.0 and rime-jyutping LGPL-3.0 derivatives for tooling only)",
+      "sourceUrl": "https://drive.google.com/drive/folders/17MuLU0D1QQY-GMLBYRRCVQaLOin_CC4W",
+      "license": "CC-BY-4.0 / LGPL-3.0 (dev tooling only)",
+      "modified": true,
+      "attributionRequired": true,
+      "attributionText": "LSHK jyutping-table (CC BY 4.0); rime-jyutping derived wordlist (LGPL-3.0, build/QA tooling only)",
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Lexicon & G2P run offline as development-time QA tools only; never bundled into web runtime.",
+      "notes": "Normalized line endings and added cloud-runtime pointer to $CANTON_VOICE_AGENT_DIR and PyAV uniplus-audio tools."
+    },
+    {
+      "assetId": "uniplus-baseline-playbooks",
+      "path": "references/playbooks/",
+      "kind": "other",
+      "source": "Tai-sura/Mathsmap @ fd2e0beec74ff747a92a3c1b31905b1bc793e060",
+      "sourceUrl": "https://github.com/Tai-sura/Mathsmap",
+      "license": "Uni+ Internal Reference",
+      "modified": false,
+      "attributionRequired": false,
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Internal Uni+ project playbooks (3D Ear, 3D Eye, Projectile Motion).",
+      "notes": "Read-only historical baselines preserved for Stage 1 reference audit."
+    }
+  ]
+}
