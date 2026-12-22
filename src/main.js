@@ -1,0 +1,1524 @@
+// Main application wiring for HKDSE E&M 3D Cutaway Lab (Motor & AC/DC Generator V2).
+// Connects EmSceneEngine, SSOT emPhysics, synced 2D plots, SessionStateStack, Tour, POE Quiz,
+// and exposes window.__app, window.__sim, and window.__ready.
+
+import {
+  normalizeAngleRad,
+  computeStraightWireB,
+  computeCircularCoilCenterB,
+  computeSolenoidB,
+  computeWireForce,
+  computeParallelWires,
+  computeChargeForce,
+  computeMotorState,
+  sampleMotorTorqueCurve,
+  computeGeneratorState,
+  computeEddyComparison,
+  computeTransformer,
+  computeGridTransmission,
+  formatSigFigs,
+  formatAutoPrefix,
+} from './emPhysics.js';
+import { EmSceneEngine } from './sceneFactory.js';
+import { renderCrossSection2D, renderGraph2D } from './plots2d.js';
+import {
+  createInitialState,
+  saveLang,
+  SessionStateStack,
+  applyAllowlistedDeepLinks,
+} from './stateManager.js';
+import {
+  STATIONS,
+  UI_COPY,
+  PART_INFO,
+  PRESETS,
+  TOUR_CHAPTERS,
+  QUIZ_QUESTIONS,
+} from './i18nData.js';
+
+// Camera presets per station
+const CAM_PRESETS = {
+  machine: {
+    iso: { pos: [2.85, 2.05, 4.35], target: [0, 0, 0.1] },
+    front: { pos: [0, 0.12, 4.75], target: [0, 0, 0] },
+    comm: { pos: [1.55, 0.85, 2.35], target: [0, 0, 0.6] },
+    back: { pos: [-2.15, 1.45, -3.55], target: [0, 0, -0.5] },
+  },
+  s1: { pos: [2.6, 2.0, 3.8], target: [0, 0, 0] },
+  s2: { pos: [2.4, 1.85, 3.9], target: [0, 0, 0] },
+  s5: { pos: [2.9, 1.9, 4.2], target: [0, 0, 0] },
+};
+
+const TOUR_CHAPTER_DURATION_MS = 9000;
+
+const state = createInitialState();
+applyAllowlistedDeepLinks(state);
+const stateStack = new SessionStateStack();
+
+let motorOmega = 0; // dynamic angular speed for S3 motor (rad/s visual integration)
+let tourAutoPlaying = true;
+let tourStartMs = performance.now();
+let tourAudioEl = null; // Stage 4 Audio-Master hook (stays null while silent preview)
+let lastQuizFocused = null;
+let quizDemoActive = false;
+let lastFrameMs = performance.now();
+let rafId = null;
+
+// DOM refs
+const $ = (id) => document.getElementById(id);
+const dom = {
+  appShell: $('appShell'),
+  workspace: $('workspace'),
+  stage3d: $('stage3d'),
+  glCanvas: $('gl3d'),
+  labelsOverlay: $('labelsOverlay'),
+  cross2d: $('cross2d'),
+  graph2d: $('graph2d'),
+  stationTabs: $('stationTabs'),
+  brandTitle: $('brandTitle'),
+  brandSub: $('brandSub'),
+  assumptionText: $('assumptionText'),
+  stageBadge: $('stageBadge'),
+  s0Overlay: $('s0Overlay'),
+  s0Title: $('s0Title'),
+  s0Lead: $('s0Lead'),
+  s0Chain: $('s0Chain'),
+  s0RuleHint: $('s0RuleHint'),
+  s0Excluded: $('s0Excluded'),
+  btnS0Motor: $('btnS0Motor'),
+  btnS0Gen: $('btnS0Gen'),
+  mobileCaption: $('mobileCaption'),
+  btnLang: $('btnLang'),
+  btnTour: $('btnTour'),
+  btnQuiz: $('btnQuiz'),
+  btnTeacher: $('btnTeacher'),
+  btnTheatre: $('btnTheatre'),
+  theatreLabel: $('theatreLabel'),
+  btnDrawerToggle: $('btnDrawerToggle'),
+  btnDrawerClose: $('btnDrawerClose'),
+  drawerBackdrop: $('drawerBackdrop'),
+  sidePanel: $('sidePanel'),
+  btnCollapseSide: $('btnCollapseSide'),
+  telemetryHeading: $('telemetryHeading'),
+  telemetryTag: $('telemetryTag'),
+  telemetryGrid: $('telemetryGrid'),
+  modeBanner: $('modeBanner'),
+  stationControls: $('stationControls'),
+  inspectorBlock: $('inspectorBlock'),
+  partTag: $('partTag'),
+  partInspectorBody: $('partInspectorBody'),
+  presetGrid: $('presetGrid'),
+  btnPlay: $('btnPlay'),
+  playIcon: $('playIcon'),
+  playLabel: $('playLabel'),
+  btnReset: $('btnReset'),
+  speedSelect: $('speedSelect'),
+  btnTogLabels: $('btnTogLabels'),
+  btnTogVectors: $('btnTogVectors'),
+  btnTogBField: $('btnTogBField'),
+  btnTogHand: $('btnTogHand'),
+  tourBar: $('tourBar'),
+  tourHeading: $('tourHeading'),
+  tourTitle: $('tourTitle'),
+  tourSubtitle: $('tourSubtitle'),
+  tourAudioNote: $('tourAudioNote'),
+  tourProgressFill: $('tourProgressFill'),
+  btnTourPrev: $('btnTourPrev'),
+  btnTourPlay: $('btnTourPlay'),
+  btnTourNext: $('btnTourNext'),
+  btnTourReplay: $('btnTourReplay'),
+  btnTourClose: $('btnTourClose'),
+  quizBackdrop: $('quizBackdrop'),
+  quizModal: $('quizModal'),
+  quizHeading: $('quizHeading'),
+  quizScoreText: $('quizScoreText'),
+  quizList: $('quizList'),
+  btnQuizTeacher: $('btnQuizTeacher'),
+  btnQuizClose: $('btnQuizClose'),
+  btnQuizRetryWrong: $('btnQuizRetryWrong'),
+  btnReturnQuiz: $('btnReturnQuiz'),
+  returnQuizText: $('returnQuizText'),
+};
+
+const engine = new EmSceneEngine(dom.glCanvas, dom.labelsOverlay, {
+  onPickPart: (partId) => {
+    state.learn.selectedPart = partId;
+    renderInspector();
+    updateMobileCaption(partId);
+  },
+  onHoverPart: (partId) => {
+    if (window.innerWidth <= 680 && partId) {
+      updateMobileCaption(partId);
+    }
+  },
+});
+
+// Helper: copy shortcut
+const t = (key) => (UI_COPY[state.prefs.lang] || UI_COPY.zh)[key] || key;
+const isZh = () => state.prefs.lang === 'zh';
+
+function syncHtmlLang() {
+  document.documentElement.lang = isZh() ? 'zh-HK' : 'en';
+  document.title = isZh()
+    ? 'HKDSE E&M 3D 實物剖析室 — 可拆解摩打與發電機'
+    : 'HKDSE E&M 3D Cutaway Lab — Real Motor & Generator';
+}
+
+function updateStaticCopy() {
+  syncHtmlLang();
+  dom.brandTitle.textContent = t('brandTitle');
+  dom.brandSub.textContent = t('brandSub');
+  dom.btnLang.textContent = isZh() ? 'EN' : '中文';
+  document.querySelectorAll('[data-copy]').forEach((el) => {
+    const key = el.getAttribute('data-copy');
+    if (key) el.textContent = t(key);
+  });
+  dom.telemetryHeading.textContent = isZh() ? '即時物理讀數 (3 sf)' : 'Live Readouts (3 sf)';
+  dom.theatreLabel.textContent = state.pres.theatreMode ? t('btnExitTheatre') : t('btnTheatre');
+  dom.returnQuizText.textContent = isZh() ? '返回小測' : 'Return to Quiz';
+
+  // S0 card copy
+  dom.s0Title.textContent = t('s0Title');
+  dom.s0Lead.textContent = t('s0Lead');
+  dom.s0RuleHint.textContent = t('s0RuleHint');
+  dom.s0Excluded.textContent = t('s0Excluded');
+  dom.s0Chain.innerHTML = '';
+  const nodes = [
+    { st: 1, code: 'S1', zh: '電生磁', en: 'I → B' },
+    { st: 2, code: 'S2', zh: '磁生力', en: 'B+I → F' },
+    { st: 3, code: 'S3', zh: '直流摩打', en: 'Motor' },
+    { st: 4, code: 'S4', zh: '發電機', en: 'AC / DC' },
+  ];
+  for (const n of nodes) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 's0-node';
+    btn.innerHTML = `<strong>${n.code}</strong><span>${isZh() ? n.zh : n.en}</span>`;
+    btn.addEventListener('click', () => setStation(n.st));
+    dom.s0Chain.appendChild(btn);
+  }
+
+  // Labels & tour static copy
+  dom.tourHeading.textContent = t('tourHeading');
+  dom.tourAudioNote.textContent = t('tourAudioNote');
+  dom.btnTourPlay.textContent = tourAutoPlaying ? (isZh() ? '暫停' : 'Pause') : (isZh() ? '播放' : 'Play');
+
+  renderStationTabs();
+  renderPresetButtons();
+  renderStationControls();
+  renderInspector();
+  refreshEngineLabels();
+  updateTransportUI();
+  updateTourUI();
+  if (state.learn.quizOpen) renderQuiz();
+  updateTelemetry();
+}
+
+function renderStationTabs() {
+  dom.stationTabs.innerHTML = '';
+  for (const st of STATIONS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `station-tab${state.station === st.id ? ' active' : ''}`;
+    b.setAttribute('aria-current', state.station === st.id ? 'page' : 'false');
+    b.dataset.station = String(st.id);
+    b.innerHTML = `<span class="station-code">${st.code}</span><span>${isZh() ? st.zh : st.en}</span>`;
+    b.addEventListener('click', () => setStation(st.id));
+    dom.stationTabs.appendChild(b);
+  }
+}
+
+function renderPresetButtons() {
+  dom.presetGrid.innerHTML = '';
+  for (const p of PRESETS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `preset-btn${state.learn.activePreset === p.id ? ' active' : ''}`;
+    b.dataset.preset = p.id;
+    const copy = isZh() ? p.zh : p.en;
+    b.innerHTML = `<strong>${copy.title}</strong><span>${copy.sub}</span>`;
+    b.addEventListener('click', () => applyPreset(p.id));
+    dom.presetGrid.appendChild(b);
+  }
+}
+
+function refreshEngineLabels() {
+  const partMap = {};
+  for (const [id, entry] of Object.entries(PART_INFO)) {
+    partMap[id] = isZh() ? entry.zh : entry.en;
+  }
+  engine.refreshLabels(state.station, state.prefs.lang, partMap);
+}
+
+function updateMobileCaption(partId) {
+  if (window.innerWidth > 680 || !partId || !PART_INFO[partId]) {
+    dom.mobileCaption.classList.add('hidden');
+    return;
+  }
+  const info = isZh() ? PART_INFO[partId].zh : PART_INFO[partId].en;
+  dom.mobileCaption.textContent = `${info.name} — ${info.short}`;
+  dom.mobileCaption.classList.remove('hidden');
+}
+
+function renderInspector() {
+  const show = state.station === 0 || state.station === 3 || state.station === 4;
+  dom.inspectorBlock.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  const pid = state.learn.selectedPart;
+  if (!pid || !PART_INFO[pid]) {
+    dom.partTag.classList.add('hidden');
+    dom.partInspectorBody.innerHTML = `<p style="color:var(--muted)">${t('partEmpty')}</p>`;
+    return;
+  }
+  const info = isZh() ? PART_INFO[pid].zh : PART_INFO[pid].en;
+  const isExt = info.tag === 'ext';
+  dom.partTag.classList.remove('hidden');
+  dom.partTag.className = `badge ${isExt ? 'badge-ext' : 'badge-core'}`;
+  dom.partTag.textContent = isExt ? t('badgeExt') : t('badgeCore');
+  dom.partInspectorBody.innerHTML = `
+    <div class="inspector-name">${info.name}</div>
+    <p>${info.desc}</p>
+    <div class="inspector-exam">${info.exam}</div>
+  `;
+}
+
+// =========================================================================
+// DYNAMIC STATION CONTROLS
+// =========================================================================
+function mkSegGroup(label, options, currentVal, onSelect, accentClass = 'active') {
+  const wrap = document.createElement('div');
+  if (label) {
+    const lb = document.createElement('div');
+    lb.className = 'ctrl-label';
+    lb.innerHTML = `<span>${label}</span>`;
+    wrap.appendChild(lb);
+  }
+  const row = document.createElement('div');
+  row.className = 'seg-row';
+  for (const opt of options) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `seg-btn${opt.value === currentVal ? ` ${accentClass}` : ''}`;
+    b.textContent = opt.label;
+    b.dataset.value = String(opt.value);
+    b.addEventListener('click', () => onSelect(opt.value));
+    row.appendChild(b);
+  }
+  wrap.appendChild(row);
+  return wrap;
+}
+
+function mkSlider(label, { min, max, step, value, format }, onInput) {
+  const wrap = document.createElement('div');
+  const head = document.createElement('div');
+  head.className = 'ctrl-label';
+  const nameSpan = document.createElement('span');
+  nameSpan.textContent = label;
+  const valSpan = document.createElement('span');
+  valSpan.className = 'ctrl-val';
+  valSpan.textContent = format(value);
+  head.append(nameSpan, valSpan);
+
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.value = String(value);
+  input.setAttribute('aria-label', label);
+  input.addEventListener('input', () => {
+    const v = Number(input.value);
+    valSpan.textContent = format(v);
+    onInput(v);
+  });
+
+  wrap.append(head, input);
+  return wrap;
+}
+
+function mkSwitch(label, active, onToggle, warn = false) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = `ctrl-switch${warn ? ' warn' : ''}${active ? ' active' : ''}`;
+  b.setAttribute('aria-pressed', active ? 'true' : 'false');
+  b.textContent = label;
+  b.addEventListener('click', () => onToggle(!active));
+  return b;
+}
+
+function renderStationControls() {
+  const root = dom.stationControls;
+  root.innerHTML = '';
+  const grp = document.createElement('div');
+  grp.className = 'ctrl-group';
+  const zh = isZh();
+  const s = state.sci;
+  const p = state.pres;
+
+  if (state.station === 0) {
+    grp.appendChild(
+      mkSegGroup(
+        zh ? '外殼檢視' : 'Housing View',
+        [
+          { value: 'exterior', label: t('viewExterior') },
+          { value: 'cutaway', label: t('viewCutaway') },
+          { value: 'xray', label: t('viewXray') },
+        ],
+        p.viewMode,
+        (v) => {
+          state.pres.viewMode = v;
+          renderStationControls();
+        }
+      )
+    );
+    grp.appendChild(
+      mkSlider(
+        t('explodeLabel'),
+        { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
+        (v) => { state.pres.explode = v; }
+      )
+    );
+    const goRow = document.createElement('div');
+    goRow.className = 'seg-row';
+    const bM = document.createElement('button');
+    bM.type = 'button';
+    bM.className = 'seg-btn active';
+    bM.textContent = zh ? '進入 S3 直流摩打' : 'Open S3 DC Motor';
+    bM.addEventListener('click', () => setStation(3));
+    const bG = document.createElement('button');
+    bG.type = 'button';
+    bG.className = 'seg-btn active-cyan';
+    bG.textContent = zh ? '進入 S4 發電機' : 'Open S4 Generator';
+    bG.addEventListener('click', () => setStation(4));
+    goRow.append(bM, bG);
+    grp.appendChild(goRow);
+  } else if (state.station === 1) {
+    grp.appendChild(
+      mkSegGroup(
+        zh ? 'S1 導線形態' : 'S1 Conductor Mode',
+        [
+          { value: 'wire', label: zh ? '長直導線' : 'Straight Wire' },
+          { value: 'coil', label: zh ? '圓形線圈' : 'Circular Coil' },
+          { value: 'solenoid', label: zh ? '螺線管' : 'Solenoid' },
+        ],
+        s.s1Mode,
+        (v) => { s.s1Mode = v; renderStationControls(); updateTelemetry(); }
+      )
+    );
+    grp.appendChild(
+      mkSlider(
+        zh ? '電流 I (負值反方向)' : 'Current I (negative flips)',
+        { min: -8, max: 8, step: 0.2, value: s.s1Current, format: (v) => `${formatSigFigs(v, 3)} A` },
+        (v) => { s.s1Current = v; updateTelemetry(); }
+      )
+    );
+    if (s.s1Mode === 'wire') {
+      grp.appendChild(
+        mkSlider(
+          zh ? '量度距離 r' : 'Distance r',
+          { min: 0.01, max: 0.12, step: 0.005, value: s.s1Radius, format: (v) => `${formatSigFigs(v * 100, 3)} cm` },
+          (v) => { s.s1Radius = v; updateTelemetry(); }
+        )
+      );
+    } else if (s.s1Mode === 'solenoid') {
+      grp.appendChild(
+        mkSlider(
+          zh ? '總匝數 N (L = 20.0 cm)' : 'Turns N (L = 20.0 cm)',
+          { min: 40, max: 400, step: 20, value: s.s1Turns, format: (v) => `${v}` },
+          (v) => { s.s1Turns = v; updateTelemetry(); }
+        )
+      );
+      const tg = document.createElement('div');
+      tg.className = 'toggle-grid';
+      tg.appendChild(
+        mkSwitch(
+          zh ? (s.s1SoftIron ? '軟鐵芯：已插入' : '軟鐵芯：已拔出') : (s.s1SoftIron ? 'Iron Core: IN' : 'Iron Core: OUT'),
+          s.s1SoftIron,
+          (v) => { s.s1SoftIron = v; renderStationControls(); updateTelemetry(); }
+        )
+      );
+      grp.appendChild(tg);
+    }
+  } else if (state.station === 2) {
+    grp.appendChild(
+      mkSegGroup(
+        zh ? 'S2 實驗模式' : 'S2 Force Mode',
+        [
+          { value: 'wire', label: zh ? '單導線 F=BIl' : 'Wire BIl' },
+          { value: 'parallel', label: zh ? '平行導線' : 'Parallel Wires' },
+          { value: 'charge', label: zh ? '運動電荷' : 'Charge BQv' },
+        ],
+        s.s2Mode,
+        (v) => { s.s2Mode = v; renderStationControls(); updateTelemetry(); }
+      )
+    );
+    grp.appendChild(
+      mkSlider(
+        zh ? '磁場 B' : 'Field B',
+        { min: 0.05, max: 0.8, step: 0.05, value: s.fieldB, format: (v) => `${formatSigFigs(v, 3)} T` },
+        (v) => { s.fieldB = v; updateTelemetry(); }
+      )
+    );
+    if (s.s2Mode !== 'charge') {
+      grp.appendChild(
+        mkSlider(
+          s.s2Mode === 'parallel' ? (zh ? '導線 1 電流 I₁' : 'Wire 1 Current I₁') : (zh ? '電流 I' : 'Current I'),
+          { min: -8, max: 8, step: 0.2, value: s.s2Current, format: (v) => `${formatSigFigs(v, 3)} A` },
+          (v) => { s.s2Current = v; updateTelemetry(); }
+        )
+      );
+    }
+    if (s.s2Mode === 'parallel') {
+      grp.appendChild(
+        mkSlider(
+          zh ? '導線間距 d' : 'Wire Separation d',
+          { min: 0.015, max: 0.1, step: 0.005, value: s.s2Sep, format: (v) => `${formatSigFigs(v * 100, 3)} cm` },
+          (v) => { s.s2Sep = v; updateTelemetry(); }
+        )
+      );
+      grp.appendChild(
+        mkSegGroup(
+          zh ? '電流方向關係' : 'Current Direction',
+          [
+            { value: true, label: zh ? '同向 (相吸)' : 'Same (Attract)' },
+            { value: false, label: zh ? '反向 (相斥)' : 'Opposite (Repel)' },
+          ],
+          s.s2SameDir,
+          (v) => { s.s2SameDir = v; renderStationControls(); updateTelemetry(); },
+          'active-cyan'
+        )
+      );
+    } else if (s.s2Mode === 'wire' || s.s2Mode === 'charge') {
+      grp.appendChild(
+        mkSlider(
+          zh ? '夾角 θ (相對 B)' : 'Angle θ to B',
+          { min: 0, max: 180, step: 5, value: s.s2AngleDeg, format: (v) => `${v}°` },
+          (v) => { s.s2AngleDeg = v; updateTelemetry(); }
+        )
+      );
+    }
+  } else if (state.station === 3 || state.station === 4) {
+    const isGen = state.station === 4;
+    // View mode
+    grp.appendChild(
+      mkSegGroup(
+        zh ? '外殼剖視模式' : 'Cutaway Mode',
+        [
+          { value: 'exterior', label: t('viewExterior') },
+          { value: 'cutaway', label: t('viewCutaway') },
+          { value: 'xray', label: t('viewXray') },
+        ],
+        p.viewMode,
+        (v) => { p.viewMode = v; renderStationControls(); }
+      )
+    );
+    // Explode slider
+    grp.appendChild(
+      mkSlider(
+        t('explodeLabel'),
+        { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
+        (v) => { p.explode = v; }
+      )
+    );
+    // Simple vs Practical Real Machine
+    grp.appendChild(
+      mkSegGroup(
+        zh ? '摩打/發電機結構' : 'Machine Build',
+        [
+          { value: 'simple', label: t('buildSimple') },
+          { value: 'practical', label: t('buildPractical') },
+        ],
+        s.machineBuild,
+        (v) => {
+          s.machineBuild = v;
+          if (v === 'practical') s.softIronCore = true;
+          renderStationControls();
+          updateTelemetry();
+        },
+        'active-cyan'
+      )
+    );
+    // Ring type
+    grp.appendChild(
+      mkSegGroup(
+        zh ? '換向部件' : 'Ring Assembly',
+        [
+          { value: 'commutator', label: t('ringComm') },
+          { value: 'slip', label: t('ringSlip') },
+        ],
+        isGen ? s.genRingType : s.motorRingType,
+        (v) => {
+          if (isGen) s.genRingType = v;
+          else s.motorRingType = v;
+          renderStationControls();
+          updateTelemetry();
+        }
+      )
+    );
+    // Angle scrub slider (useful in paused inspection)
+    grp.appendChild(
+      mkSlider(
+        zh ? '轉子角度 θ' : 'Coil Angle θ',
+        {
+          min: 0,
+          max: 360,
+          step: 1,
+          value: Math.round(((s.thetaRad * 180) / Math.PI) % 360),
+          format: (v) => `${v}°`,
+        },
+        (v) => {
+          s.thetaRad = (v * Math.PI) / 180;
+          state.pres.paused = true;
+          updateTransportUI();
+          updateTelemetry();
+        }
+      )
+    );
+    grp.appendChild(
+      mkSlider(
+        zh ? '磁場強度 B' : 'Field Strength B',
+        { min: 0.05, max: 0.6, step: 0.05, value: s.fieldB, format: (v) => `${formatSigFigs(v, 3)} T` },
+        (v) => { s.fieldB = v; updateTelemetry(); }
+      )
+    );
+
+    if (!isGen) {
+      grp.appendChild(
+        mkSlider(
+          zh ? '電流 I' : 'Current I',
+          { min: 0.2, max: 6, step: 0.2, value: s.motorCurrent, format: (v) => `${formatSigFigs(v, 3)} A` },
+          (v) => { s.motorCurrent = v; updateTelemetry(); }
+        )
+      );
+      const tg = document.createElement('div');
+      tg.className = 'toggle-grid';
+      tg.append(
+        mkSwitch(s.circuitClosed ? t('switchClosed') : t('switchOpen'), s.circuitClosed, (v) => { s.circuitClosed = v; renderStationControls(); updateTelemetry(); }, !s.circuitClosed),
+        mkSwitch(s.magnetEnabled ? t('magnetOn') : t('magnetOff'), s.magnetEnabled, (v) => { s.magnetEnabled = v; renderStationControls(); updateTelemetry(); }, !s.magnetEnabled),
+        mkSwitch(t('batRev'), s.batteryReversed, (v) => { s.batteryReversed = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(t('poleSwap'), s.polesSwapped, (v) => { s.polesSwapped = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(t('ironCore'), s.softIronCore, (v) => { s.softIronCore = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(t('backEmf'), s.backEmfEnabled, (v) => { s.backEmfEnabled = v; renderStationControls(); updateTelemetry(); })
+      );
+      grp.appendChild(tg);
+    } else {
+      grp.appendChild(
+        mkSlider(
+          zh ? '轉速 ω (頻率 f = ω/2π)' : 'Angular Speed ω',
+          { min: 1.5, max: 18, step: 0.5, value: s.genOmega, format: (v) => `${formatSigFigs(v / (Math.PI * 2), 3)} Hz` },
+          (v) => { s.genOmega = v; updateTelemetry(); }
+        )
+      );
+      const tg = document.createElement('div');
+      tg.className = 'toggle-grid';
+      tg.append(
+        mkSwitch(s.genLoadConnected ? t('loadOn') : t('loadOff'), s.genLoadConnected, (v) => { s.genLoadConnected = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(t('poleSwap'), s.polesSwapped, (v) => { s.polesSwapped = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(t('ironCore'), s.softIronCore, (v) => { s.softIronCore = v; renderStationControls(); updateTelemetry(); })
+      );
+      grp.appendChild(tg);
+    }
+  } else if (state.station === 5) {
+    grp.appendChild(
+      mkSlider(
+        t('explodeLabel'),
+        { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
+        (v) => { p.explode = v; }
+      )
+    );
+    grp.appendChild(
+      mkSegGroup(
+        zh ? '變壓器鐵芯結構' : 'Core Structure',
+        [
+          { value: true, label: t('lamCore') },
+          { value: false, label: t('solidCore') },
+        ],
+        s.s5Laminated,
+        (v) => { s.s5Laminated = v; renderStationControls(); updateTelemetry(); },
+        'active-cyan'
+      )
+    );
+    grp.appendChild(
+      mkSlider(
+        zh ? '原線圈匝數 Nₚ' : 'Primary Turns Nₚ',
+        { min: 100, max: 2000, step: 100, value: s.txNp, format: (v) => `${v}` },
+        (v) => { s.txNp = v; updateTelemetry(); }
+      )
+    );
+    grp.appendChild(
+      mkSlider(
+        zh ? '副線圈匝數 Nₛ' : 'Secondary Turns Nₛ',
+        { min: 20, max: 2000, step: 20, value: s.txNs, format: (v) => `${v}` },
+        (v) => { s.txNs = v; updateTelemetry(); }
+      )
+    );
+    grp.appendChild(
+      mkSlider(
+        zh ? '高壓輸電電壓 V (P = 1 MW, R = 2 Ω)' : 'Grid Voltage V (1 MW, R = 2 Ω)',
+        { min: 10, max: 400, step: 10, value: s.s5VoltageKv, format: (v) => `${v} kV` },
+        (v) => { s.s5VoltageKv = v; updateTelemetry(); }
+      )
+    );
+  }
+
+  root.appendChild(grp);
+}
+
+// =========================================================================
+// LIVE TELEMETRY (Strictly from emPhysics.js SSOT at 3 sf)
+// =========================================================================
+function setMetrics(cells, badgeText = '', bannerText = '') {
+  dom.telemetryGrid.innerHTML = cells
+    .map(
+      (c) => `
+      <div class="metric-cell">
+        <div class="metric-label">${c.k}</div>
+        <div class="metric-val ${c.cls || ''}">${c.v}</div>
+      </div>`
+    )
+    .join('');
+  dom.stageBadge.textContent = badgeText;
+  if (bannerText) {
+    dom.modeBanner.textContent = bannerText;
+    dom.modeBanner.classList.remove('hidden');
+  } else {
+    dom.modeBanner.classList.add('hidden');
+  }
+}
+
+function getPhysicsSnapshot() {
+  const s = state.sci;
+  const isPractical = s.machineBuild === 'practical';
+  if (state.station === 1) {
+    if (s.s1Mode === 'wire') return computeStraightWireB({ I: s.s1Current, r: s.s1Radius });
+    if (s.s1Mode === 'coil') return computeCircularCoilCenterB({ I: s.s1Current, R: 0.06, N: 10 });
+    return computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: 0.2, softIronCore: s.s1SoftIron });
+  }
+  if (state.station === 2) {
+    if (s.s2Mode === 'wire') return computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg });
+    if (s.s2Mode === 'parallel') return computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d: s.s2Sep, sameDirection: s.s2SameDir });
+    return computeChargeForce({ B: s.fieldB, angleDeg: s.s2AngleDeg });
+  }
+  if (state.station === 4) {
+    return computeGeneratorState({
+      thetaRad: s.thetaRad,
+      omegaRadS: s.genOmega,
+      B: s.fieldB,
+      N: isPractical ? 60 : 20,
+      ringType: s.genRingType,
+      poleType: isPractical ? 'curved' : 'flat',
+      coilCount: isPractical ? 6 : 1,
+      polesSwapped: s.polesSwapped,
+      softIronCore: s.softIronCore,
+      loadConnected: s.genLoadConnected,
+    });
+  }
+  if (state.station === 5) {
+    return {
+      eddy: computeEddyComparison({ B: 0.5, f: 50, laminated: s.s5Laminated }),
+      tx: computeTransformer({ Vp: s.txVp, Np: s.txNp, Ns: s.txNs, coreType: s.s5Laminated ? 'laminated' : 'solid' }),
+      grid: computeGridTransmission({ P_gen: 1e6, V_trans: s.s5VoltageKv * 1000, R_cable: 2 }),
+    };
+  }
+  return computeMotorState({
+    thetaRad: s.thetaRad,
+    B: s.fieldB,
+    I: s.motorCurrent,
+    N: isPractical ? 60 : s.motorTurns,
+    poleType: isPractical ? 'curved' : 'flat',
+    ringType: s.motorRingType,
+    coilCount: isPractical ? 6 : 1,
+    batteryReversed: s.batteryReversed,
+    polesSwapped: s.polesSwapped,
+    magnetEnabled: s.magnetEnabled,
+    circuitClosed: s.circuitClosed,
+    softIronCore: s.softIronCore,
+    backEmfEnabled: s.backEmfEnabled,
+    omegaRadS: Math.abs(motorOmega),
+  });
+}
+
+function updateTelemetry() {
+  const zh = isZh();
+  const s = state.sci;
+  const snap = getPhysicsSnapshot();
+
+  dom.telemetryTag.className = `badge ${state.station === 3 && s.backEmfEnabled ? 'badge-ext' : 'badge-core'}`;
+  dom.telemetryTag.textContent = state.station === 3 && s.backEmfEnabled ? t('badgeExt') : t('badgeCore');
+
+  if (state.station === 1) {
+    if (s.s1Mode === 'wire') {
+      setMetrics(
+        [
+          { k: 'B(r)', v: formatAutoPrefix(snap.B, 'T'), cls: 'is-cyan' },
+          { k: zh ? '方向' : 'Direction', v: snap.direction === 'ccw' ? 'CCW (⊙)' : snap.direction === 'cw' ? 'CW (⊗)' : '0', cls: 'is-gold' },
+          { k: 'I', v: `${formatSigFigs(s.s1Current, 3)} A` },
+          { k: 'r', v: `${formatSigFigs(s.s1Radius * 100, 3)} cm` },
+        ],
+        `S1 · B = ${formatAutoPrefix(snap.B, 'T')}`
+      );
+    } else if (s.s1Mode === 'coil') {
+      setMetrics(
+        [
+          { k: zh ? '圓心 B' : 'Center B', v: formatAutoPrefix(snap.B, 'T'), cls: 'is-cyan' },
+          { k: zh ? '前端磁極' : 'Front Pole', v: snap.polarity === 'north_front' ? 'N' : snap.polarity === 'south_front' ? 'S' : '—', cls: 'is-gold' },
+          { k: 'I', v: `${formatSigFigs(s.s1Current, 3)} A` },
+          { k: 'N', v: '10' },
+        ],
+        `S1 · B = ${formatAutoPrefix(snap.B, 'T')}`
+      );
+    } else {
+      setMetrics(
+        [
+          { k: zh ? '管內中心 B' : 'Center B', v: formatAutoPrefix(snap.B_center, 'T'), cls: 'is-cyan' },
+          { k: zh ? '管口 B/2' : 'End B/2', v: formatAutoPrefix(snap.B_end, 'T') },
+          { k: zh ? '相對磁導 μᵣ' : 'Core μᵣ', v: `${snap.muR}×`, cls: 'is-gold' },
+          { k: zh ? '磁極 (右端)' : 'Right Pole', v: snap.polarity === 'north_right' ? 'N' : snap.polarity === 'north_left' ? 'S' : '—' },
+        ],
+        `S1 · B = ${formatAutoPrefix(snap.B_center, 'T')} · ${s.s1SoftIron ? 'μᵣ=200' : 'Air'}`,
+        s.s1SoftIron ? (zh ? '模型假設：μᵣ = 200 為非飽和軟鐵芯教學示意倍數。' : 'Assumption: μᵣ = 200 is illustrative only.') : ''
+      );
+    }
+    return;
+  }
+
+  if (state.station === 2) {
+    if (s.s2Mode === 'wire') {
+      setMetrics(
+        [
+          { k: 'F = BIl sin θ', v: formatAutoPrefix(snap.F, 'N'), cls: 'is-violet' },
+          { k: 'sin θ', v: formatSigFigs(snap.sinTheta, 3) },
+          { k: 'B', v: `${formatSigFigs(s.fieldB, 3)} T`, cls: 'is-cyan' },
+          { k: 'θ', v: `${s.s2AngleDeg}°` },
+        ],
+        `S2 · F = ${formatAutoPrefix(snap.F, 'N')}`,
+        snap.isParallel ? (zh ? '導線平行磁場線：sin 0° = 0 ⇒ 零磁力。' : 'Parallel to B: sin 0° = 0 ⇒ F = 0 N.') : ''
+      );
+    } else if (s.s2Mode === 'parallel') {
+      const label = snap.interaction === 'attract' ? (zh ? '互相吸引' : 'Attract') : snap.interaction === 'repel' ? (zh ? '互相排斥' : 'Repel') : 'F = 0';
+      setMetrics(
+        [
+          { k: 'F (L=0.5 m)', v: formatAutoPrefix(snap.F, 'N'), cls: 'is-violet' },
+          { k: 'F / L', v: `${formatAutoPrefix(snap.forcePerMeter, 'N')} m⁻¹` },
+          { k: 'B₁ at 2', v: formatAutoPrefix(snap.B1at2, 'T'), cls: 'is-cyan' },
+          { k: zh ? '作用' : 'Action', v: label, cls: 'is-gold' },
+        ],
+        `S2 · ${label} · ${formatAutoPrefix(snap.F, 'N')}`
+      );
+    } else {
+      setMetrics(
+        [
+          { k: 'F = BQv sin θ', v: formatAutoPrefix(snap.F, 'N'), cls: 'is-violet' },
+          { k: zh ? '軌道半徑 r' : 'Orbit r', v: Number.isFinite(snap.radius) ? formatAutoPrefix(snap.radius, 'm') : '∞', cls: 'is-green' },
+          { k: 'v', v: '2.00 × 10^6 m s⁻¹' },
+          { k: 'θ', v: `${s.s2AngleDeg}°` },
+        ],
+        `S2 · e⁻ · F = ${formatAutoPrefix(snap.F, 'N')}`
+      );
+    }
+    return;
+  }
+
+  if (state.station === 4) {
+    const deg = Math.round(snap.thetaDeg);
+    const rmsText = snap.emfRms !== null ? `${formatSigFigs(snap.emfRms, 3)} V` : zh ? 'N/A（非正弦）' : 'N/A (non-sine)';
+    setMetrics(
+      [
+        { k: 'θ', v: `${deg}°`, cls: 'is-gold' },
+        { k: 'Φ = BA sin θ', v: formatAutoPrefix(snap.flux, 'Wb'), cls: 'is-cyan' },
+        { k: zh ? '輸出 ε_out' : 'Output ε_out', v: `${formatSigFigs(snap.emfOut, 3)} V`, cls: 'is-gold' },
+        { k: 'V_rms', v: rmsText, cls: snap.emfRms !== null ? 'is-green' : '' },
+        { k: 'f', v: `${formatSigFigs(snap.freqHz, 3)} Hz` },
+        { k: zh ? '楞次阻力矩' : 'Lenz τ', v: `${formatSigFigs(snap.lenzTorque * 1e3, 3)} mN m`, cls: 'is-violet' },
+      ],
+      `S4 · ${s.genRingType === 'slip' ? 'A.C.' : 'D.C.'} · θ=${deg}° · ε=${formatSigFigs(snap.emfOut, 3)} V`,
+      s.genLoadConnected
+        ? (zh ? '負載燈泡已接通：產生感生電流及反向楞次阻力矩。' : 'Bulb load connected: Lenz braking torque opposes rotation.')
+        : (zh ? '開路空轉：ε 存在但 I_ind = 0、阻力矩 = 0。' : 'Open circuit: ε exists, I_ind = 0, zero Lenz drag.')
+    );
+    return;
+  }
+
+  if (state.station === 5) {
+    const { eddy, tx, grid } = snap;
+    setMetrics(
+      [
+        { k: zh ? '變壓輸出 Vₛ' : 'Output Vₛ', v: `${formatSigFigs(tx.Vs, 3)} V`, cls: 'is-gold' },
+        { k: zh ? '渦流損耗' : 'Eddy Loss', v: `${formatSigFigs(eddy.P_active, 3)} W`, cls: s.s5Laminated ? 'is-green' : 'is-red' },
+        { k: zh ? '輸電電流 I' : 'Line I', v: `${formatSigFigs(grid.I_line, 3)} A`, cls: 'is-cyan' },
+        { k: zh ? '電纜損耗 %' : 'Cable Loss', v: `${formatSigFigs(grid.lossPct, 3)}%`, cls: grid.lossPct < 1 ? 'is-green' : 'is-red' },
+      ],
+      `S5 · Vₛ=${formatSigFigs(tx.Vs, 3)} V · Loss=${formatSigFigs(grid.lossPct, 3)}%`
+    );
+    return;
+  }
+
+  // S0 / S3 Motor
+  const deg = Math.round(snap.thetaDeg);
+  const noteMap = {
+    switch_open: zh ? '開關已斷開：I = 0，零力矩。' : 'Switch open: I = 0, zero torque.',
+    no_field: zh ? '外部磁場 B = 0：零磁力。' : 'Magnetic field off: zero force.',
+    torque_reversed: zh ? '陷阱示範！裝了雙滑環，過 90° 後力矩反向拉回垂直位。' : 'Slip-ring trap! Torque reversed past 90°, stalling coil.',
+    in_gap: zh ? '碳刷正跨過換向器絕緣縫（開路），靠慣性越過 90°。' : 'Brushes crossing insulating gap; inertia carries coil through.',
+    dead_spot: zh ? '90° 垂直死點：力臂為零。' : 'Vertical dead spot (90°): zero torque arm.',
+    oscillating: zh ? '雙滑環模式：即將在 90° 位置來回震盪停止。' : 'Slip-ring mode: oscillates toward 90°.',
+  };
+  const cells = [
+    { k: 'θ', v: `${deg}°`, cls: 'is-gold' },
+    { k: 'τ', v: `${formatSigFigs(snap.torque_mNm, 3)} mN m`, cls: 'is-violet' },
+    { k: zh ? 'A 邊電流 iA' : 'Side A iA', v: snap.iA > 0 ? '⊙ (+Z)' : snap.iA < 0 ? '⊗ (−Z)' : '0', cls: 'is-gold' },
+    { k: 'I_eff', v: `${formatSigFigs(snap.I_eff, 3)} A` },
+    { k: 'B_eff', v: `${formatSigFigs(snap.B_eff, 3)} T`, cls: 'is-cyan' },
+    {
+      k: s.backEmfEnabled ? (zh ? '反電動勢 ε_b' : 'Back e.m.f.') : (zh ? '力矩紋波' : 'Ripple'),
+      v: s.backEmfEnabled
+        ? `${formatSigFigs(snap.backEmf, 3)} V`
+        : `${formatSigFigs(
+            sampleMotorTorqueCurve(
+              {
+                B: s.fieldB,
+                I: s.motorCurrent,
+                N: s.machineBuild === 'practical' ? 60 : s.motorTurns,
+                poleType: s.machineBuild === 'practical' ? 'curved' : 'flat',
+                ringType: s.motorRingType,
+                coilCount: s.machineBuild === 'practical' ? 6 : 1,
+                softIronCore: s.softIronCore,
+              },
+              72
+            ).ripplePct,
+            3
+          )}%`,
+    },
+  ];
+  setMetrics(
+    cells,
+    `${state.station === 0 ? 'S0' : 'S3'} · θ=${deg}° · τ=${formatSigFigs(snap.torque_mNm, 3)} mN m`,
+    state.station === 0 ? '' : noteMap[snap.modeNote] || ''
+  );
+}
+
+// =========================================================================
+// NAVIGATION, VIEW, TOUR & QUIZ
+// =========================================================================
+function setStation(id) {
+  const next = Math.max(0, Math.min(5, Math.round(Number(id) || 0)));
+  state.station = next;
+  state.learn.activePreset = null;
+  if (next === 3 || next === 4) {
+    state.pres.camPreset = 'iso';
+    engine.flyTo(CAM_PRESETS.machine.iso.pos, CAM_PRESETS.machine.iso.target);
+  } else if (next === 0) {
+    engine.flyTo([3.2, 2.0, 4.65], [-0.5, -0.1, 0]);
+  } else if (next === 1) {
+    engine.flyTo(CAM_PRESETS.s1.pos, CAM_PRESETS.s1.target);
+  } else if (next === 2) {
+    engine.flyTo(CAM_PRESETS.s2.pos, CAM_PRESETS.s2.target);
+  } else if (next === 5) {
+    engine.flyTo(CAM_PRESETS.s5.pos, CAM_PRESETS.s5.target);
+  }
+  dom.s0Overlay.classList.toggle('hidden', next !== 0);
+  renderStationTabs();
+  renderPresetButtons();
+  renderStationControls();
+  renderInspector();
+  refreshEngineLabels();
+  updateTelemetry();
+}
+
+function setCamPreset(name) {
+  const p = CAM_PRESETS.machine[name];
+  if (!p) return;
+  state.pres.camPreset = name;
+  document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.cam === name);
+  });
+  engine.flyTo(p.pos, p.target);
+}
+
+function applyPreset(presetId) {
+  const p = PRESETS.find((x) => x.id === presetId);
+  if (!p) return;
+  p.apply(state);
+  state.learn.activePreset = p.id;
+  if (state.station === 3) motorOmega = 0;
+  setStation(state.station);
+  state.learn.activePreset = p.id;
+  renderPresetButtons();
+  renderStationControls();
+  updateTransportUI();
+  updateTelemetry();
+}
+
+function toggleTheatre(force) {
+  const next = typeof force === 'boolean' ? force : !state.pres.theatreMode;
+  state.pres.theatreMode = next;
+  document.body.classList.toggle('theatre-mode', next);
+  dom.btnTheatre.setAttribute('aria-pressed', next ? 'true' : 'false');
+  dom.theatreLabel.textContent = next ? t('btnExitTheatre') : t('btnTheatre');
+  if (next) setDrawerOpen(false);
+  resizeAll();
+}
+
+function setDrawerOpen(open) {
+  state.pres.drawerOpen = Boolean(open);
+  dom.sidePanel.classList.toggle('drawer-open', state.pres.drawerOpen);
+  dom.drawerBackdrop.classList.toggle('hidden', !state.pres.drawerOpen);
+  dom.btnDrawerToggle.setAttribute('aria-expanded', state.pres.drawerOpen ? 'true' : 'false');
+}
+
+function updateTransportUI() {
+  const paused = state.pres.paused;
+  dom.btnPlay.setAttribute('aria-pressed', paused ? 'true' : 'false');
+  dom.playLabel.textContent = paused ? t('btnPlay') : t('btnPause');
+  dom.playIcon.innerHTML = paused
+    ? '<polygon points="6 4 20 12 6 20 6 4"></polygon>'
+    : '<rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect>';
+  dom.speedSelect.value = String(state.pres.speed);
+  const syncTog = (btn, on) => {
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
+  syncTog(dom.btnTogLabels, state.pres.showLabels);
+  syncTog(dom.btnTogVectors, state.pres.showVectors);
+  syncTog(dom.btnTogBField, state.pres.showBField);
+  syncTog(dom.btnTogHand, state.pres.showHand);
+  dom.btnTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
+  dom.btnQuizTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
+}
+
+// TOUR
+function syncLayoutClasses() {
+  document.body.classList.toggle('theatre-mode', state.pres.theatreMode);
+  dom.btnTheatre.setAttribute('aria-pressed', state.pres.theatreMode ? 'true' : 'false');
+  dom.theatreLabel.textContent = state.pres.theatreMode ? t('btnExitTheatre') : t('btnTheatre');
+  dom.workspace.classList.toggle('side-collapsed', state.pres.sideCollapsed);
+  resizeAll();
+}
+
+function snapCamForStation(next) {
+  const target =
+    next === 0
+      ? { pos: [3.2, 2.0, 4.65], target: [-0.5, -0.1, 0] }
+      : next === 1
+      ? CAM_PRESETS.s1
+      : next === 2
+      ? CAM_PRESETS.s2
+      : next === 5
+      ? CAM_PRESETS.s5
+      : CAM_PRESETS.machine[state.pres.camPreset] || CAM_PRESETS.machine.iso;
+  engine.camera.position.set(target.pos[0], target.pos[1], target.pos[2]);
+  engine.controls.target.set(target.target[0], target.target[1], target.target[2]);
+  engine.controls.update();
+  engine.camAnim = null;
+}
+
+function openTour() {
+  if (state.learn.quizOpen || quizDemoActive) closeQuiz(false);
+  if (!state.learn.tourOpen) stateStack.push('tour', state);
+  state.learn.tourOpen = true;
+  state.learn.tourStep = 0;
+  tourAutoPlaying = true;
+  applyTourChapter(0);
+  dom.tourBar.classList.remove('hidden');
+  dom.s0Overlay.classList.add('hidden');
+}
+
+function applyTourChapter(idx) {
+  const n = TOUR_CHAPTERS.length;
+  const step = ((idx % n) + n) % n;
+  state.learn.tourStep = step;
+  const ch = TOUR_CHAPTERS[step];
+  ch.apply(state);
+  tourStartMs = performance.now();
+  // Audio-Master hook placeholder
+  if (tourAudioEl) {
+    try { tourAudioEl.pause(); } catch { /* ignore */ }
+    tourAudioEl = null;
+  }
+  renderStationTabs();
+  renderStationControls();
+  renderInspector();
+  refreshEngineLabels();
+  updateTourUI();
+  updateTelemetry();
+}
+
+function updateTourUI() {
+  if (!state.learn.tourOpen) {
+    dom.tourBar.classList.add('hidden');
+    return;
+  }
+  dom.tourBar.classList.remove('hidden');
+  const ch = TOUR_CHAPTERS[state.learn.tourStep];
+  const copy = isZh() ? ch.zh : ch.en;
+  dom.tourTitle.textContent = copy.title;
+  dom.tourSubtitle.textContent = copy.subtitle;
+  dom.btnTourPlay.textContent = tourAutoPlaying ? (isZh() ? '暫停' : 'Pause') : (isZh() ? '繼續' : 'Play');
+}
+
+function closeTour() {
+  if (!state.learn.tourOpen) return;
+  state.learn.tourOpen = false;
+  if (tourAudioEl) {
+    try { tourAudioEl.pause(); } catch { /* ignore */ }
+    tourAudioEl = null;
+  }
+  dom.tourBar.classList.add('hidden');
+  stateStack.pop('tour', state);
+  dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
+  syncLayoutClasses();
+  snapCamForStation(state.station);
+  renderStationTabs();
+  renderStationControls();
+  renderInspector();
+  refreshEngineLabels();
+  updateTransportUI();
+  updateTelemetry();
+}
+
+// QUIZ
+function openQuiz() {
+  if (state.learn.tourOpen) closeTour();
+  if (!state.learn.quizOpen) {
+    lastQuizFocused = document.activeElement;
+    stateStack.push('quiz', state);
+  }
+  state.learn.quizOpen = true;
+  quizDemoActive = false;
+  dom.btnReturnQuiz.classList.add('hidden');
+  dom.quizBackdrop.classList.remove('hidden');
+  renderQuiz();
+  dom.btnQuizClose.focus();
+}
+
+function closeQuiz(restore = true) {
+  if (!state.learn.quizOpen && !quizDemoActive) return;
+  state.learn.quizOpen = false;
+  quizDemoActive = false;
+  dom.btnReturnQuiz.classList.add('hidden');
+  dom.quizBackdrop.classList.add('hidden');
+  if (restore) {
+    stateStack.pop('quiz', state);
+    dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
+    syncLayoutClasses();
+    snapCamForStation(state.station);
+    renderStationTabs();
+    renderStationControls();
+    renderInspector();
+    refreshEngineLabels();
+    updateTransportUI();
+    updateTelemetry();
+    if (lastQuizFocused && typeof lastQuizFocused.focus === 'function') {
+      lastQuizFocused.focus();
+    }
+  }
+}
+
+function renderQuiz() {
+  const zh = isZh();
+  const ans = state.learn.quizAnswers;
+  let correct = 0;
+  let answered = 0;
+  for (const q of QUIZ_QUESTIONS) {
+    if (ans[q.id] !== undefined) {
+      answered++;
+      if (ans[q.id] === q.ans) correct++;
+    }
+  }
+  dom.quizScoreText.textContent = state.learn.teacherMode
+    ? zh
+      ? `已答 ${answered}/${QUIZ_QUESTIONS.length}（教師模式已隱藏答案與分數）`
+      : `Answered ${answered}/${QUIZ_QUESTIONS.length} (Teacher Mode: answers & score hidden)`
+    : zh
+      ? `已答 ${answered}/${QUIZ_QUESTIONS.length} · 答對 ${correct}`
+      : `Answered ${answered}/${QUIZ_QUESTIONS.length} · Correct ${correct}`;
+
+  document.querySelectorAll('[data-qfilter]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.qfilter === state.learn.quizFilter);
+  });
+
+  const filtered = QUIZ_QUESTIONS.filter((q) => {
+    const pick = ans[q.id];
+    if (state.learn.quizFilter === 'wrong') return pick !== undefined && pick !== q.ans;
+    if (state.learn.quizFilter === 'unanswered') return pick === undefined;
+    return true;
+  });
+
+  dom.quizList.innerHTML = '';
+  if (filtered.length === 0) {
+    dom.quizList.innerHTML = `<p style="color:var(--muted);text-align:center">${zh ? '此篩選暫無題目。' : 'No questions match this filter.'}</p>`;
+    return;
+  }
+
+  for (const q of filtered) {
+    const copy = zh ? q.zh : q.en;
+    const pick = ans[q.id];
+    const card = document.createElement('div');
+    card.className = 'q-item';
+    card.innerHTML = `<div class="q-title">${q.id.toUpperCase()}. ${copy.q}</div>`;
+
+    const opts = document.createElement('div');
+    opts.className = 'q-opts';
+    copy.opts.forEach((label, idx) => {
+      const ob = document.createElement('button');
+      ob.type = 'button';
+      ob.className = 'q-opt';
+      if (!state.learn.teacherMode && pick !== undefined) {
+        if (idx === pick) ob.classList.add(pick === q.ans ? 'selected-ok' : 'selected-err');
+        else if (idx === q.ans && pick !== q.ans) ob.classList.add('reveal-ok');
+      }
+      ob.textContent = `${String.fromCharCode(65 + idx)}. ${label}`;
+      ob.addEventListener('click', () => {
+        state.learn.quizAnswers[q.id] = idx;
+        renderQuiz();
+      });
+      opts.appendChild(ob);
+    });
+    card.appendChild(opts);
+
+    const foot = document.createElement('div');
+    foot.className = 'q-foot';
+    const demoBtn = document.createElement('button');
+    demoBtn.type = 'button';
+    demoBtn.className = 'btn-sm';
+    demoBtn.textContent = t('quizDemo3D');
+    demoBtn.addEventListener('click', () => {
+      q.demo(state);
+      quizDemoActive = true;
+      state.learn.quizOpen = false;
+      dom.quizBackdrop.classList.add('hidden');
+      dom.btnReturnQuiz.classList.remove('hidden');
+      dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
+      renderStationTabs();
+      renderStationControls();
+      renderInspector();
+      refreshEngineLabels();
+      updateTransportUI();
+      updateTelemetry();
+    });
+    foot.appendChild(demoBtn);
+    card.appendChild(foot);
+
+    if (state.learn.teacherMode) {
+      const note = document.createElement('div');
+      note.className = 'q-exp';
+      note.textContent = t('quizTeacherHidden');
+      card.appendChild(note);
+    } else if (pick !== undefined) {
+      const exp = document.createElement('div');
+      exp.className = 'q-exp';
+      exp.textContent = copy.exp;
+      card.appendChild(exp);
+    }
+    dom.quizList.appendChild(card);
+  }
+}
+
+// =========================================================================
+// EVENTS & RESIZE
+// =========================================================================
+function resizeAll() {
+  const rect = dom.stage3d.getBoundingClientRect();
+  engine.resize(rect.width, rect.height);
+  renderCrossSection2D(dom.cross2d, state);
+  renderGraph2D(dom.graph2d, state);
+}
+
+const ro = new ResizeObserver(() => resizeAll());
+ro.observe(dom.stage3d);
+ro.observe(dom.cross2d.parentElement);
+ro.observe(dom.graph2d.parentElement);
+window.addEventListener('resize', () => {
+  if (window.innerWidth > 680) dom.mobileCaption.classList.add('hidden');
+  resizeAll();
+});
+
+dom.btnLang.addEventListener('click', () => {
+  state.prefs.lang = isZh() ? 'en' : 'zh';
+  saveLang(state.prefs.lang);
+  updateStaticCopy();
+});
+
+dom.btnTour.addEventListener('click', () => (state.learn.tourOpen ? closeTour() : openTour()));
+dom.btnTourClose.addEventListener('click', closeTour);
+dom.btnTourPrev.addEventListener('click', () => applyTourChapter(state.learn.tourStep - 1));
+dom.btnTourNext.addEventListener('click', () => applyTourChapter(state.learn.tourStep + 1));
+dom.btnTourReplay.addEventListener('click', () => applyTourChapter(state.learn.tourStep));
+dom.btnTourPlay.addEventListener('click', () => {
+  tourAutoPlaying = !tourAutoPlaying;
+  tourStartMs = performance.now();
+  updateTourUI();
+});
+
+dom.btnQuiz.addEventListener('click', () => (state.learn.quizOpen ? closeQuiz(true) : openQuiz()));
+dom.btnQuizClose.addEventListener('click', () => closeQuiz(true));
+dom.btnReturnQuiz.addEventListener('click', () => {
+  quizDemoActive = false;
+  state.learn.quizOpen = true;
+  dom.btnReturnQuiz.classList.add('hidden');
+  dom.quizBackdrop.classList.remove('hidden');
+  renderQuiz();
+});
+dom.btnQuizTeacher.addEventListener('click', () => {
+  state.learn.teacherMode = !state.learn.teacherMode;
+  updateTransportUI();
+  renderQuiz();
+});
+dom.btnQuizRetryWrong.addEventListener('click', () => {
+  for (const q of QUIZ_QUESTIONS) {
+    const pick = state.learn.quizAnswers[q.id];
+    if (pick !== undefined && pick !== q.ans) delete state.learn.quizAnswers[q.id];
+  }
+  state.learn.quizFilter = 'unanswered';
+  renderQuiz();
+});
+document.querySelectorAll('[data-qfilter]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.learn.quizFilter = b.dataset.qfilter;
+    renderQuiz();
+  });
+});
+
+dom.btnTeacher.addEventListener('click', () => {
+  state.learn.teacherMode = !state.learn.teacherMode;
+  updateTransportUI();
+  if (state.learn.quizOpen) renderQuiz();
+});
+
+dom.btnTheatre.addEventListener('click', () => toggleTheatre());
+dom.btnDrawerToggle.addEventListener('click', () => setDrawerOpen(!state.pres.drawerOpen));
+dom.btnDrawerClose.addEventListener('click', () => setDrawerOpen(false));
+dom.drawerBackdrop.addEventListener('click', () => setDrawerOpen(false));
+
+dom.btnCollapseSide.addEventListener('click', () => {
+  state.pres.sideCollapsed = !state.pres.sideCollapsed;
+  dom.workspace.classList.toggle('side-collapsed', state.pres.sideCollapsed);
+  resizeAll();
+});
+
+dom.btnS0Motor.addEventListener('click', () => setStation(3));
+dom.btnS0Gen.addEventListener('click', () => setStation(4));
+
+document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
+  b.addEventListener('click', () => setCamPreset(b.dataset.cam));
+});
+
+dom.btnPlay.addEventListener('click', () => {
+  state.pres.paused = !state.pres.paused;
+  updateTransportUI();
+});
+
+dom.btnReset.addEventListener('click', () => {
+  const keepLang = state.prefs.lang;
+  const keepStation = state.station;
+  const fresh = createInitialState();
+  fresh.prefs.lang = keepLang;
+  fresh.station = keepStation;
+  Object.assign(state.sci, fresh.sci);
+  Object.assign(state.pres, fresh.pres);
+  state.learn.activePreset = null;
+  state.learn.selectedPart = null;
+  motorOmega = 0;
+  document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.cam === 'iso');
+  });
+  syncLayoutClasses();
+  snapCamForStation(keepStation);
+  renderStationControls();
+  renderInspector();
+  renderPresetButtons();
+  updateTransportUI();
+  updateTelemetry();
+});
+
+dom.speedSelect.addEventListener('change', () => {
+  state.pres.speed = Number(dom.speedSelect.value) || 1;
+});
+
+dom.btnTogLabels.addEventListener('click', () => {
+  state.pres.showLabels = !state.pres.showLabels;
+  updateTransportUI();
+});
+dom.btnTogVectors.addEventListener('click', () => {
+  state.pres.showVectors = !state.pres.showVectors;
+  updateTransportUI();
+});
+dom.btnTogBField.addEventListener('click', () => {
+  state.pres.showBField = !state.pres.showBField;
+  updateTransportUI();
+});
+dom.btnTogHand.addEventListener('click', () => {
+  state.pres.showHand = !state.pres.showHand;
+  updateTransportUI();
+});
+
+// Keyboard shortcuts + Modal Focus Trap
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (state.learn.quizOpen) { e.preventDefault(); closeQuiz(true); return; }
+    if (state.learn.tourOpen) { e.preventDefault(); closeTour(); return; }
+    if (state.pres.drawerOpen) { e.preventDefault(); setDrawerOpen(false); return; }
+    if (state.pres.theatreMode) { e.preventDefault(); toggleTheatre(false); return; }
+  }
+  if (e.key === 'Tab' && state.learn.quizOpen) {
+    const focusables = dom.quizModal.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+  if (e.code === 'Space' && !state.learn.quizOpen && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
+    e.preventDefault();
+    state.pres.paused = !state.pres.paused;
+    updateTransportUI();
+  }
+});
+
+// =========================================================================
+// MAIN ANIMATION LOOP (Monotonic + visibilitychange pause)
+// =========================================================================
+let telemetryTick = 0;
+
+function tick(nowMs) {
+  const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
+  lastFrameMs = nowMs;
+
+  if (!state.pres.paused) {
+    const spd = state.pres.speed || 1;
+    if (state.station === 0) {
+      state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + 0.7 * dt * spd);
+    } else if (state.station === 3) {
+      const isPractical = state.sci.machineBuild === 'practical';
+      const ms = computeMotorState({
+        thetaRad: state.sci.thetaRad,
+        B: state.sci.fieldB,
+        I: state.sci.motorCurrent,
+        N: isPractical ? 60 : state.sci.motorTurns,
+        poleType: isPractical ? 'curved' : 'flat',
+        ringType: state.sci.motorRingType,
+        coilCount: isPractical ? 6 : 1,
+        batteryReversed: state.sci.batteryReversed,
+        polesSwapped: state.sci.polesSwapped,
+        magnetEnabled: state.sci.magnetEnabled,
+        circuitClosed: state.sci.circuitClosed,
+        softIronCore: state.sci.softIronCore,
+        backEmfEnabled: state.sci.backEmfEnabled,
+        omegaRadS: Math.abs(motorOmega),
+      });
+      if (!state.sci.circuitClosed || !state.sci.magnetEnabled) {
+        motorOmega *= Math.exp(-5.0 * dt);
+      } else {
+        const tauNorm = ms.torque / Math.max(ms.peakRefTorque, 1e-4);
+        motorOmega += (tauNorm * 14.0 - 4.0 * motorOmega) * dt * spd;
+      }
+      state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + motorOmega * dt * spd);
+    } else if (state.station === 4) {
+      state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + state.sci.genOmega * dt * spd);
+    }
+  }
+
+  // Silent monotonic tour progress
+  if (state.learn.tourOpen && tourAutoPlaying) {
+    const frac = Math.min(1, (nowMs - tourStartMs) / TOUR_CHAPTER_DURATION_MS);
+    dom.tourProgressFill.style.width = `${(frac * 100).toFixed(1)}%`;
+    if (frac >= 1) {
+      if (state.learn.tourStep < TOUR_CHAPTERS.length - 1) {
+        applyTourChapter(state.learn.tourStep + 1);
+      } else {
+        tourAutoPlaying = false;
+        updateTourUI();
+      }
+    }
+  }
+
+  engine.sync(state, dt);
+  if (!state.pres.theatreMode) {
+    renderCrossSection2D(dom.cross2d, state);
+    renderGraph2D(dom.graph2d, state);
+  }
+
+  telemetryTick += dt;
+  if (telemetryTick >= 0.08) {
+    telemetryTick = 0;
+    updateTelemetry();
+  }
+
+  rafId = requestAnimationFrame(tick);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+  } else {
+    lastFrameMs = performance.now();
+    if (rafId === null) rafId = requestAnimationFrame(tick);
+  }
+});
+
+// =========================================================================
+// INIT & QA HOOKS
+// =========================================================================
+updateStaticCopy();
+dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
+if (state.pres.theatreMode) toggleTheatre(true);
+if (state.learn.tourOpen) openTour();
+if (state.learn.quizOpen) openQuiz();
+resizeAll();
+snapCamForStation(state.station);
+engine.sync(state, 0.016);
+
+window.__app = { renderer: engine.renderer };
+window.__sim = {
+  getState: () => JSON.parse(JSON.stringify(state)),
+  setStation,
+  setLang: (lang) => { state.prefs.lang = lang === 'en' ? 'en' : 'zh'; saveLang(state.prefs.lang); updateStaticCopy(); },
+  setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); renderStationControls(); },
+  setViewMode: (vm) => { if (['exterior', 'cutaway', 'xray'].includes(vm)) { state.pres.viewMode = vm; renderStationControls(); } },
+  setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; renderStationControls(); updateTelemetry(); } },
+  setRingType: (r) => {
+    if (['commutator', 'slip'].includes(r)) {
+      if (state.station === 4) state.sci.genRingType = r;
+      else state.sci.motorRingType = r;
+      renderStationControls();
+      updateTelemetry();
+    }
+  },
+  setAngleDeg: (deg) => { state.sci.thetaRad = normalizeAngleRad((Number(deg) * Math.PI) / 180); updateTelemetry(); },
+  setPaused: (v) => { state.pres.paused = Boolean(v); updateTransportUI(); },
+  applyPreset,
+  toggleTheatre,
+  openTour,
+  closeTour,
+  setTourStep: (i) => applyTourChapter(i),
+  openQuiz,
+  closeQuiz: () => closeQuiz(true),
+  answerQuiz: (id, idx) => { state.learn.quizAnswers[id] = idx; if (state.learn.quizOpen) renderQuiz(); },
+  toggleTeacherMode: (v) => { state.learn.teacherMode = typeof v === 'boolean' ? v : !state.learn.teacherMode; updateTransportUI(); if (state.learn.quizOpen) renderQuiz(); },
+  pickPart: (id) => { state.learn.selectedPart = id; renderInspector(); updateMobileCaption(id); },
+  setCamPreset,
+  getSceneMetrics: () => engine.getMetrics(),
+  getPhysicsSnapshot,
+  getUiMetrics: () => {
+    const c = dom.glCanvas.getBoundingClientRect();
+    return {
+      canvasW: Math.round(c.width),
+      canvasH: Math.round(c.height),
+      viewportW: window.innerWidth,
+      viewportH: window.innerHeight,
+      canvasHeightRatio: c.height / Math.max(1, window.innerHeight),
+      htmlLang: document.documentElement.lang,
+      scrollWidth: document.documentElement.scrollWidth,
+    };
+  },
+};
+
+lastFrameMs = performance.now();
+rafId = requestAnimationFrame(tick);
+window.__ready = true;

@@ -1,0 +1,898 @@
+// High-DPI synced 2D Canvas instrument plots & equal-aspect cross-sections (sx === sy).
+import {
+  normalizeAngleRad,
+  computeStraightWireB,
+  computeSolenoidB,
+  computeWireForce,
+  computeParallelWires,
+  computeChargeForce,
+  computeMotorState,
+  sampleMotorTorqueCurve,
+  computeGeneratorState,
+  sampleGeneratorWaveforms,
+  computeEddyComparison,
+  computeGridTransmission,
+  formatSigFigs,
+  formatAutoPrefix,
+} from './emPhysics.js';
+
+const C = {
+  bg: '#0c1220',
+  grid: '#1d293d',
+  axis: '#475569',
+  text: '#cbd5e1',
+  muted: '#94a3b8',
+  gold: '#f59e0b',
+  cyan: '#22d3ee',
+  violet: '#a855f7',
+  green: '#10b981',
+  red: '#ef4444',
+  blue: '#3b82f6',
+};
+
+function prepCanvas(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(120, Math.floor(rect.width));
+  const h = Math.max(90, Math.floor(rect.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = C.bg;
+  ctx.fillRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+/**
+ * Current badge accepting 3-state sign: +1 (odot), -1 (otimes), 0 (empty dashed = zero current).
+ */
+function drawBadge(ctx, x, y, r, sign, color = C.gold) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#0f172a';
+  ctx.fill();
+  if (sign === 0) {
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = C.muted;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  if (sign > 0) {
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  } else {
+    const d = r * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(x - d, y - d);
+    ctx.lineTo(x + d, y + d);
+    ctx.moveTo(x + d, y - d);
+    ctx.lineTo(x - d, y + d);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawArrow2D(ctx, x1, y1, x2, y2, color, lw = 2.4) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 3) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  const head = Math.min(8, len * 0.38);
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = lw;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2 - ux * head * 0.6, y2 - uy * head * 0.6);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - ux * head - uy * head * 0.55, y2 - uy * head + ux * head * 0.55);
+  ctx.lineTo(x2 - ux * head + uy * head * 0.55, y2 - uy * head - ux * head * 0.55);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTitle(ctx, text, x = 10, y = 14, color = C.text) {
+  ctx.fillStyle = color;
+  ctx.font = '600 11px "Noto Sans HK", system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y);
+}
+
+/**
+ * Equal-aspect 2D Cross-Section Canvas (used for S1, S2, S3, S4 left slot).
+ * Guarantees sx === sy across every geometric plot!
+ */
+export function renderCrossSection2D(canvas, state) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  const zh = state.prefs.lang === 'zh';
+  const s = state.sci;
+
+  // Equal aspect square scale!
+  const cx = w / 2;
+  const cy = h / 2 + 8;
+  const unit = Math.min(w, h - 22) * 0.36; // sx === sy === unit
+
+  if (state.station === 1) {
+    drawTitle(ctx, zh ? '1:1 橫截面 · 磁場方向' : '1:1 Cross-Section · B Direction');
+    if (s.s1Mode === 'wire') {
+      const res = computeStraightWireB({ I: s.s1Current, r: s.s1Radius });
+      for (const f of [0.45, 0.78, 1.08]) {
+        ctx.strokeStyle = res.direction === 'none' ? 'rgba(100,116,139,0.28)' : 'rgba(34,211,238,0.48)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, unit * f, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (res.direction !== 'none') {
+        const sgn = res.direction === 'ccw' ? -1 : 1;
+        drawArrow2D(ctx, cx, cy - unit * 0.78, cx + sgn * 14, cy - unit * 0.78, C.cyan, 2);
+        drawArrow2D(ctx, cx, cy + unit * 0.78, cx - sgn * 14, cy + unit * 0.78, C.cyan, 2);
+      }
+      drawBadge(ctx, cx, cy, 13, Math.abs(s.s1Current) < 1e-6 ? 0 : s.s1Current > 0 ? 1 : -1, C.gold);
+      const pr = Math.min(1.05, Math.max(0.22, (s.s1Radius / 0.12) * 0.95)) * unit;
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(cx + pr, cy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.muted;
+      ctx.font = '10px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(res.direction === 'ccw' ? 'CCW (⊙)' : res.direction === 'cw' ? 'CW (⊗)' : 'I = 0', cx, h - 8);
+    } else if (s.s1Mode === 'solenoid') {
+      const bw = unit * 1.45;
+      const bh = unit * 0.72;
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+      if (s.s1SoftIron) {
+        ctx.fillStyle = 'rgba(100,116,139,0.5)';
+        ctx.fillRect(cx - bw * 0.44, cy - bh * 0.3, bw * 0.88, bh * 0.6);
+      }
+      const hasI = Math.abs(s.s1Current) >= 1e-6;
+      const dir = s.s1Current > 0 ? 1 : -1;
+      // Winding cross-section dots matching Right-Hand Grip Rule (top=⊙, bottom=⊗ for +B right)
+      for (let i = 0; i < 5; i++) {
+        const wx = cx - bw * 0.38 + (bw * 0.76 * i) / 4;
+        drawBadge(ctx, wx, cy - bh / 2, 5.5, hasI ? dir : 0, C.gold);
+        drawBadge(ctx, wx, cy + bh / 2, 5.5, hasI ? -dir : 0, C.gold);
+      }
+      if (hasI) {
+        for (const dy of [-0.14, 0, 0.14]) {
+          drawArrow2D(ctx, cx - bw * 0.4 * dir, cy + dy * unit, cx + bw * 0.4 * dir, cy + dy * unit, C.cyan, 1.8);
+        }
+        ctx.fillStyle = C.text;
+        ctx.font = '700 12px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(dir > 0 ? 'S' : 'N', cx - bw / 2 - 14, cy + 4);
+        ctx.fillText(dir > 0 ? 'N' : 'S', cx + bw / 2 + 14, cy + 4);
+      } else {
+        ctx.fillStyle = C.muted;
+        ctx.font = '10px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('I = 0 · B = 0', cx, h - 8);
+      }
+    } else {
+      const hasI = Math.abs(s.s1Current) >= 1e-6;
+      const dir = s.s1Current > 0 ? 1 : -1;
+      const rLoop = unit * 0.75;
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rLoop, 0, Math.PI * 2);
+      ctx.stroke();
+      if (hasI) {
+        // CCW loop (+I) => N facing viewer (odot)
+        drawArrow2D(ctx, cx, cy - rLoop, cx - dir * 16, cy - rLoop, C.gold, 2.2);
+        drawArrow2D(ctx, cx, cy + rLoop, cx + dir * 16, cy + rLoop, C.gold, 2.2);
+      }
+      drawBadge(ctx, cx, cy, 12, hasI ? dir : 0, C.cyan);
+      ctx.fillStyle = C.muted;
+      ctx.font = '10px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(hasI ? (dir > 0 ? (zh ? '前端 N 極 (⊙)' : 'Front: N (⊙)') : (zh ? '前端 S 極 (⊗)' : 'Front: S (⊗)')) : 'I = 0', cx, h - 8);
+    }
+    return;
+  }
+
+  if (state.station === 2) {
+    drawTitle(ctx, zh ? '1:1 截面 · 磁力方向' : '1:1 Section · Force Vector');
+    if (s.s2Mode === 'parallel') {
+      const res = computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d: s.s2Sep, sameDirection: s.s2SameDir });
+      const off = unit * 0.65;
+      const s1 = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
+      const s2 = Math.abs(s.s2Current2) < 1e-6 ? 0 : s.s2SameDir ? s1 : -s1;
+      drawBadge(ctx, cx - off, cy, 12, s1, C.gold);
+      drawBadge(ctx, cx + off, cy, 12, s2, C.gold);
+      if (res.interaction !== 'zero') {
+        const sgn = res.interaction === 'attract' ? 1 : -1;
+        drawArrow2D(ctx, cx - off + sgn * 14, cy, cx - off + sgn * 44, cy, C.violet, 2.6);
+        drawArrow2D(ctx, cx + off - sgn * 14, cy, cx + off - sgn * 44, cy, C.violet, 2.6);
+      }
+      ctx.fillStyle = C.muted;
+      ctx.font = '10px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        res.interaction === 'attract' ? (zh ? '同向相吸' : 'Attract') : res.interaction === 'repel' ? (zh ? '反向相斥' : 'Repel') : 'F = 0',
+        cx,
+        h - 8
+      );
+    } else if (s.s2Mode === 'wire') {
+      ctx.fillStyle = 'rgba(220,38,38,0.85)';
+      ctx.fillRect(cx - unit * 1.15, cy - unit * 0.62, 18, unit * 1.24);
+      ctx.fillStyle = 'rgba(37,99,235,0.85)';
+      ctx.fillRect(cx + unit * 1.15 - 18, cy - unit * 0.62, 18, unit * 1.24);
+      ctx.fillStyle = '#fff';
+      ctx.font = '700 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('N', cx - unit * 1.15 + 9, cy);
+      ctx.fillText('S', cx + unit * 1.15 - 9, cy);
+      drawArrow2D(ctx, cx - unit * 0.85, cy, cx + unit * 0.85, cy, C.cyan, 1.8);
+      const iSign = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
+      drawBadge(ctx, cx, cy, 12, iSign, C.gold);
+      const res = computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg });
+      if (!res.isParallel && iSign !== 0) {
+        const dir = iSign > 0 ? -1 : 1; // +Z x +X = +Y (canvas -Y is up)
+        drawArrow2D(ctx, cx, cy + dir * 14, cx, cy + dir * (22 + 38 * Math.abs(res.sinTheta)), C.violet, 2.8);
+      }
+      ctx.fillStyle = C.muted;
+      ctx.font = '10px system-ui';
+      ctx.fillText(res.isParallel ? (zh ? '平行 B ⇒ F = 0' : 'Parallel ⇒ F = 0') : `θ = ${s.s2AngleDeg}°`, cx, h - 8);
+    } else {
+      // Moving electron (chargeSign = -1) in B = ⊗ (-Z, into page)
+      // At top: v = +X, B = -Z => v × B = +Y; since q < 0, F = q(v × B) = -Y (downward toward center, CW circle!)
+      const cf = computeChargeForce({ B: s.fieldB, angleDeg: s.s2AngleDeg, chargeSign: -1 });
+      drawBadge(ctx, cx - unit * 0.92, cy - unit * 0.56, 7.5, -1, C.cyan);
+      drawBadge(ctx, cx + unit * 0.92, cy - unit * 0.56, 7.5, -1, C.cyan);
+      ctx.fillStyle = C.cyan;
+      ctx.font = '600 9.5px system-ui';
+      ctx.textAlign = 'left';
+      ctx.fillText('B (⊗)', cx - unit * 0.92 + 12, cy - unit * 0.56 + 1);
+      if (cf.isStraight) {
+        drawArrow2D(ctx, cx - unit * 0.8, cy, cx + unit * 0.8, cy, C.green, 2);
+        ctx.fillStyle = C.gold;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = C.muted;
+        ctx.font = '10px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(zh ? 'e⁻ 平行 B：直線勻速 (F=0)' : 'e⁻ parallel B: straight (F=0)', cx, h - 8);
+      } else {
+        const rPlot = Math.min(0.84, Math.max(0.32, (0.2 / Math.max(0.05, s.fieldB)) * 0.62)) * unit;
+        ctx.strokeStyle = 'rgba(34,211,238,0.5)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rPlot, 0, Math.PI * 2);
+        ctx.stroke();
+        const px = cx;
+        const py = cy - rPlot;
+        drawArrow2D(ctx, px, py, px + 32, py, C.green, 2.2);
+        drawArrow2D(ctx, px, py, px, py + 26, C.violet, 2.2);
+        ctx.fillStyle = C.gold;
+        ctx.beginPath();
+        ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '700 8px system-ui';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('−', px, py + 0.5);
+        ctx.fillStyle = C.green;
+        ctx.font = '600 10px system-ui';
+        ctx.fillText('v', px + 39, py);
+        ctx.fillStyle = C.violet;
+        ctx.fillText('F', px + 9, py + 24);
+        ctx.fillStyle = C.muted;
+        ctx.font = '10px system-ui';
+        ctx.fillText(zh ? 'e⁻ 順時針圓周運動' : 'e⁻ CW circular orbit', cx, h - 8);
+      }
+    }
+    return;
+  }
+
+  if (state.station === 5) {
+    drawTitle(ctx, zh ? '1:1 變壓器鐵芯 · 渦流對比' : '1:1 Transformer Core & Eddy Loops');
+    const bw = unit * 1.65;
+    const bh = unit * 1.18;
+    const limb = bw * 0.2;
+    ctx.fillStyle = s.s5Laminated ? '#475569' : '#64748b';
+    ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(cx - bw / 2 + limb, cy - bh / 2 + limb, bw - limb * 2, bh - limb * 2);
+    if (s.s5Laminated) {
+      ctx.strokeStyle = 'rgba(15,23,42,0.75)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 6; i++) {
+        const lx = cx - bw / 2 + (limb * i) / 6;
+        ctx.beginPath();
+        ctx.moveTo(lx, cy - bh / 2);
+        ctx.lineTo(lx, cy + bh / 2);
+        ctx.stroke();
+        const rx = cx + bw / 2 - (limb * i) / 6;
+        ctx.beginPath();
+        ctx.moveTo(rx, cy - bh / 2);
+        ctx.lineTo(rx, cy + bh / 2);
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1.6;
+      for (const ex of [-bw / 2 + limb / 2, bw / 2 - limb / 2]) {
+        ctx.beginPath();
+        ctx.ellipse(cx + ex, cy, limb * 0.34, bh * 0.28, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = C.gold;
+    ctx.fillRect(cx - bw / 2 - 5, cy - bh * 0.28, limb + 10, bh * 0.56);
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(cx + bw / 2 - limb - 5, cy - bh * 0.22, limb + 10, bh * 0.44);
+    ctx.fillStyle = C.muted;
+    ctx.font = '10px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(s.s5Laminated ? (zh ? '疊層隔絕大渦流' : 'Laminations block eddy') : (zh ? '實心鐵芯大渦流發熱' : 'Large solid eddy loops'), cx, h - 8);
+    return;
+  }
+
+  // S0 / S3 / S4 Equal-Aspect Motor/Generator Front Cross-Section
+  const isGen = state.station === 4;
+  const isPractical = s.machineBuild === 'practical';
+  drawTitle(ctx, zh ? '1:1 端視截面（前視）' : '1:1 Front Section');
+
+  const poleLeftColor = s.polesSwapped ? C.blue : C.red;
+  const poleRightColor = s.polesSwapped ? C.red : C.blue;
+  const poleLeftText = s.polesSwapped ? 'S' : 'N';
+  const poleRightText = s.polesSwapped ? 'N' : 'S';
+
+  if (isPractical) {
+    // Curved pole shoes (radial B-field)
+    for (const [isLeft, col] of [[true, poleLeftColor], [false, poleRightColor]]) {
+      ctx.beginPath();
+      const base = isLeft ? Math.PI : 0;
+      ctx.arc(cx, cy, unit * 1.12, base - 0.92, base + 0.92);
+      ctx.arc(cx, cy, unit * 0.86, base + 0.92, base - 0.92, true);
+      ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.fill();
+    }
+    // Laminated core circle hint
+    ctx.beginPath();
+    ctx.arc(cx, cy, unit * 0.68, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(100,116,139,0.28)';
+    ctx.fill();
+  } else {
+    ctx.fillStyle = poleLeftColor;
+    ctx.fillRect(cx - unit * 1.18, cy - unit * 0.62, unit * 0.24, unit * 1.24);
+    ctx.fillStyle = poleRightColor;
+    ctx.fillRect(cx + unit * 0.94, cy - unit * 0.62, unit * 0.24, unit * 1.24);
+  }
+  ctx.fillStyle = '#fff';
+  ctx.font = '700 12px system-ui';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(poleLeftText, cx - unit * 1.04, cy);
+  ctx.fillText(poleRightText, cx + unit * 1.04, cy);
+
+  // B-field guide lines
+  if (isGen || s.magnetEnabled) {
+    ctx.strokeStyle = 'rgba(34,211,238,0.42)';
+    ctx.lineWidth = 1.3;
+    const bSgn = s.polesSwapped ? -1 : 1;
+    for (const dy of [-0.42, 0, 0.42]) {
+      drawArrow2D(ctx, cx - unit * 0.8 * bSgn, cy + dy * unit, cx + unit * 0.8 * bSgn, cy + dy * unit, 'rgba(34,211,238,0.52)', 1.2);
+    }
+  }
+
+  // Coil plane & Side A / B positions (exact match to emPhysics!)
+  const cosT = Math.cos(s.thetaRad);
+  const sinT = Math.sin(s.thetaRad);
+  const rC = unit * 0.62;
+  const fLenPx = Math.min(28, Math.max(14, unit * 0.48));
+  const badgeR = Math.min(10, Math.max(7.5, unit * 0.18));
+  const ax = cx - rC * cosT;
+  const ay = cy - rC * sinT; // canvas +Y is down!
+  const bx = cx + rC * cosT;
+  const by = cy + rC * sinT;
+
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.stroke();
+
+  if (isGen) {
+    const gs = computeGeneratorState({
+      thetaRad: s.thetaRad,
+      omegaRadS: s.genOmega,
+      B: s.fieldB,
+      N: isPractical ? 60 : 20,
+      ringType: s.genRingType,
+      poleType: isPractical ? 'curved' : 'flat',
+      coilCount: isPractical ? 6 : 1,
+      polesSwapped: s.polesSwapped,
+      softIronCore: s.softIronCore,
+      loadConnected: s.genLoadConnected,
+    });
+    // Velocity tangent arrows (emerald v)
+    drawArrow2D(ctx, ax, ay, ax + fLenPx * 0.85 * sinT, ay - fLenPx * 0.85 * cosT, C.green, 2.2);
+    drawArrow2D(ctx, bx, by, bx - fLenPx * 0.85 * sinT, by + fLenPx * 0.85 * cosT, C.green, 2.2);
+    // Show induced current direction only when load connected (empty dashed badge on open circuit)
+    const iA = s.genLoadConnected ? gs.iA_sign : 0;
+    const iB = s.genLoadConnected ? gs.iB_sign : 0;
+    drawBadge(ctx, ax, ay, badgeR, iA, '#fb923c');
+    drawBadge(ctx, bx, by, badgeR, iB, '#38bdf8');
+    if (s.genLoadConnected && gs.fLenzA_sign !== 0) {
+      drawArrow2D(ctx, ax, ay, ax, ay - gs.fLenzA_sign * fLenPx * 0.9, C.violet, 2);
+    }
+  } else {
+    const ms = computeMotorState({
+      thetaRad: s.thetaRad,
+      B: s.fieldB,
+      I: s.motorCurrent,
+      N: isPractical ? 60 : s.motorTurns,
+      poleType: isPractical ? 'curved' : 'flat',
+      ringType: s.motorRingType,
+      coilCount: isPractical ? 6 : 1,
+      batteryReversed: s.batteryReversed,
+      polesSwapped: s.polesSwapped,
+      magnetEnabled: s.magnetEnabled,
+      circuitClosed: s.circuitClosed,
+      softIronCore: s.softIronCore,
+    });
+    if (ms.fA_sign !== 0) {
+      drawArrow2D(ctx, ax, ay, ax, ay - ms.fA_sign * fLenPx, C.violet, 2.4);
+      drawArrow2D(ctx, bx, by, bx, by - ms.fB_sign * fLenPx, C.violet, 2.4);
+    }
+    drawBadge(ctx, ax, ay, badgeR, ms.iA, '#fb923c');
+    drawBadge(ctx, bx, by, badgeR, ms.iB, '#38bdf8');
+  }
+
+  ctx.fillStyle = C.muted;
+  ctx.font = '10px system-ui';
+  ctx.textAlign = 'center';
+  const deg = Math.round((normalizeAngleRad(s.thetaRad) * 180) / Math.PI);
+  ctx.fillText(`θ = ${deg}°  (1:1)`, cx, h - 8);
+}
+
+/**
+ * Right / Secondary Canvas: Live Waveform / Torque / B(r) / Oscilloscope / Loss Chart.
+ */
+export function renderGraph2D(canvas, state) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  const zh = state.prefs.lang === 'zh';
+  const s = state.sci;
+  const padL = 62;
+  const padR = 14;
+  const padT = 26;
+  const padB = 22;
+  const gw = Math.max(40, w - padL - padR);
+  const gh = Math.max(40, h - padT - padB);
+
+  const drawAxes = (zeroY) => {
+    ctx.strokeStyle = C.grid;
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + (gh * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + gw, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = C.axis;
+    ctx.beginPath();
+    ctx.moveTo(padL, padT);
+    ctx.lineTo(padL, padT + gh);
+    ctx.moveTo(padL, zeroY);
+    ctx.lineTo(padL + gw, zeroY);
+    ctx.stroke();
+  };
+
+  if (state.station === 1) {
+    if (s.s1Mode === 'solenoid') {
+      drawTitle(ctx, zh ? '螺線管軸向 B(x)（管口 ≈ B/2）' : 'Solenoid Axial B(x) (ends ≈ B/2)');
+      const res = computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: 0.2, softIronCore: s.s1SoftIron });
+      const bMax = Math.max(res.B_center, 1e-9);
+      drawAxes(padT + gh);
+      ctx.strokeStyle = C.cyan;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i <= 100; i++) {
+        const u = i / 100;
+        const xM = (u - 0.5) * 0.4;
+        const y = res.B_center < 1e-9 ? padT + gh : padT + gh - (res.sampleAxialB(xM) / bMax) * gh * 0.92;
+        const x = padL + u * gw;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.fillStyle = C.muted;
+      ctx.font = '9.5px system-ui';
+      ctx.textAlign = 'right';
+      ctx.fillText(res.B_center < 1e-9 ? '0.00 T' : formatAutoPrefix(bMax, 'T'), padL - 5, padT + 7);
+    } else if (s.s1Mode === 'coil') {
+      drawTitle(ctx, zh ? '圓形線圈圓心 B(I) ∝ |I| (N=10, R=6.00 cm)' : 'Coil Center B(I) ∝ |I| (N=10, R=6.00 cm)');
+      const mu0 = 4 * Math.PI * 1e-7;
+      const bMax = (mu0 * 10 * 8) / (2 * 0.06);
+      drawAxes(padT + gh);
+      ctx.strokeStyle = C.cyan;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(padL, padT + gh);
+      ctx.lineTo(padL + gw, padT + gh * 0.08);
+      ctx.stroke();
+      const absI = Math.min(8, Math.abs(s.s1Current));
+      const bCur = (mu0 * 10 * absI) / (2 * 0.06);
+      const px = padL + (absI / 8) * gw;
+      const py = padT + gh - (bCur / bMax) * gh * 0.92;
+      ctx.fillStyle = C.gold;
+      ctx.beginPath();
+      ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.muted;
+      ctx.font = '9.5px system-ui';
+      ctx.textAlign = 'right';
+      ctx.fillText(formatAutoPrefix(bMax, 'T'), padL - 5, padT + 7);
+      ctx.textAlign = 'center';
+      ctx.fillText('0 A', padL, h - 6);
+      ctx.fillText('4 A', padL + gw * 0.5, h - 6);
+      ctx.fillText('8 A', padL + gw, h - 6);
+    } else {
+      drawTitle(ctx, zh ? '磁場強度 B(r) ∝ 1/r' : 'Field Strength B(r) ∝ 1/r');
+      const rMax = 0.12;
+      const rawRef = computeStraightWireB({ I: s.s1Current, r: 0.01 }).B;
+      const bRef = Math.max(rawRef, 1e-9);
+      drawAxes(padT + gh);
+      ctx.strokeStyle = C.cyan;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i <= 80; i++) {
+        const r = 0.01 + (i / 80) * (rMax - 0.01);
+        const b = computeStraightWireB({ I: s.s1Current, r }).B;
+        const x = padL + ((r - 0.01) / (rMax - 0.01)) * gw;
+        const y = rawRef < 1e-9 ? padT + gh : padT + gh - Math.min(1, b / bRef) * gh * 0.94;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      const cur = computeStraightWireB({ I: s.s1Current, r: s.s1Radius });
+      const px = padL + ((Math.min(Math.max(cur.r, 0.01), rMax) - 0.01) / (rMax - 0.01)) * gw;
+      const py = rawRef < 1e-9 ? padT + gh : padT + gh - Math.min(1, cur.B / bRef) * gh * 0.94;
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.muted;
+      ctx.font = '9.5px system-ui';
+      ctx.textAlign = 'right';
+      ctx.fillText(rawRef < 1e-9 ? '0.00 T' : formatAutoPrefix(rawRef, 'T'), padL - 5, padT + 7);
+    }
+    return;
+  }
+
+  if (state.station === 2) {
+    if (s.s2Mode === 'parallel') {
+      drawTitle(ctx, zh ? '平行導線磁力 F(d) ∝ 1/d (L=0.5 m)' : 'Parallel Wires Force F(d) ∝ 1/d (L=0.5 m)');
+      const dMin = 0.015;
+      const dMax = 0.1;
+      const rawRef = computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d: dMin }).F;
+      const fRef = Math.max(rawRef, 1e-9);
+      drawAxes(padT + gh);
+      ctx.strokeStyle = C.violet;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i <= 80; i++) {
+        const d = dMin + (i / 80) * (dMax - dMin);
+        const f = computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d }).F;
+        const x = padL + ((d - dMin) / (dMax - dMin)) * gw;
+        const y = rawRef < 1e-9 ? padT + gh : padT + gh - Math.min(1, f / fRef) * gh * 0.92;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      const cur = computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d: s.s2Sep });
+      const px = padL + ((Math.min(Math.max(cur.d, dMin), dMax) - dMin) / (dMax - dMin)) * gw;
+      const py = rawRef < 1e-9 ? padT + gh : padT + gh - Math.min(1, cur.F / fRef) * gh * 0.92;
+      ctx.fillStyle = C.gold;
+      ctx.beginPath();
+      ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.muted;
+      ctx.font = '9.5px system-ui';
+      ctx.textAlign = 'right';
+      ctx.fillText(rawRef < 1e-9 ? '0.00 N' : formatAutoPrefix(rawRef, 'N'), padL - 5, padT + 7);
+      ctx.textAlign = 'center';
+      ctx.fillText('1.5 cm', padL + 10, h - 6);
+      ctx.fillText('5.8 cm', padL + gw / 2, h - 6);
+      ctx.fillText('10 cm', padL + gw - 10, h - 6);
+      return;
+    }
+    const isCharge = s.s2Mode === 'charge';
+    drawTitle(ctx, isCharge ? (zh ? '洛倫茲力 F(θ) = BQv sin θ (e⁻)' : 'Charge Force F(θ) = BQv sin θ (e⁻)') : (zh ? '磁力 F(θ) = BIl sin θ' : 'Magnetic Force F(θ) = BIl sin θ'));
+    const rawMax = isCharge
+      ? computeChargeForce({ B: s.fieldB, angleDeg: 90 }).F
+      : Math.abs(s.fieldB * s.s2Current * 0.2);
+    const fMax = Math.max(rawMax, isCharge ? 1e-22 : 1e-6);
+    drawAxes(padT + gh);
+    ctx.strokeStyle = C.violet;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let i = 0; i <= 90; i++) {
+      const a = (i / 90) * 180;
+      const f = isCharge
+        ? computeChargeForce({ B: s.fieldB, angleDeg: a }).F
+        : computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: a }).F;
+      const x = padL + (a / 180) * gw;
+      const y = rawMax <= 0 ? padT + gh : padT + gh - (f / fMax) * gh * 0.9;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    const curF = isCharge
+      ? computeChargeForce({ B: s.fieldB, angleDeg: s.s2AngleDeg }).F
+      : computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg }).F;
+    const px = padL + (Math.min(180, Math.max(0, s.s2AngleDeg)) / 180) * gw;
+    const py = rawMax <= 0 ? padT + gh : padT + gh - (curF / fMax) * gh * 0.9;
+    ctx.fillStyle = C.gold;
+    ctx.beginPath();
+    ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = C.muted;
+    ctx.font = '9.5px system-ui';
+    ctx.textAlign = 'right';
+    ctx.fillText(isCharge ? formatSigFigs(rawMax, 3) : formatAutoPrefix(rawMax, 'N'), padL - 5, padT + 7);
+    ctx.textAlign = 'center';
+    ctx.fillText('0°', padL, h - 6);
+    ctx.fillText('90°', padL + gw / 2, h - 6);
+    ctx.fillText('180°', padL + gw, h - 6);
+    return;
+  }
+
+  if (state.station === 4) {
+    // Dual-channel Digital Oscilloscope: Phi(t) + emf(t) showing exact 90° phase quadrature!
+    const isPractical = s.machineBuild === 'practical';
+    const params = {
+      omegaRadS: s.genOmega,
+      B: s.fieldB,
+      N: isPractical ? 60 : 20,
+      ringType: s.genRingType,
+      poleType: isPractical ? 'curved' : 'flat',
+      coilCount: isPractical ? 6 : 1,
+      polesSwapped: s.polesSwapped,
+      softIronCore: s.softIronCore,
+      loadConnected: s.genLoadConnected,
+    };
+    const wave = sampleGeneratorWaveforms(params, 2, 180);
+    const cur = computeGeneratorState({ ...params, thetaRad: s.thetaRad });
+    const midY = padT + gh / 2;
+    const phiTag = cur.fluxIsApprox
+      ? (zh ? 'Φ₀(t)(近似)' : 'Φ₀(t)(approx)')
+      : 'Φ(t)';
+    drawTitle(
+      ctx,
+      zh
+        ? `示波器：${phiTag} 青 vs ε_out(t) 金（ε=−NΔΦ/Δt）`
+        : `Scope: ${phiTag} Cyan vs ε_out(t) Gold (ε=−NΔΦ/Δt)`
+    );
+    drawAxes(midY);
+
+    const fluxMax = Math.max(cur.totalFluxLinkageMax, 1e-6);
+    const emfMax = Math.max(cur.emfPeak, 1e-6);
+
+    // Phi(t)
+    ctx.strokeStyle = C.cyan;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    wave.points.forEach((pt, i) => {
+      const x = padL + (i / (wave.points.length - 1)) * gw;
+      const y = midY - (pt.fluxLinkage / fluxMax) * (gh * 0.42);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // V_rms dashed reference for sinusoidal AC
+    if (cur.emfRms !== null) {
+      const ry = midY - (cur.emfRms / emfMax) * (gh * 0.44);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(245,158,11,0.45)';
+      ctx.beginPath();
+      ctx.moveTo(padL, ry);
+      ctx.lineTo(padL + gw, ry);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = C.gold;
+      ctx.font = '9px system-ui';
+      ctx.textAlign = 'right';
+      ctx.fillText('Vrms', padL + gw - 2, ry - 3);
+    }
+
+    // emfOut(t)
+    ctx.strokeStyle = C.gold;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    wave.points.forEach((pt, i) => {
+      const x = padL + (i / (wave.points.length - 1)) * gw;
+      const y = midY - (pt.emfOut / emfMax) * (gh * 0.44);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Live cursor wrapped safely to [0, 360)
+    const degMod = (normalizeAngleRad(s.thetaRad) * 180) / Math.PI;
+    const cxPos = padL + (degMod / 720) * gw;
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(cxPos, padT);
+    ctx.lineTo(cxPos, padT + gh);
+    ctx.stroke();
+    ctx.fillStyle = C.gold;
+    ctx.beginPath();
+    ctx.arc(cxPos, midY - (cur.emfOut / emfMax) * (gh * 0.44), 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = C.muted;
+    ctx.font = '9.5px system-ui';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${formatSigFigs(cur.emfPeak, 3)} V`, padL - 5, padT + 7);
+    ctx.textAlign = 'center';
+    ctx.fillText('0°', padL, h - 6);
+    ctx.fillText('360°', padL + gw / 2, h - 6);
+    ctx.fillText('720°', padL + gw, h - 6);
+    return;
+  }
+
+  if (state.station === 5) {
+    // Split into two explicitly scaled sub-charts (no hidden x25 mixing!)
+    const ed = computeEddyComparison({ B: 0.5, f: 50, laminated: s.s5Laminated });
+    const gLo = computeGridTransmission({ P_gen: 1e6, V_trans: 10e3, R_cable: 2 });
+    const gCur = computeGridTransmission({ P_gen: 1e6, V_trans: s.s5VoltageKv * 1000, R_cable: 2 });
+
+    const drawSubPanel = (yTop, heading, scaleMax, rows) => {
+      ctx.fillStyle = C.text;
+      ctx.font = '600 10.5px "Noto Sans HK", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(heading, 10, yTop);
+      const bx = 78;
+      const maxBw = Math.max(40, w - bx - 72);
+      rows.forEach((r, idx) => {
+        const y = yTop + 12 + idx * 20;
+        ctx.fillStyle = C.text;
+        ctx.font = '10px "Noto Sans HK", system-ui';
+        ctx.textAlign = 'left';
+        ctx.fillText(r.label, 10, y + 7);
+        ctx.fillStyle = '#162033';
+        ctx.fillRect(bx, y, maxBw, 13);
+        const rawW = (r.val / scaleMax) * maxBw;
+        const barW = Math.min(maxBw, Math.max(rawW > 0 ? 1.5 : 0, rawW));
+        ctx.fillStyle = r.col;
+        ctx.fillRect(bx, y, barW, 13);
+        ctx.fillStyle = C.muted;
+        ctx.textAlign = 'right';
+        ctx.fillText(r.txt, w - 8, y + 7);
+      });
+    };
+
+    drawSubPanel(
+      14,
+      zh ? '渦流損耗對比（滿標 100 W，N=20 疊層）' : 'Eddy Loss (full scale 100 W, N=20)',
+      100,
+      [
+        { label: zh ? '實心鐵芯' : 'Solid', val: ed.P_solid, col: C.red, txt: `${formatSigFigs(ed.P_solid, 3)} W` },
+        { label: zh ? '疊層鐵芯' : 'Laminated', val: ed.P_laminated, col: C.green, txt: `${formatSigFigs(ed.P_laminated, 3)} W` },
+      ]
+    );
+    ctx.strokeStyle = C.grid;
+    ctx.beginPath();
+    ctx.moveTo(10, Math.round(h * 0.52));
+    ctx.lineTo(w - 10, Math.round(h * 0.52));
+    ctx.stroke();
+
+    drawSubPanel(
+      Math.round(h * 0.52) + 14,
+      zh ? '高壓輸電損耗（滿標 2.50% of 1 MW）' : 'HV Grid Loss (full scale 2.50% of 1 MW)',
+      2.5,
+      [
+        { label: '10 kV', val: gLo.lossPct, col: C.gold, txt: `${formatSigFigs(gLo.lossPct, 3)}%` },
+        { label: `${s.s5VoltageKv} kV`, val: gCur.lossPct, col: C.cyan, txt: `${formatSigFigs(gCur.lossPct, 3)}%` },
+      ]
+    );
+    return;
+  }
+
+  // S0 / S3 Motor Torque Curve τ(θ)
+  const isPractical = s.machineBuild === 'practical';
+  const params = {
+    B: s.fieldB,
+    I: s.motorCurrent,
+    N: isPractical ? 60 : s.motorTurns,
+    poleType: isPractical ? 'curved' : 'flat',
+    ringType: s.motorRingType,
+    coilCount: isPractical ? 6 : 1,
+    batteryReversed: s.batteryReversed,
+    polesSwapped: s.polesSwapped,
+    magnetEnabled: s.magnetEnabled,
+    circuitClosed: s.circuitClosed,
+    softIronCore: s.softIronCore,
+  };
+  const curve = sampleMotorTorqueCurve(params, 180);
+  const cur = computeMotorState({ ...params, thetaRad: s.thetaRad });
+  const scaleMax = Math.max(
+    Math.abs(curve.maxTorque),
+    Math.abs(curve.minTorque),
+    cur.peakRefTorque * 0.4,
+    1e-4
+  );
+  const midY = padT + gh / 2;
+  drawTitle(
+    ctx,
+    zh
+      ? `力矩曲線 τ(θ) · 紋波 ${formatSigFigs(curve.ripplePct, 3)}%`
+      : `Torque τ(θ) · Ripple ${formatSigFigs(curve.ripplePct, 3)}%`
+  );
+  drawAxes(midY);
+
+  // Average torque dashed line
+  const avgY = midY - (curve.avgTorque / scaleMax) * (gh * 0.44);
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = 'rgba(16,185,129,0.65)';
+  ctx.beginPath();
+  ctx.moveTo(padL, avgY);
+  ctx.lineTo(padL + gw, avgY);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.strokeStyle = C.violet;
+  ctx.lineWidth = 2.3;
+  ctx.beginPath();
+  curve.points.forEach((pt, i) => {
+    const x = padL + (pt.deg / 360) * gw;
+    const y = midY - (pt.torque / scaleMax) * (gh * 0.44);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  const deg = (normalizeAngleRad(s.thetaRad) * 180) / Math.PI;
+  const cxPos = padL + (deg / 360) * gw;
+  const cyPos = midY - (cur.torque / scaleMax) * (gh * 0.44);
+  ctx.fillStyle = C.gold;
+  ctx.beginPath();
+  ctx.arc(cxPos, cyPos, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = C.muted;
+  ctx.font = '9.5px system-ui';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${formatSigFigs(scaleMax * 1e3, 3)} mN m`, padL - 5, padT + 7);
+  ctx.textAlign = 'center';
+  ctx.fillText('0°', padL, h - 6);
+  ctx.fillText('90°', padL + gw * 0.25, h - 6);
+  ctx.fillText('180°', padL + gw * 0.5, h - 6);
+  ctx.fillText('270°', padL + gw * 0.75, h - 6);
+  ctx.fillText('360°', padL + gw, h - 6);
+}

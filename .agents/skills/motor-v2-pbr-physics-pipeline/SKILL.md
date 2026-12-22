@@ -1,42 +1,60 @@
 ---
 name: motor-v2-pbr-physics-pipeline
-description: Project-specific 3D Real Motor V2 procedural PBR geometry, cutaway exterior pairing, exploded view, and HKDSE electromagnetic physics SSOT contract (Route A — native ESM + vendored Three.js r169).
+description: Locked 3D Real Motor V2 procedural PBR geometry, cutaway exterior pairing, exploded view, and HKDSE E&M physics SSOT contract (Route A — native ESM + vendored Three.js r169).
 ---
-# 3D Real Motor V2 — Procedural PBR & Physics SSOT Pipeline (Route A)
+# 3D Real Motor V2 — Procedural PBR & HKDSE E&M Physics SSOT Pipeline (Route A)
 
-> **Status**: Skeleton initialized. Complete all `[TO BE LOCKED AT STAGE 1 STOP POINT 1]` sections once the topic brief is provided and approved by the human reviewer.
+> **Status**: Locked at Stage 1 STOP POINT 1 (2026-12-22). Covers HKDSE Physics E&M Overview (`S0`–`S5`), flagship analyzable 3D Motor (`S3`) & A.C./D.C. Generator (`S4`).
 
-## 1. Curriculum & Physics SSOT (`src/motorPhysics.js`)
+## 1. Curriculum & Physics SSOT (`src/emPhysics.js`)
 
-- **Rendering Tier**: Hybrid (3D procedural PBR motor assembly + synchronized 2D cross-section & waveform graphs).
+- **Rendering Tier**: Hybrid (procedural PBR Three.js 3D stages + synchronized equal-aspect 2D cross-section & digital oscilloscope Canvas panels).
 - **Three-Layer Separation**:
-  - Official EDB / HKEAA HKDSE Physics syllabus boundaries: `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`
-  - Uni+ Teaching Standards (bilingual `zh-HK`/`en`, P1–P8 presets, 1M/1A marking points): `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`
-  - Model Assumptions (e.g., ideal vs real losses, uniform vs radial magnetic field, back e.m.f. / armature reaction extension labeling): `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`
-- **Core Formulas & `PRECISION_POLICY`**:
-  - Full IEEE-754 precision internally; display rounded to `3 sf` with official SI notation (`m s⁻¹`, `N m`, `T`, `A`, `V`, `W`).
-  - Degenerate/boundary guards: `B = 0`, `I = 0`, `θ = 90° / 270°`, insulating gap open circuit, zero torque, stall condition `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`.
+  - **Official EDB / HKEAA Core (`DSE 必修`)**: `B = μ₀I/(2πr)`, `B = μ₀NI/l`, `F = BIl sin θ`, parallel current-carrying wires mutual force, `τ = NBIA cos θ`, simple D.C. motor, `F = BQv sin θ`, `Φ = BA cos θ`, Faraday's law `ε = −N ΔΦ/Δt`, Lenz's law, simple A.C./D.C. generators, eddy currents, sinusoidal `V_rms = V₀/√2`, transformer `V_s/V_p = N_s/N_p` (copper + eddy losses), high-voltage transmission `P_loss = I²R`.
+  - **Excluded 2016+ Items (Do NOT teach as Core)**: Hall voltage formula `V_H = BI/(nQt)`, drift velocity `I = nAvQ`, moving-coil galvanometer structure, Ampère's law derivation, CRO internal structure, non-sinusoidal r.m.s.
+  - **Engineering & Extension (`實務工程／延伸註解`)**: Curved pole shoes (radial B-field), laminated silicon-steel slotted rotor core, multi-slot drum windings, multi-segment mica-insulated commutator, spring-loaded carbon brushes, back e.m.f. & load torque-speed note.
+  - **Model Assumptions (`模型假設`)**: Ideal infinite wire/solenoid, `μ_r = 200` (solenoid core illustration) vs `ironBoost = 2.5` (motor pole-gap flux illustration), classical `1/N²` eddy-lamination loss scaling, lossless bearings unless stated.
+- **`PRECISION_POLICY`**: Full IEEE-754 precision internally; display rounded to **`3 sf`** via `formatSigFigs` / `formatSI` with official SI spacing (`m s⁻¹`, `N m`, `T`, `Wb`, `V`, `A`, `W`, `g = 9.81 m s⁻²`).
+- **Right-Handed 3D Coordinate Convention**: `+X` right (`B = N → S`), `+Y` up, `+Z` out of page toward viewer (`⊙`). Increasing coil angle `θ` rotates **clockwise** from `+Z`. At `θ = 0°` coil plane is horizontal (flux `Φ = 0`, torque `τ` MAX, induced e.m.f. `|ε|` MAX).
 
-## 2. Procedural 3D Assembly & `CUTAWAY_PAIR_MAP` (`src/motorScene3d.js`)
+## 2. Unified Vector Color Language
 
-Use vendored Three.js r169 (`vendor/three/`) with `RoomEnvironment` IBL and procedural Canvas/PBR textures (skills: `threejs-procedural-geometry`, `threejs-procedural-materials`, `threejs-lighting-and-gi`, `exploded-view`). Keep `GLTFLoader` available for optional external `.glb` additions (e.g., `assets/models/fleming-left.glb`).
+| Quantity | Hex | Usage |
+|---|---|---|
+| Magnetic Field `B` | `#22d3ee` | 3D field lines, uniform/radial flux guides, probe vectors (labeled directional only) |
+| Conventional Current `I` / `I_ind` | `#f59e0b` | Decoupled `pulseTime` current beads, `⊙`/`⊗` badges |
+| Magnetic Force `F` | `#a855f7` | Output motor force / Lenz opposing drag force arrows, Fleming Left thumb |
+| Applied Motion `v` | `#10b981` | Generator input tangential velocity arrows, Fleming Right thumb |
 
-Planned semantic mesh groups (to finalize at Stop Point 1):
-- **Stator Housing & Exterior Shell (`CUTAWAY_PAIR_MAP`)**: `[TO BE LOCKED AT STAGE 1 STOP POINT 1]` — closed `*_Front` exterior shells hidden cleanly in Cutaway mode and visible with zero gaps in Exterior mode.
-- **Curved Stator Poles (N/S) & Radial Flux Guides**: `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`
-- **Rotor / Armature (Laminated Silicon-Steel Core, Multi-Slot Copper Enamel Coils, Shaft & Bearings)**: `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`
-- **Commutator (Split-Ring / Multi-Segment) & Spring-Loaded Carbon Brush Rig**: `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`
-- **3D Force/Field/Current Overlays & `fleming-left.glb` Alignment**: `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`
+## 3. Flagship Machine `CUTAWAY_PAIR_MAP` & Staged Explode (`src/sceneFactory.js`)
 
-## 3. Material & State Safety Contracts
+All outer casings carry `shell: true` and are paired cleanly with `Section` local clipping (`DoubleSide`) and `WeakMap` `Xray` overrides:
 
-- Save `{ transparent, opacity, depthWrite, colorHex }` in a `WeakMap` before any X-Ray / Ghost override and restore cleanly on mode/stage switch and `resetAll()`.
-- Enable `THREE.DoubleSide` on open cutaway bowls; share exact explode vectors across linked rotor/coil/commutator sub-assemblies.
-- Capture base local transforms (`anatBasePos` / `basePos`) once on creation and compose dynamic explode/vibration offsets on top of base values.
-- Decouple flowing current/flux particle `pulseTime` from armature rotation clock; drive camera flights via monotonic `performance.now()`.
-- Expose read-only inspection APIs: `window.__sim`, `window.__app = { renderer }`, and `window.__ready = true`.
+| Part ID | Stage | Shell | Explode Offset | Description |
+|---|---|---|---|---|
+| `housing` | `0` | `true` | `[0, 1.35, 0]` | Finned cast-iron frame, mounting feet, terminal box |
+| `frontShield` | `0` | `true` | `[0, 0, 1.85]` | Bolted front end-bell (`CUTAWAY` clips front half) |
+| `rearShield` | `0` | `true` | `[0, 0, -1.75]` | Bolted rear end-bell |
+| `fanCover` | `0` | `true` | `[0, 0, -2.55]` | Rear cooling shroud |
+| `coolingFan` | `1` | `false` | `[0, 0, -1.95]` | 10-blade angled impeller |
+| `frontBearing` / `rearBearing` | `1` | `false` | `[0, 0, +1.25 / -1.15]` | Steel outer/inner races + 9 balls |
+| `statorPoles` | `1` | `false` | `[±1.1, 0, 0]` (internal sub-parts) | Yoke + hot-swappable Flat Magnets ↔ Curved Pole Shoes |
+| `brushAssembly` | `1` | `false` | `[0, -0.55, 1.05]` | Brass brush holders, springs, graphite carbon blocks |
+| `rotorCore` | `2` | `false` | `[0, 0, 0]` | Brushed steel shaft + slotted laminated silicon-steel core |
+| `armatureCoils` | `2` | `false` | `[0, 0, 0]` | Hot-swappable 1-turn/4-turn coil ↔ multi-slot copper drum |
+| `commutatorRig` | `2` | `false` | `[0, 0, 0.72]` | Hot-swappable split-ring / 6- / 12-seg commutator ↔ dual slip rings |
+| `externalCoupling` | `1` | `false` | `[0, -0.1, 1.75]` | DC power pack + switch (S3) ↔ drive crank + filament load bulb (S4) |
 
-## 4. MicroStage Views & Interactive Controls
+- Never mirror `fleming-left.glb` for right-hand rules; use procedural 3D Right-Hand orthogonal models for S1 Grip & S4 Generator.
+- Expose `window.__sim`, `window.__app = { renderer }`, and `window.__ready = true`.
 
-- Macro ↔ Micro transitions (e.g., motor housing ↔ commutator/brush contact arc ↔ electromagnetic slot cross-section): `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`.
-- P1–P8 teaching presets (`Predict → Manipulate → Observe → Explain → Apply`): `[TO BE LOCKED AT STAGE 1 STOP POINT 1]`.
+## 4. P1–P8 Teaching Presets
+
+- `P1` Straight Wire vs Solenoid (+ Soft-Iron Core)
+- `P2` Parallel Current-Carrying Wires (Same Attract vs Opposite Repel)
+- `P3` Simple D.C. Motor 90° Dead Spot (Commutator vs Slip-Ring Trap)
+- `P4` Practical Industrial D.C. Motor (Curved Poles + Laminated Core + 6-Coil)
+- `P5` A.C. Generator (Slip Rings & `Φ–ε` 90° Quadrature)
+- `P6` D.C. Generator (Split-Ring Rectifier & `ω×2` Double Effect)
+- `P7` Lenz's Law & Load Braking Torque (Open Circuit vs Glowing Bulb)
+- `P8` Eddy Currents (Laminated Core) & High-Voltage Grid (`V×10 ⇒ P_loss÷100`)

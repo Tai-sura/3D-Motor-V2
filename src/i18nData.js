@@ -1,0 +1,503 @@
+// Bilingual HK Traditional Chinese (zh-HK) & English (en) curriculum data,
+// 12-part motor inspector cards, P1-P8 teaching presets, 14 POE quiz questions,
+// and Scheme A v2 8-chapter guided tour scripts (silent fallback ready for Stage 4 TTS).
+
+export const STATIONS = [
+  { id: 0, code: 'S0', zh: '總覽因果', en: 'Overview', tag: 'core' },
+  { id: 1, code: 'S1', zh: '電生磁', en: 'B-Field', tag: 'core' },
+  { id: 2, code: 'S2', zh: '磁生力', en: 'Force', tag: 'core' },
+  { id: 3, code: 'S3', zh: '3D 直流摩打', en: 'DC Motor', tag: 'core' },
+  { id: 4, code: 'S4', zh: '3D 發電機', en: 'Generator', tag: 'core' },
+  { id: 5, code: 'S5', zh: '渦流·變壓器', en: 'Eddy/Grid', tag: 'core' },
+];
+
+export const UI_COPY = {
+  zh: {
+    brandTitle: 'HKDSE E&M 3D 實物剖析室',
+    brandSub: '電線 · 磁場 · 可拆解摩打與交流／直流發電機',
+    badgeCore: 'DSE 必修',
+    badgeExt: '實務工程／延伸註解',
+    badgeAssump: '模型假設',
+    assumptionBar: '模型假設：理想無限長直導線/長螺線管 · μᵣ=200 (S1)、2.5× 磁通集中 (S3/S4)、kE=0.08 及渦流 100 W / −0.18 效率差僅作教學示意 · 場線箭頭只示方向 · 預設 3 sf',
+    btnPlay: '播放',
+    btnPause: '暫停',
+    btnReset: '重設',
+    btnTour: '導覽',
+    btnQuiz: 'POE 小測',
+    btnTeacher: '教師模式',
+    btnTheatre: '劇院模式',
+    btnExitTheatre: '退出劇院',
+    btnControls: '控制面板',
+    btnClose: '關閉',
+    btnLabels: '引線標籤',
+    btnVectors: '向量箭頭',
+    btnBField: '磁場線',
+    btnHand: '定則手勢',
+    viewExterior: '完整外殼',
+    viewCutaway: '半剖切面',
+    viewXray: 'X-Ray 透視',
+    explodeLabel: '分階爆炸拆解',
+    buildSimple: '簡易教學版',
+    buildPractical: '實務工業版',
+    speedLabel: '速度',
+    partInspectorTitle: '零件結構與考評點',
+    partEmpty: '點擊 3D 零件或展開爆炸圖，即可檢視結構功能、材料與 DSE 1M/1A 給分點。',
+    presetsHeading: 'P1–P8 必考預設情境',
+    s0Title: '電線與電磁相互關係：E&M 全景因果鏈',
+    s0Lead: '由一條載流直導線出發，打通「電生磁 → 磁生力（摩打）→ 磁生電（發電機）→ 變壓與高壓輸電」整條 HKDSE 必修主線。',
+    s0RuleHint: '三定則分工：右手握拳（電→磁） · 弗萊明左手（磁+電→力） · 弗萊明右手（磁+動→感生電）',
+    s0Excluded: '不屬 HKDSE 2016+ 必修核心範圍（延伸／非必修）：霍爾電壓公式 V_H、I=nAvQ、動圈檢流計內部構造、安培定律推導、非正弦 r.m.s.。',
+    s0StartBtn: '直入 3D 直流摩打剖解',
+    s0GenBtn: '直入 A.C. / D.C. 發電機',
+    camIso: '立體',
+    camFront: '端視',
+    camComm: '換向器',
+    camBack: '風扇端',
+    tourHeading: '導覽模式（靜音字幕預覽）',
+    tourNext: '下一章',
+    tourPrev: '上一章',
+    tourReplay: '↺ 重播',
+    tourAudioNote: '現為無聲字幕預覽；廣東話旁白音軌完成後會自動啟用。',
+    quizHeading: 'POE 診斷小測（14 題 · 聯動 3D 反證）',
+    quizShowHint: '揭示 1M/1A 給分點與解析',
+    quizDemo3D: '聯動 3D 現場示範',
+    quizRetryWrong: '重做錯題',
+    quizFilterAll: '全部',
+    quizFilterWrong: '錯題',
+    quizFilterUnans: '未答',
+    quizTeacherHidden: '教師模式已開啟：答案與解析已隱藏，供課堂提問討論。',
+    switchClosed: '閉合開關',
+    switchOpen: '斷開開關',
+    magnetOn: '磁場開',
+    magnetOff: '磁場 B=0',
+    batRev: '電池反極',
+    poleSwap: '對調 N↔S',
+    ironCore: '疊層軟鐵芯',
+    backEmf: '反電動勢註解',
+    ringComm: '換向器 (D.C.)',
+    ringSlip: '雙滑環 (A.C.)',
+    loadOn: '接燈泡負載',
+    loadOff: '開路空轉',
+    lamCore: '疊層鐵芯',
+    solidCore: '實心鐵芯',
+  },
+  en: {
+    brandTitle: 'HKDSE E&M 3D Cutaway Lab',
+    brandSub: 'Wires · Fields · Analyzable Motor & AC/DC Generator',
+    badgeCore: 'DSE Core',
+    badgeExt: 'Engineering & Ext.',
+    badgeAssump: 'Model Assumption',
+    assumptionBar: 'Assumptions: Ideal infinite wire/solenoid · μᵣ=200 (S1), 2.5× flux boost (S3/S4), kE=0.08 & 100 W / −0.18 eddy base illustrative (no-load loss ignored) · Field lines show direction only · 3 sf',
+    btnPlay: 'Play',
+    btnPause: 'Pause',
+    btnReset: 'Reset',
+    btnTour: 'Tour',
+    btnQuiz: 'POE Quiz',
+    btnTeacher: 'Teacher',
+    btnTheatre: 'Theatre',
+    btnExitTheatre: 'Exit Theatre',
+    btnControls: 'Controls',
+    btnClose: 'Close',
+    btnLabels: 'Labels',
+    btnVectors: 'Vectors',
+    btnBField: 'B-Field',
+    btnHand: 'Hand Rule',
+    viewExterior: 'Exterior',
+    viewCutaway: 'Cutaway',
+    viewXray: 'X-Ray',
+    explodeLabel: 'Exploded View',
+    buildSimple: 'Simple Textbook',
+    buildPractical: 'Real Industrial',
+    speedLabel: 'Speed',
+    partInspectorTitle: 'Part Inspector & Exam Points',
+    partEmpty: 'Click any 3D part or drag Exploded View to inspect function, material, and DSE 1M/1A marking points.',
+    presetsHeading: 'P1–P8 Teaching Presets',
+    s0Title: 'Wires & Electromagnetism: E&M Causal Map',
+    s0Lead: 'Trace the unified HKDSE Physics chain from one current-carrying wire to motors, AC/DC generators, transformers, and the grid.',
+    s0RuleHint: 'Three Rules: Right-Hand Grip (I→B) · Fleming Left (B+I→F) · Fleming Right (B+v→I_ind)',
+    s0Excluded: 'Excluded from 2016+ Core: Hall voltage formula V_H, I=nAvQ, moving-coil galvanometer internals, Ampère derivation, non-sinusoidal r.m.s.',
+    s0StartBtn: 'Inspect 3D DC Motor',
+    s0GenBtn: 'Inspect AC / DC Generator',
+    camIso: '3D Iso',
+    camFront: 'Front',
+    camComm: 'Commutator',
+    camBack: 'Fan End',
+    tourHeading: 'Guided Tour (Silent Subtitle Preview)',
+    tourNext: 'Next',
+    tourPrev: 'Prev',
+    tourReplay: '↺ Replay',
+    tourAudioNote: 'Currently in silent subtitle preview mode; Cantonese narration audio coming soon.',
+    quizHeading: 'POE Diagnostic Quiz (14 Qs · 3D Synced)',
+    quizShowHint: 'Reveal 1M/1A Marking Scheme',
+    quizDemo3D: 'Demonstrate in 3D',
+    quizRetryWrong: 'Retry Wrong',
+    quizFilterAll: 'All',
+    quizFilterWrong: 'Wrong',
+    quizFilterUnans: 'Unanswered',
+    quizTeacherHidden: 'Teacher Mode active: answers hidden for classroom discussion.',
+    switchClosed: 'Switch Closed',
+    switchOpen: 'Switch Open',
+    magnetOn: 'Field ON',
+    magnetOff: 'Field B=0',
+    batRev: 'Reverse ±',
+    poleSwap: 'Swap N↔S',
+    ironCore: 'Laminated Core',
+    backEmf: 'Back e.m.f. Ext.',
+    ringComm: 'Commutator (DC)',
+    ringSlip: 'Slip Rings (AC)',
+    loadOn: 'Bulb Load ON',
+    loadOff: 'Open Circuit',
+    lamCore: 'Laminated Core',
+    solidCore: 'Solid Core',
+  },
+};
+
+export const PART_INFO = {
+  housing: {
+    zh: { name: '鑄鐵散熱機殼', short: '外殼與散熱鰭片', tag: 'ext', desc: '保護內部線圈與固定磁極，26 片徑向散熱鰭片增加表面積散發 I²R 銅損與鐵損熱量。', exam: '【實務工程】屬保護與散熱結構，不是電磁感應必須部件；半剖與 X-Ray 模式可透視內部。' },
+    en: { name: 'Finned Frame', short: 'Cast-iron housing', tag: 'ext', desc: 'Encloses and mounts stator poles; 26 radial cooling fins dissipate I²R copper and core losses.', exam: '[Engineering] Protective thermal shell; toggle Cutaway or X-Ray to inspect internals.' },
+  },
+  frontShield: {
+    zh: { name: '前端蓋', short: '螺栓固定端鈴', tag: 'ext', desc: '承托前滾珠軸承，保持轉軸與定子磁極同心，維持均勻氣隙。', exam: '【實務工程】均勻小氣隙有助減少磁阻，提升磁通密度 B。' },
+    en: { name: 'Front End Shield', short: 'Bearing housing', tag: 'ext', desc: 'Supports front ball bearing to maintain concentric air gap between rotor and stator poles.', exam: '[Engineering] Tight concentric air gap preserves strong flux density B.' },
+  },
+  rearShield: {
+    zh: { name: '後端蓋', short: '後軸承端鈴', tag: 'ext', desc: '固定後滾珠軸承，與機殼共同組成剛性支撐架。', exam: '【實務工程】降低高速轉動時的振動與摩擦。' },
+    en: { name: 'Rear End Shield', short: 'Rear bearing cap', tag: 'ext', desc: 'Seats rear bearing and keeps shaft aligned under load torque.', exam: '[Engineering] Minimizes mechanical misalignment and wear.' },
+  },
+  fanCover: {
+    zh: { name: '風扇護罩', short: '導流防護罩', tag: 'ext', desc: '導引後風扇冷卻氣流沿散熱鰭片前進，同時防止接觸旋轉扇葉。', exam: '【實務工程】輔助熱對流散熱。' },
+    en: { name: 'Fan Cover', short: 'Cooling shroud', tag: 'ext', desc: 'Channels airflow across the cooling fins while shielding the impeller.', exam: '[Engineering] Improves forced-convection heat dissipation.' },
+  },
+  coolingFan: {
+    zh: { name: '散熱風扇', short: '10 葉同軸扇輪', tag: 'ext', desc: '隨轉軸同步旋轉，抽取冷空氣吹過機殼散熱鰭片。', exam: '【實務工程】防止漆包銅線過熱令絕緣層老化短路。' },
+    en: { name: 'Cooling Fan', short: '10-blade impeller', tag: 'ext', desc: 'Rotates with the shaft to draw cooling air over housing fins.', exam: '[Engineering] Prevents enamel insulation degradation from I²R heat.' },
+  },
+  frontBearing: {
+    zh: { name: '前滾珠軸承', short: '鋼珠減摩', tag: 'ext', desc: '把滑動摩擦變為滾動摩擦，減少機械能量損耗。', exam: '【實務工程】提升摩打與發電機整體機械效率。' },
+    en: { name: 'Front Ball Bearing', short: 'Low-friction race', tag: 'ext', desc: 'Replaces sliding friction with rolling balls around the shaft.', exam: '[Engineering] Reduces mechanical loss and improves efficiency.' },
+  },
+  rearBearing: {
+    zh: { name: '後滾珠軸承', short: '鋼珠減摩', tag: 'ext', desc: '承擔後端轉軸徑向力，保持轉子高速平穩旋轉。', exam: '【實務工程】與前軸承配合消除偏擺。' },
+    en: { name: 'Rear Ball Bearing', short: 'Rear race', tag: 'ext', desc: 'Supports radial load at the rear shaft end.', exam: '[Engineering] Keeps rotor centered at high RPM.' },
+  },
+  statorPoles: {
+    zh: { name: '定子磁極（N / S）', short: '平直 vs 弧形磁極', tag: 'core', desc: '產生外部磁場 B。簡易版為平直磁極（均勻場，DSE 必修）；實務版為內凹弧形磁極靴（徑向磁場，實務工程延伸）。', exam: '【1M / 延伸】弧形磁極產生徑向磁場，令線圈面在大部分轉角下與磁場線維持平行（力臂保持最大），輸出更強更平穩。' },
+    en: { name: 'Stator Poles (N / S)', short: 'Flat vs curved shoes', tag: 'core', desc: 'Supplies magnetic field B. Flat poles (uniform B, DSE Core); curved pole shoes (radial B-field, Engineering Ext.).', exam: '[1M / Ext.] Radial B-field keeps perpendicular force arm over a wider arc for stronger, smoother torque / e.m.f.' },
+  },
+  rotorCore: {
+    zh: { name: '疊層矽鋼電樞鐵芯', short: '集中磁通＋降渦流', tag: 'core', desc: '由絕緣矽鋼片疊合而成（開槽承載線圈），附於鋼製轉軸。', exam: '【1M】軟鐵芯集中磁力線增大 B；【1M】疊層（Lamination）隔絕大迴路以大幅減低渦電流（Eddy current）熱損耗。' },
+    en: { name: 'Laminated Rotor Core', short: 'Flux focus + low eddy', tag: 'core', desc: 'Slotted stack of insulated silicon-steel sheets mounted on the steel shaft.', exam: '[1M] Soft iron concentrates B-flux; [1M] laminations break up eddy-current loops to slash I²R heating.' },
+  },
+  armatureCoils: {
+    zh: { name: '漆包銅線電樞繞組', short: '單線圈 vs 多槽繞組', tag: 'core', desc: '通電時受力產生力矩 τ=NBIA cos θ（θ 為線圈面與磁場夾角）；發電時切割磁通感生電動勢 ε=−NΔΦ/Δt。', exam: '【1M】增加匝數 N 或採用多組均勻分布線圈，可增大平均力矩並消除 90° 死點震動。' },
+    en: { name: 'Armature Windings', short: '1-coil vs multi-slot', tag: 'core', desc: 'Carries current for motor torque τ=NBIA cos θ (θ = angle between coil plane and B), or cuts flux for generator e.m.f. ε=−NΔΦ/Δt.', exam: '[1M] Higher N boosts magnitude; multiple offset coils remove dead spots and flatten ripple.' },
+  },
+  commutatorRig: {
+    zh: { name: '換向器 ／ 雙滑環', short: 'D.C. vs A.C. 關鍵分別', tag: 'core', desc: '分瓣換向器（雲母絕緣縫）每半圈對調線圈與外電路連接（摩打反轉線圈電流；發電機將交流整流為直流）；雙黃銅滑環則保持線圈兩端固定連接至外電路。', exam: '【高危迷思】發電機嘅交流係由「線圈旋轉」產生！滑環只負責輸出 A.C.；換向器先係機械換向／整流開關（輸出 D.C. / 維持同向力矩）。' },
+    en: { name: 'Commutator / Slip Rings', short: 'DC vs AC switch', tag: 'core', desc: 'Split-ring commutator reverses coil connections every half-turn; dual slip rings keep permanent contact with external terminals.', exam: '[Core Misconception] Rotation induces alternating e.m.f. inside the coil! Slip rings pass AC through; split-ring commutators mechanically reverse/rectify to DC.' },
+  },
+  brushAssembly: {
+    zh: { name: '彈簧石墨碳刷架', short: '固定滑動電接觸', tag: 'core', desc: '固定唔轉動，以彈簧輕壓石墨碳刷貼合換向器或滑環，將外電路與旋轉線圈接通。', exam: '【1M】石墨具備良好導電性及自潤滑特性，減少磨損與火花；碳刷必須固定不動。' },
+    en: { name: 'Carbon Brush Rig', short: 'Spring-loaded contact', tag: 'core', desc: 'Stationary brass holders use springs to press conductive graphite blocks against the spinning ring.', exam: '[1M] Graphite conducts electricity with low-friction self-lubrication; brushes remain stationary.' },
+  },
+  externalCoupling: {
+    zh: { name: '外部電源 ／ 負載燈泡', short: '能量轉換介面', tag: 'core', desc: 'S3 摩打接直流電源（電能 → 機械能）；S4 發電機接手搖曲柄與負載燈泡（機械能 → 電能）。', exam: '【1M】S4 接上負載後產生感生電流，受楞次阻力矩阻礙轉動，證明能量守恆。' },
+    en: { name: 'Power Supply / Load Bulb', short: 'Energy interface', tag: 'core', desc: 'DC pack drives S3 Motor (electrical → kinetic); hand crank & bulb load S4 Generator (kinetic → electrical).', exam: '[1M] Connecting a load draws induced current, creating opposing Lenz braking torque (conservation of energy).' },
+  },
+};
+
+export const PRESETS = [
+  {
+    id: 'P1',
+    station: 1,
+    zh: { title: 'P1 螺線管軟鐵芯', sub: '比較空氣芯 vs 鐵芯 B' },
+    en: { title: 'P1 Solenoid Core', sub: 'Air vs soft-iron core' },
+    apply: (s) => {
+      s.station = 1;
+      s.sci.s1Mode = 'solenoid';
+      s.sci.s1Current = 4;
+      s.sci.s1SoftIron = true;
+      s.pres.camPreset = 'iso';
+    },
+  },
+  {
+    id: 'P2',
+    station: 2,
+    zh: { title: 'P2 平行導線相吸', sub: '同向吸·反向斥' },
+    en: { title: 'P2 Parallel Wires', sub: 'Same-dir attract' },
+    apply: (s) => {
+      s.station = 2;
+      s.sci.s2Mode = 'parallel';
+      s.sci.s2Current = 6;
+      s.sci.s2Current2 = 6;
+      s.sci.s2SameDir = true;
+      s.sci.s2Sep = 0.04;
+    },
+  },
+  {
+    id: 'P3',
+    station: 3,
+    zh: { title: 'P3 錯裝滑環陷阱', sub: '簡易摩打 90° 震盪' },
+    en: { title: 'P3 Slip-Ring Trap', sub: 'Motor reverses past 90°' },
+    apply: (s) => {
+      s.station = 3;
+      s.sci.machineBuild = 'simple';
+      s.sci.motorRingType = 'slip';
+      s.sci.softIronCore = false;
+      s.sci.thetaRad = (130 * Math.PI) / 180;
+      s.pres.viewMode = 'cutaway';
+      s.pres.explode = 0;
+      s.pres.showVectors = true;
+    },
+  },
+  {
+    id: 'P4',
+    station: 3,
+    zh: { title: 'P4 工業級直流摩打', sub: '弧形磁極+多槽+爆炸' },
+    en: { title: 'P4 Real DC Motor', sub: 'Radial B + 6-coil + explode' },
+    apply: (s) => {
+      s.station = 3;
+      s.sci.machineBuild = 'practical';
+      s.sci.motorRingType = 'commutator';
+      s.sci.softIronCore = true;
+      s.pres.viewMode = 'cutaway';
+      s.pres.explode = 0.65;
+      s.pres.showLabels = true;
+    },
+  },
+  {
+    id: 'P5',
+    station: 4,
+    zh: { title: 'P5 A.C. 90° 相位差', sub: 'Φ=0 時 |ε| 最大' },
+    en: { title: 'P5 AC 90° Shift', sub: 'Φ=0 → |ε| max' },
+    apply: (s) => {
+      s.station = 4;
+      s.sci.machineBuild = 'simple';
+      s.sci.genRingType = 'slip';
+      s.sci.softIronCore = false;
+      s.sci.genOmega = Math.PI * 2;
+      s.sci.thetaRad = 0;
+      s.sci.genLoadConnected = true;
+      s.pres.viewMode = 'cutaway';
+      s.pres.explode = 0;
+    },
+  },
+  {
+    id: 'P6',
+    station: 4,
+    zh: { title: 'P6 D.C. 發電機 ×2速', sub: '振幅與頻率同時加倍' },
+    en: { title: 'P6 DC Gen 2× Speed', sub: 'Double peak & freq' },
+    apply: (s) => {
+      s.station = 4;
+      s.sci.machineBuild = 'simple';
+      s.sci.genRingType = 'commutator';
+      s.sci.softIronCore = false;
+      s.sci.genOmega = Math.PI * 4;
+      s.sci.genLoadConnected = true;
+      s.pres.viewMode = 'cutaway';
+      s.pres.explode = 0;
+    },
+  },
+  {
+    id: 'P7',
+    station: 4,
+    zh: { title: 'P7 楞次負載阻力矩', sub: '接燈泡立刻變難轉' },
+    en: { title: 'P7 Lenz Braking', sub: 'Load resists motion' },
+    apply: (s) => {
+      s.station = 4;
+      s.sci.machineBuild = 'practical';
+      s.sci.genRingType = 'slip';
+      s.sci.genLoadConnected = true;
+      s.pres.showVectors = true;
+      s.pres.viewMode = 'cutaway';
+      s.pres.explode = 0.08;
+    },
+  },
+  {
+    id: 'P8',
+    station: 5,
+    zh: { title: 'P8 疊層減渦流 & 輸電', sub: '同功率 V×10 → 損耗÷100' },
+    en: { title: 'P8 Eddy & HV Grid', sub: 'Const P: V×10 → loss÷100' },
+    apply: (s) => {
+      s.station = 5;
+      s.sci.s5Laminated = true;
+      s.sci.s5VoltageKv = 100;
+      s.pres.explode = 0.25;
+    },
+  },
+];
+
+export const TOUR_CHAPTERS = [
+  {
+    id: 'ch0',
+    station: 0,
+    zh: { title: '0. 一條電線如何驅動整個世界？', subtitle: 'HKDSE E&M 的三大定律互為因果：電流生磁、磁場受力、磁通變化生電。', narration: '今日我哋用一部可以拆開嘅 3D 電機，一次過睇清成個 E&M 因果鏈。' },
+    en: { title: '0. From One Wire to Electric Machines', subtitle: 'Three linked laws govern HKDSE E&M: current creates B, B exerts force on I, changing Φ induces ε.', narration: 'Today we dissect one realistic 3D machine to unify the entire HKDSE E&M chain.' },
+    apply: (s) => { s.station = 0; },
+  },
+  {
+    id: 'ch1',
+    station: 1,
+    zh: { title: '1. 電生磁：直導線、螺線管與軟鐵芯', subtitle: 'B = μ₀I/(2πr) 與 B = μ₀NI/l；插入軟鐵芯大幅增強磁場。', narration: '右手握拳定則幫我哋搵方向。插入軟鐵芯之後，磁場即時集中強化。' },
+    en: { title: '1. Electromagnets & Soft-Iron Core', subtitle: 'B = μ₀I/(2πr) and B = μ₀NI/l; a soft-iron core concentrates flux lines.', narration: 'Use the right-hand grip rule for direction, and slide in the soft-iron core to amplify flux.' },
+    apply: (s) => { s.station = 1; s.sci.s1Mode = 'solenoid'; s.sci.s1SoftIron = true; },
+  },
+  {
+    id: 'ch2',
+    station: 2,
+    zh: { title: '2. 磁生力：平行導線為何同向相吸？', subtitle: '導線 1 產生 B₁，再用弗萊明左手判斷導線 2 受力方向。', narration: '唔好死背口訣。先搵 B 方向，再用左手定則，即刻證明同向相吸。' },
+    en: { title: '2. Magnetic Force & Parallel Wires', subtitle: 'Wire 1 creates B₁ at Wire 2; apply Fleming Left-Hand Rule to find mutual attraction.', narration: 'Find Wire 1’s field at Wire 2, then apply Fleming’s left hand to prove same-direction attraction.' },
+    apply: (s) => { s.station = 2; s.sci.s2Mode = 'parallel'; s.sci.s2SameDir = true; },
+  },
+  {
+    id: 'ch3',
+    station: 3,
+    zh: { title: '3. 簡易直流摩打與 90° 死點', subtitle: '分瓣換向器每半圈反轉線圈電流，保持同一方向力矩。', narration: '如果誤裝雙滑環，過咗九十度力矩就會倒轉，線圈只會喺原地震盪。' },
+    en: { title: '3. Simple DC Motor & Split-Ring', subtitle: 'The split-ring commutator reverses coil current every half-turn for continuous rotation.', narration: 'With slip rings instead, torque reverses past 90 degrees and the coil only oscillates.' },
+    apply: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; },
+  },
+  {
+    id: 'ch4',
+    station: 3,
+    zh: { title: '4. 爆炸拆解實務工業摩打', subtitle: '弧形磁極＋疊層矽鋼鐵芯＋多槽繞組＋12 片換向器，消滅死點並壓平力矩紋波。', narration: '拖動爆炸滑桿睇真內部：弧形磁極提供徑向磁場，多組線圈令轉動又順又大力。' },
+    en: { title: '4. Exploding the Real Industrial Motor', subtitle: 'Curved pole shoes, laminated silicon-steel core, and 6-coil windings eliminate dead spots.', narration: 'Explode the frame to inspect curved poles, laminated teeth, and the 12-segment commutator.' },
+    apply: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 0.72; s.pres.showLabels = true; },
+  },
+  {
+    id: 'ch5',
+    station: 4,
+    zh: { title: '5. 同體反轉：A.C. 發電機與 90° 相位差', subtitle: '水平位置 Φ=0 但切割磁力線最快，感生電動勢 |ε| 達到頂峰！', narration: '記住呢條必考陷阱：磁通量最大嗰刻，變化率反而係零，電動勢亦係零。' },
+    en: { title: '5. AC Generator & 90° Quadrature', subtitle: 'At horizontal plane Φ = 0, flux cuts fastest so |ε| peaks; at vertical Φ peaks and ε = 0.', narration: 'Watch the dual scope: maximum flux corresponds to zero rate of change and zero e.m.f.' },
+    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.explode = 0; },
+  },
+  {
+    id: 'ch6',
+    station: 4,
+    zh: { title: '6. D.C. 發電機與楞次定律負載阻力', subtitle: '換回分瓣換向器作機械整流；接通燈泡後，阻力矩隨輸出功率上升。', narration: '開關燈泡瞬間，紫色楞次阻力箭頭即刻出現，證明電能一定源自機械做功。' },
+    en: { title: '6. DC Generator & Lenz Braking', subtitle: 'Split-ring commutator rectifies output to DC; loading the bulb creates opposing torque.', narration: 'Switch the bulb on to see the violet Lenz drag arrows obey conservation of energy.' },
+    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.genRingType = 'commutator'; s.sci.genLoadConnected = true; s.pres.showVectors = true; },
+  },
+  {
+    id: 'ch7',
+    station: 5,
+    zh: { title: '7. 渦電流疊層減損與高壓輸電網', subtitle: '疊層鐵芯切斷大渦流迴路；同功率下輸電電壓 ×10，電纜損耗 P=I²R 即時 ÷100。', narration: '最後睇埋變壓器：將電壓升十倍，電流縮十倍，電纜發熱損耗直接跌到百分之一。' },
+    en: { title: '7. Laminations & High-Voltage Grid', subtitle: 'Laminated cores block large eddy loops; at constant power, stepping V ×10 slashes cable loss I²R by 100×.', narration: 'Stepping transmission voltage up 10 times reduces current by 10 and cable heat loss by 100.' },
+    apply: (s) => { s.station = 5; s.sci.s5Laminated = true; s.sci.s5VoltageKv = 100; s.pres.explode = 0.25; },
+  },
+];
+
+export const QUIZ_QUESTIONS = [
+  {
+    id: 'q1',
+    station: 1,
+    zh: { q: '長直導線電流 I 加倍、量度距離 r 同時減半，新磁場 B 為原來幾多倍？', opts: ['1 倍', '2 倍', '4 倍', '0.5 倍'], exp: '【1M】B = μ₀I/(2πr)。【1A】I ×2 且 r ÷2 ⇒ B × (2 / 0.5) = 4 倍。' },
+    en: { q: 'If wire current I doubles and distance r halves, how does B change?', opts: ['1×', '2×', '4×', '0.5×'], exp: '[1M] B = μ₀I/(2πr). [1A] 2 / 0.5 = 4× original B.' },
+    ans: 2,
+    demo: (s) => { s.station = 1; s.sci.s1Mode = 'wire'; s.sci.s1Current = 8; s.sci.s1Radius = 0.025; },
+  },
+  {
+    id: 'q2',
+    station: 1,
+    zh: { q: '於長螺線管內插入軟鐵芯，中心磁場強度有何變化？', opts: ['大幅增強', '減弱', '不變', '方向反轉'], exp: '【1M】軟鐵芯會被強磁化，集中磁力線。【1A】中心 B 大幅增強，方向不變。' },
+    en: { q: 'Inserting a soft-iron core inside a solenoid does what to B at its center?', opts: ['Strongly increases', 'Decreases', 'Unchanged', 'Reverses direction'], exp: '[1M] Soft iron magnetizes and concentrates flux. [1A] B increases strongly without reversing.' },
+    ans: 0,
+    demo: (s) => { s.station = 1; s.sci.s1Mode = 'solenoid'; s.sci.s1SoftIron = true; },
+  },
+  {
+    id: 'q3',
+    station: 2,
+    zh: { q: '兩條平行長直導線通以相同方向電流，它們之間的磁力是？', opts: ['互相吸引', '互相排斥', '零力', '繞軸旋轉'], exp: '【1M】先以右手握拳定則找出導線 1 在導線 2 處之磁場 B₁，再用弗萊明左手定則判力。【1A】同向電流互相吸引。' },
+    en: { q: 'Two parallel straight wires carrying current in the same direction:', opts: ['Attract each other', 'Repel each other', 'Experience zero force', 'Rotate coaxially'], exp: '[1M] Find B₁ at Wire 2 via Right-Hand Grip, then apply Fleming Left-Hand Rule. [1A] Same-direction currents attract.' },
+    ans: 0,
+    demo: (s) => { s.station = 2; s.sci.s2Mode = 'parallel'; s.sci.s2SameDir = true; },
+  },
+  {
+    id: 'q4',
+    station: 2,
+    zh: { q: '載流直導線與均勻磁場 B 平行放置（θ = 0°），所受磁力 F 為？', opts: ['最大 BIl', 'BIl/2', '0 N', '視乎電流方向'], exp: '【1M】F = BIl sin θ。【1A】sin 0° = 0 ⇒ F = 0 N。' },
+    en: { q: 'A straight current-carrying wire placed parallel to uniform B (θ = 0°) feels:', opts: ['Max BIl', 'BIl/2', '0 N', 'Depends on sign of I'], exp: '[1M] F = BIl sin θ. [1A] sin 0° = 0 ⇒ 0 N.' },
+    ans: 2,
+    demo: (s) => { s.station = 2; s.sci.s2Mode = 'wire'; s.sci.s2AngleDeg = 0; },
+  },
+  {
+    id: 'q5',
+    station: 3,
+    zh: { q: '簡易直流摩打若錯將「分瓣換向器」換成「雙滑環」，線圈會點樣？', opts: ['轉得更快', '持續反轉方向', '於 90° 位置來回震盪停止', '完全唔受力'], exp: '【1M】過了垂直位後線圈內電流冇反轉，力矩倒轉。【1A】在阻尼作用下於垂直平衡位來回震盪後停止。' },
+    en: { q: 'Replacing a DC motor’s split-ring commutator with slip rings causes the coil to:', opts: ['Spin faster', 'Spin steadily backwards', 'Oscillate and stop near 90°', 'Feel zero force'], exp: '[1M] Coil current fails to reverse every half-turn so torque flips past 90°. [1A] Under damping, oscillates and stalls vertically.' },
+    ans: 2,
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'slip'; s.sci.thetaRad = (125 * Math.PI) / 180; },
+  },
+  {
+    id: 'q6',
+    station: 3,
+    zh: { q: '在簡易直流摩打中，同時對調電池正負極及磁鐵 N/S 極，轉向會？', opts: ['保持不變', '立即反轉', '停頓', '減速一半'], exp: '【1M】由 F ∝ I × B，電流與磁場各反轉一次（負負得正）。【1A】淨轉向保持不變。' },
+    en: { q: 'Reversing BOTH battery polarity and magnet N/S poles in a DC motor makes rotation:', opts: ['Unchanged', 'Reversed', 'Stopped', 'Halved in speed'], exp: '[1M] Force flips twice (F ∝ I × B). [1A] Rotation direction remains unchanged.' },
+    ans: 0,
+    demo: (s) => { s.station = 3; s.sci.motorRingType = 'commutator'; s.sci.magnetEnabled = true; s.sci.circuitClosed = true; s.sci.batteryReversed = true; s.sci.polesSwapped = true; },
+  },
+  {
+    id: 'q7',
+    station: 3,
+    zh: { q: '【實務工程】真實摩打採用弧形磁極靴，主要物理目的係？', opts: ['減低重量', '產生徑向磁場保持力矩較平穩', '消除所有電阻', '取代碳刷'], exp: '【1M】弧形磁極提供徑向磁場。【1A】線圈面與磁場維持平行（力臂保持最大），輸出較強且穩定的力矩。' },
+    en: { q: '[Engineering] Curved pole shoes are used in real motors mainly to:', opts: ['Reduce mass', 'Create a radial B-field for steady torque', 'Remove wire resistance', 'Replace brushes'], exp: '[1M] Radial magnetic field keeps perpendicular force arm over a wider angle. [1A] Stronger, smoother torque.' },
+    ans: 1,
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.pres.viewMode = 'cutaway'; },
+  },
+  {
+    id: 'q8',
+    station: 3,
+    zh: { q: '裝有分瓣換向器的簡易單線圈摩打轉至垂直死點（θ = 90°）時，碳刷正位於？', opts: ['完全短路', '換向器絕緣縫（開路）', '磁極中心', '電源內部'], exp: '【1M】線圈面垂直磁場時力矩為零，同時碳刷經過絕緣縫。【1A】靠慣性越過 90° 完成換向。' },
+    en: { q: 'At the vertical dead spot (θ = 90°) in a simple split-ring DC motor, the brushes sit at:', opts: ['Short circuit', 'Insulating gap (open circuit)', 'Pole center', 'Inside battery'], exp: '[1M] Torque is zero and brushes cross the mica/air insulating gap. [1A] Inertia carries it past 90°.' },
+    ans: 1,
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'commutator'; s.sci.thetaRad = Math.PI / 2; s.pres.paused = true; },
+  },
+  {
+    id: 'q9',
+    station: 4,
+    zh: { q: 'A.C. 發電機線圈轉至「水平位置（平行磁場 B）」瞬間，下列何者正確？', opts: ['Φ 最大、|ε| 最大', 'Φ = 0、|ε| = 0', 'Φ = 0、|ε| 最大', 'Φ 最大、|ε| = 0'], exp: '【1M】由法拉第定律 ε = −N ΔΦ/Δt。【1A】水平時 Φ = 0，但線圈邊垂直切割磁力線，故變化率及 |ε| 最大。' },
+    en: { q: 'When an AC generator coil is horizontal (parallel to B):', opts: ['Φ max, |ε| max', 'Φ = 0, |ε| = 0', 'Φ = 0, |ε| max', 'Φ max, |ε| = 0'], exp: '[1M] Faraday law ε = −N ΔΦ/Δt. [1A] Φ = 0 yet cutting rate is steepest so |ε| peaks.' },
+    ans: 2,
+    demo: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.paused = true; },
+  },
+  {
+    id: 'q10',
+    station: 4,
+    zh: { q: '將簡易發電機轉速 ω 加倍，輸出波形會如何改變？', opts: ['只將頻率加倍', '只將峰值電壓加倍', '頻率加倍且峰值電壓加倍', '均方根值不變'], exp: '【1M】f = ω/(2π) 且 ε₀ = NBAω。【1A】兩者皆正比於 ω，同時 ×2。' },
+    en: { q: 'Doubling a generator’s angular speed ω changes its output by:', opts: ['2× frequency only', '2× peak e.m.f. only', '2× frequency AND 2× peak e.m.f.', 'No change to r.m.s.'], exp: '[1M] f = ω/(2π) and ε₀ = NBAω. [1A] Both double together.' },
+    ans: 2,
+    demo: (s) => { s.station = 4; s.sci.genOmega = Math.PI * 4; s.pres.paused = false; },
+  },
+  {
+    id: 'q11',
+    station: 4,
+    zh: { q: '判斷「發電機感生電流方向」與「摩打受力方向」分別用邊隻手？', opts: ['兩者左手', '發電機右手 · 摩打左手', '發電機左手 · 摩打右手', '兩者右手握拳'], exp: '【1M】摩打用左手（輸入電出機械力）。【1A】發電機用弗萊明右手（輸入運動出感生電流）。' },
+    en: { q: 'Which Fleming rules apply to generator induced current vs motor force?', opts: ['Both left', 'Gen: Right · Motor: Left', 'Gen: Left · Motor: Right', 'Both Right Grip'], exp: '[1M] Motor uses Left-Hand Rule. [1A] Generator uses Right-Hand Rule.' },
+    ans: 1,
+    demo: (s) => { s.station = 4; s.pres.showHand = true; s.pres.showVectors = true; },
+  },
+  {
+    id: 'q12',
+    station: 4,
+    zh: { q: '正弦交流電峰值 V₀ = 10.0 V，其均方根電壓 V_rms 為？（3 sf）', opts: ['5.00 V', '7.07 V', '14.1 V', '6.37 V'], exp: '【1M】正弦波專用 V_rms = V₀ / √2。【1A】10.0 / √2 = 7.07 V。' },
+    en: { q: 'A sinusoidal AC source has peak V₀ = 10.0 V. What is V_rms (3 sf)?', opts: ['5.00 V', '7.07 V', '14.1 V', '6.37 V'], exp: '[1M] Sinusoidal V_rms = V₀ / √2. [1A] 10.0 / √2 = 7.07 V.' },
+    ans: 1,
+    demo: (s) => { s.station = 4; s.sci.genRingType = 'slip'; s.sci.machineBuild = 'simple'; },
+  },
+  {
+    id: 'q13',
+    station: 4,
+    zh: { q: '發電機原本開路空轉，突然接通低電阻燈泡後，搖動曲柄為何即時變吃力？', opts: ['碳刷變熱膨脹', '感生電流產生楞次阻力矩抗拒轉動', '磁鐵磁力增強', '地心吸力增加'], exp: '【1M】由楞次定律，感生電流方向必阻礙造成它的相對運動。【1A】需輸入額外機械功轉化為電能。' },
+    en: { q: 'Why does cranking a generator suddenly feel harder when a bulb is switched on?', opts: ['Brush thermal expansion', 'Induced current creates opposing Lenz torque', 'Magnet gets stronger', 'More gravity'], exp: '[1M] Lenz’s law: induced current opposes the motion creating it. [1A] Mechanical work supplies electrical energy.' },
+    ans: 1,
+    demo: (s) => { s.station = 4; s.sci.genLoadConnected = true; s.pres.showVectors = true; },
+  },
+  {
+    id: 'q14',
+    station: 5,
+    zh: { q: '變壓器與真實電機採用「疊層矽鋼鐵芯」，主要減少哪種損耗？在輸送功率不變下，輸電電壓升 10 倍，電纜 I²R 損耗變為？', opts: ['銅損 · 1/10', '渦電流損耗 · 1/100', '摩擦損耗 · 1/10', '漏磁損耗 · 1/100'], exp: '【1M】疊層絕緣片切斷大渦流迴路減渦電流損耗。【1A】同功率下 V×10 ⇒ I÷10 ⇒ P_loss=I²R ÷100。' },
+    en: { q: 'Laminated cores mainly cut which loss? At constant transmitted power, stepping transmission V ×10 cuts cable I²R loss to:', opts: ['Copper · 1/10', 'Eddy current · 1/100', 'Friction · 1/10', 'Flux leakage · 1/100'], exp: '[1M] Laminations break eddy loops. [1A] Constant P: V×10 ⇒ I÷10 ⇒ P_loss = I²R drops to 1/100.' },
+    ans: 1,
+    demo: (s) => { s.station = 5; s.sci.s5Laminated = true; s.sci.s5VoltageKv = 100; },
+  },
+];

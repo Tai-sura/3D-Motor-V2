@@ -1,0 +1,348 @@
+#!/usr/bin/env node
+// Deterministic unit & boundary tests for src/emPhysics.js (EM-001..EM-036).
+import assert from 'node:assert/strict';
+import {
+  MU_0,
+  G_EARTH,
+  TWO_PI,
+  formatSigFigs,
+  formatSI,
+  formatAutoPrefix,
+  computeStraightWireB,
+  computeCircularCoilCenterB,
+  computeSolenoidB,
+  computeWireForce,
+  computeParallelWires,
+  computeChargeForce,
+  computeMotorState,
+  sampleMotorTorqueCurve,
+  computeGeneratorState,
+  sampleGeneratorWaveforms,
+  computeEddyComparison,
+  computeTransformer,
+  computeGridTransmission,
+} from '../src/emPhysics.js';
+
+let passed = 0;
+const test = (id, name, fn) => {
+  fn();
+  passed++;
+  console.log(`PASS ${id}: ${name}`);
+};
+const approx = (a, b, rel = 1e-6, msg = '') => {
+  const denom = Math.max(1, Math.abs(b));
+  assert.ok(Math.abs(a - b) <= rel * denom, `${msg} expected ${b}, got ${a}`);
+};
+
+// Constants & PRECISION_POLICY
+test('EM-001', 'Official physical constants match HKEAA', () => {
+  approx(MU_0, 4 * Math.PI * 1e-7, 1e-12);
+  assert.equal(G_EARTH, 9.81);
+});
+
+test('EM-002', 'formatSigFigs formats 3 sf and guards -0', () => {
+  assert.equal(formatSigFigs(-0, 3), '0.00');
+  assert.equal(formatSigFigs(0, 3), '0.00');
+  assert.equal(formatSigFigs(9.81, 3), '9.81');
+  assert.equal(formatSigFigs(1234, 3), '1.23 × 10^3');
+  assert.equal(formatSigFigs(9.999e4, 3), '1.00 × 10^5');
+  assert.equal(formatSI(0.25, 'T', 3), '0.250 T');
+  assert.equal(formatAutoPrefix(0.00002, 'T', 3), '20.0 μT');
+});
+
+test('EM-003', 'formatSigFigs scientific notation for extreme values', () => {
+  assert.equal(formatSigFigs(2e-5, 3), '2.00 × 10^-5');
+  assert.equal(formatSigFigs(1.25e6, 3), '1.25 × 10^6');
+});
+
+// S1: Wire, Coil, Solenoid
+test('EM-004', 'Straight wire B = μ0 I / (2π r)', () => {
+  const s = computeStraightWireB({ I: 5, r: 0.05 });
+  approx(s.B, 2e-5, 1e-10);
+  assert.equal(s.direction, 'ccw');
+  assert.equal(s.inModelRange, true);
+});
+
+test('EM-005', 'Straight wire scaling: I×2 -> B×2, r×2 -> B÷2', () => {
+  const b1 = computeStraightWireB({ I: 4, r: 0.04 }).B;
+  const b2 = computeStraightWireB({ I: 8, r: 0.04 }).B;
+  const b3 = computeStraightWireB({ I: 4, r: 0.08 }).B;
+  approx(b2 / b1, 2.0, 1e-12);
+  approx(b3 / b1, 0.5, 1e-12);
+});
+
+test('EM-006', 'Straight wire r < minR clamps and flags out of model range', () => {
+  const s = computeStraightWireB({ I: 5, r: 0.0 });
+  assert.equal(s.inModelRange, false);
+  assert.equal(s.r, 0.005);
+  assert.ok(Number.isFinite(s.B));
+});
+
+test('EM-007', 'Straight wire reverse current switches CW', () => {
+  assert.equal(computeStraightWireB({ I: -3, r: 0.05 }).direction, 'cw');
+  assert.equal(computeStraightWireB({ I: 0, r: 0.05 }).direction, 'none');
+});
+
+test('EM-008', 'Circular coil center B = μ0 N I / (2R)', () => {
+  const s = computeCircularCoilCenterB({ I: 2, R: 0.05, N: 10 });
+  approx(s.B, (MU_0 * 10 * 2) / 0.1, 1e-12);
+});
+
+test('EM-009', 'Long solenoid B = μ0 N I / l and end ≈ B/2', () => {
+  const s = computeSolenoidB({ I: 2, N: 400, length: 0.4, radius: 0.015 });
+  approx(s.B_air, MU_0 * 1000 * 2, 1e-12);
+  approx(s.B_end, 0.5 * s.B_air, 1e-12);
+  approx(s.sampleAxialB(0.2), 0.5 * s.B_air, 0.08, 'finite end ~ B/2');
+});
+
+test('EM-010', 'Solenoid soft-iron core amplifies B by illustrative muR', () => {
+  const air = computeSolenoidB({ I: 2, N: 200, length: 0.2, softIronCore: false });
+  const iron = computeSolenoidB({ I: 2, N: 200, length: 0.2, softIronCore: true, muR: 200 });
+  approx(iron.B_center / air.B_center, 200, 1e-12);
+});
+
+// S2: Force, Parallel Wires, Moving Charge
+test('EM-011', 'Wire force F = BIl sin θ boundary angles', () => {
+  approx(computeWireForce({ B: 0.5, I: 4, L: 0.2, angleDeg: 90 }).F, 0.4, 1e-12);
+  approx(computeWireForce({ B: 0.5, I: 4, L: 0.2, angleDeg: 30 }).F, 0.2, 1e-12);
+  const p = computeWireForce({ B: 0.5, I: 4, L: 0.2, angleDeg: 0 });
+  assert.equal(p.F, 0);
+  assert.equal(p.isParallel, true);
+});
+
+test('EM-012', 'Parallel wires attract (same dir) and repel (opposite)', () => {
+  const same = computeParallelWires({ I1: 5, I2: 8, d: 0.02, L: 1.0, sameDirection: true });
+  const opp = computeParallelWires({ I1: 5, I2: 8, d: 0.02, L: 1.0, sameDirection: false });
+  assert.equal(same.interaction, 'attract');
+  assert.equal(opp.interaction, 'repel');
+  approx(same.F, (MU_0 * 5 * 8) / (TWO_PI * 0.02), 1e-12);
+  approx(same.F, opp.F, 1e-12);
+});
+
+test('EM-013', 'Parallel wires zero current and minD guard', () => {
+  assert.equal(computeParallelWires({ I1: 0, I2: 5, d: 0.05, L: 1 }).interaction, 'zero');
+  const clamped = computeParallelWires({ I1: 5, I2: 5, d: 0, L: 1 });
+  assert.equal(clamped.inModelRange, false);
+  assert.equal(clamped.d, 0.01);
+});
+
+test('EM-014', 'Moving charge F = BQv sin θ and B=0 infinity radius guard', () => {
+  const c = computeChargeForce({ B: 0.1, Q: 1.6e-19, v: 1e6, angleDeg: 90, m: 9.11e-31 });
+  approx(c.F, 1.6e-14, 1e-12);
+  approx(c.radius, (9.11e-31 * 1e6) / (1.6e-19 * 0.1), 1e-10);
+  const zeroB = computeChargeForce({ B: 0, Q: 1.6e-19, v: 1e6, angleDeg: 90 });
+  assert.equal(zeroB.isStraight, true);
+  assert.equal(zeroB.radius, Infinity);
+});
+
+// S3: D.C. Motor
+test('EM-015', 'Simple D.C. motor torque at theta=0 is NBIA', () => {
+  const s = computeMotorState({ thetaRad: 0, B: 0.25, I: 2, N: 10, A: 0.004 });
+  approx(s.torque, 10 * 0.25 * 2 * 0.004, 1e-12);
+  assert.equal(s.iA, 1);
+  assert.equal(s.fA_sign, 1);
+});
+
+test('EM-016', 'Simple D.C. motor insulating gap opens circuit at 90 deg', () => {
+  const s = computeMotorState({ thetaRad: Math.PI / 2, coilCount: 1, ringType: 'commutator' });
+  assert.equal(s.inGap, true);
+  assert.equal(s.openCircuit, true);
+  assert.equal(s.torque, 0);
+  assert.equal(s.deadSpot, true);
+});
+
+test('EM-017', 'Commutator keeps torque positive past 90 deg; slip ring reverses', () => {
+  const theta = (135 * Math.PI) / 180;
+  const comm = computeMotorState({ thetaRad: theta, ringType: 'commutator', coilCount: 1 });
+  const slip = computeMotorState({ thetaRad: theta, ringType: 'slip', coilCount: 1 });
+  assert.equal(comm.swapped, true);
+  assert.ok(comm.torque > 0, 'commutator must keep positive CW torque');
+  assert.ok(slip.torque < 0, 'slip ring must reverse torque past 90 deg');
+  assert.equal(slip.modeNote, 'torque_reversed');
+});
+
+test('EM-018', 'Battery reversal vs poles swap vs both', () => {
+  const base = computeMotorState({ thetaRad: 0 });
+  const revBat = computeMotorState({ thetaRad: 0, batteryReversed: true });
+  const revPole = computeMotorState({ thetaRad: 0, polesSwapped: true });
+  const revBoth = computeMotorState({ thetaRad: 0, batteryReversed: true, polesSwapped: true });
+  approx(revBat.torque, -base.torque, 1e-12);
+  approx(revPole.torque, -base.torque, 1e-12);
+  approx(revBoth.torque, base.torque, 1e-12);
+});
+
+test('EM-019', 'Motor B=0 and switch open give zero torque', () => {
+  assert.equal(computeMotorState({ thetaRad: 0, magnetEnabled: false }).torque, 0);
+  assert.equal(computeMotorState({ thetaRad: 0, circuitClosed: false }).torque, 0);
+});
+
+test('EM-020', 'Curved radial poles + 6 coils dramatically lowers torque ripple', () => {
+  const simple = sampleMotorTorqueCurve({ poleType: 'flat', coilCount: 1, ringType: 'commutator' });
+  const practical = sampleMotorTorqueCurve({ poleType: 'curved', coilCount: 6, ringType: 'commutator' });
+  assert.ok(practical.avgTorque > simple.avgTorque, 'practical avg torque > simple');
+  assert.ok(practical.ripplePct < simple.ripplePct * 0.4, `expected lower ripple: ${practical.ripplePct} vs ${simple.ripplePct}`);
+  assert.ok(practical.minTorque > 0, '6-coil commutator eliminates zero-torque dead spot');
+});
+
+test('EM-021', 'Motor soft-iron core boosts torque consistently', () => {
+  const air = computeMotorState({ thetaRad: 0, softIronCore: false });
+  const iron = computeMotorState({ thetaRad: 0, softIronCore: true, ironBoost: 2.5 });
+  approx(iron.torque / air.torque, 2.5, 1e-12);
+});
+
+test('EM-022', 'Motor optional back e.m.f. reduces armature current with speed', () => {
+  const stall = computeMotorState({ thetaRad: 0, backEmfEnabled: true, omegaRadS: 0, supplyV: 12, R_arm: 4 });
+  const fast = computeMotorState({ thetaRad: 0, backEmfEnabled: true, omegaRadS: 50, supplyV: 12, R_arm: 4, kE: 0.08 });
+  approx(stall.I_eff, 3.0, 1e-12);
+  assert.ok(fast.I_eff < stall.I_eff);
+  assert.ok(fast.backEmf > 0);
+});
+
+// S4: A.C. / D.C. Generator
+test('EM-023', 'Generator flux-emf 90 deg phase quadrature (exact Faraday minus sign)', () => {
+  const s0 = computeGeneratorState({ thetaRad: 0, omegaRadS: TWO_PI, B: 0.25, N: 20, A: 0.004 });
+  const s90 = computeGeneratorState({ thetaRad: Math.PI / 2, omegaRadS: TWO_PI, B: 0.25, N: 20, A: 0.004 });
+  assert.equal(s0.flux, 0);
+  approx(s0.emfOut, -s0.emfPeak, 1e-12);
+  assert.equal(s0.iA_sign, -1);
+  approx(s90.flux, s90.fluxMax, 1e-12);
+  assert.equal(s90.emfOut, 0);
+});
+
+test('EM-024', 'Generator omega×2 doubles BOTH amplitude and frequency', () => {
+  const g1 = computeGeneratorState({ thetaRad: 0, omegaRadS: TWO_PI * 1 });
+  const g2 = computeGeneratorState({ thetaRad: 0, omegaRadS: TWO_PI * 2 });
+  approx(g2.emfPeak / g1.emfPeak, 2.0, 1e-12);
+  approx(g2.freqHz / g1.freqHz, 2.0, 1e-12);
+});
+
+test('EM-025', 'A.C. generator V_rms = V_0 / sqrt(2) matches numerical RMS', () => {
+  const params = { omegaRadS: TWO_PI * 2, B: 0.3, N: 25, A: 0.004, ringType: 'slip', poleType: 'flat' };
+  const s = computeGeneratorState(params);
+  approx(s.emfRms, s.emfPeak / Math.SQRT2, 1e-12);
+  const wave = sampleGeneratorWaveforms(params, 2, 400);
+  approx(wave.numericRms, s.emfRms, 1e-3);
+});
+
+test('EM-026', 'D.C. generator rectifies output non-negative; multi-coil smooths', () => {
+  const dc1 = sampleGeneratorWaveforms({ ringType: 'commutator', coilCount: 1, poleType: 'flat' }, 1, 180);
+  assert.ok(dc1.points.every((p) => p.emfOut >= 0));
+  const dc6 = sampleGeneratorWaveforms({ ringType: 'commutator', coilCount: 6, poleType: 'curved' }, 1, 180);
+  const min6 = Math.min(...dc6.points.map((p) => p.emfOut));
+  assert.ok(min6 > 0.5 * Math.max(...dc6.points.map((p) => p.emfOut)), '6-coil DC smoothed');
+});
+
+test('EM-027', 'Lenz braking torque satisfies exact energy conservation T_lenz * ω = P_elec', () => {
+  const open = computeGeneratorState({ thetaRad: 0, loadConnected: false });
+  assert.equal(open.I_ind, 0);
+  assert.equal(open.lenzTorque, 0);
+  const loaded = computeGeneratorState({ thetaRad: 0, omegaRadS: 10, loadConnected: true, R_load: 8, R_coil: 2 });
+  approx(loaded.lenzTorque * loaded.omegaRadS, loaded.P_elec, 1e-12);
+  approx(loaded.P_load + loaded.P_loss_coil, loaded.P_elec, 1e-12);
+  // Lenz force opposes Side A upward motion (+Y) => negative (-Y)
+  assert.equal(loaded.fLenzA_sign, -1);
+});
+
+// S5: Eddy, Transformer, High-Voltage Grid
+test('EM-028', 'Laminated core suppresses eddy losses by 1/N^2 factor', () => {
+  const e = computeEddyComparison({ B: 0.5, f: 50, laminated: true, lamCount: 20 });
+  approx(e.P_solid / e.P_laminated, 400, 1e-12);
+  const e2 = computeEddyComparison({ B: 0.5, f: 100, laminated: false });
+  approx(e2.P_solid / e.P_solid, 4, 1e-12);
+});
+
+test('EM-029', 'Transformer Vs/Vp = Ns/Np (step-down and step-up)', () => {
+  const down = computeTransformer({ Vp: 220, Np: 1000, Ns: 50, R_load: 11, efficiency: 0.96, coreType: 'laminated' });
+  approx(down.Vs, 11, 1e-12);
+  assert.equal(down.kind, 'step_down');
+  approx(down.P_out, 11, 1e-12);
+  approx(down.P_in, 11 / 0.96, 1e-12);
+  const up = computeTransformer({ Vp: 220, Np: 100, Ns: 500, R_load: 1000 });
+  approx(up.Vs, 1100, 1e-12);
+  assert.equal(up.kind, 'step_up');
+});
+
+test('EM-030', 'Transformer solid core drops efficiency due to eddy currents', () => {
+  const lam = computeTransformer({ coreType: 'laminated', efficiency: 0.96 });
+  const sol = computeTransformer({ coreType: 'solid', efficiency: 0.96 });
+  assert.ok(sol.P_loss > lam.P_loss);
+  assert.ok(sol.efficiency < lam.efficiency);
+});
+
+test('EM-031', 'High-voltage transmission: V×10 -> P_loss÷100', () => {
+  const lo = computeGridTransmission({ P_gen: 1e6, V_trans: 10e3, R_cable: 2 });
+  const hi = computeGridTransmission({ P_gen: 1e6, V_trans: 100e3, R_cable: 2 });
+  approx(lo.I_line, 100, 1e-12);
+  approx(lo.P_loss, 20000, 1e-12);
+  approx(hi.P_loss, 200, 1e-12);
+  approx(lo.P_loss / hi.P_loss, 100, 1e-12);
+});
+
+test('EM-032', 'Grid V_trans=0 safely guards Infinity without NaN', () => {
+  const z = computeGridTransmission({ P_gen: 1e6, V_trans: 0, R_cable: 2 });
+  assert.equal(z.overloaded, true);
+  assert.equal(z.P_delivered, 0);
+  assert.equal(z.lossPct, 100);
+});
+
+// Cross-check angle wrap and symmetry
+test('EM-033', 'Motor angle wraps cleanly across negative and >2π angles', () => {
+  const a = computeMotorState({ thetaRad: -Math.PI / 4 });
+  const b = computeMotorState({ thetaRad: (7 * Math.PI) / 4 });
+  approx(a.torque, b.torque, 1e-12);
+  approx(a.thetaDeg, b.thetaDeg, 1e-9);
+});
+
+test('EM-034', 'Generator angle wraps cleanly across negative and >2π angles', () => {
+  const a = computeGeneratorState({ thetaRad: -Math.PI / 6 });
+  const b = computeGeneratorState({ thetaRad: (11 * Math.PI) / 6 });
+  approx(a.emfOut, b.emfOut, 1e-12);
+  approx(a.flux, b.flux, 1e-12);
+});
+
+test('EM-035', 'Generator omega=0 produces zero e.m.f. and finite outputs', () => {
+  const s = computeGeneratorState({ thetaRad: 0, omegaRadS: 0 });
+  assert.equal(s.emfOut, 0);
+  assert.equal(s.lenzTorque, 0);
+  assert.equal(s.periodSec, Infinity);
+});
+
+test('EM-036', 'Motor torque curve with slip ring averages to 0 over full 360 deg', () => {
+  const slip = sampleMotorTorqueCurve({ ringType: 'slip', poleType: 'flat', coilCount: 1 }, 360);
+  assert.ok(Math.abs(slip.avgTorque) < 1e-9, `expected ~0 avg torque, got ${slip.avgTorque}`);
+});
+
+test('EM-037', 'Solenoid iron-core B_end equals 0.5 * B_center (SSOT with sampleAxialB)', () => {
+  const sol = computeSolenoidB({ I: 4, N: 200, length: 0.2, softIronCore: true });
+  approx(sol.B_end, 0.5 * sol.B_center, 1e-12);
+  approx(sol.B_end_air, 0.5 * sol.B_air, 1e-12);
+});
+
+test('EM-038', 'Generator polesSwapped flips flux, emfCoil, and iA_sign while keeping Lenz force opposing motion', () => {
+  const nrm = computeGeneratorState({ thetaRad: 0.3, polesSwapped: false, loadConnected: true });
+  const swp = computeGeneratorState({ thetaRad: 0.3, polesSwapped: true, loadConnected: true });
+  approx(swp.flux, -nrm.flux, 1e-12);
+  approx(swp.emfCoil, -nrm.emfCoil, 1e-12);
+  assert.equal(swp.iA_sign, -nrm.iA_sign);
+  assert.equal(swp.fLenzA_sign, -1);
+});
+
+test('EM-039', 'Motor zero current or zero B yields iA=0 and fA_sign=0', () => {
+  const zeroI = computeMotorState({ thetaRad: 0, I: 0 });
+  assert.equal(zeroI.iA, 0);
+  assert.equal(zeroI.fA_sign, 0);
+  assert.equal(zeroI.torque, 0);
+  const zeroB = computeMotorState({ thetaRad: 0, B: 0 });
+  assert.equal(zeroB.fA_sign, 0);
+  assert.equal(zeroB.torque, 0);
+  assert.equal(zeroB.modeNote, 'no_field');
+});
+
+test('EM-040', 'Generator curved pole mode flags fluxIsApprox true', () => {
+  const flat = computeGeneratorState({ poleType: 'flat' });
+  const curved = computeGeneratorState({ poleType: 'curved' });
+  assert.equal(flat.fluxIsApprox, false);
+  assert.equal(curved.fluxIsApprox, true);
+});
+
+console.log(`\nALL ${passed}/40 EM PHYSICS SSOT TESTS PASSED`);
