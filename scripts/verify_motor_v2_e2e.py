@@ -129,7 +129,7 @@ def run_functional_flows(browser, errors, report):
 
     for pid in ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"]:
         page.evaluate(f"() => window.__sim.applyPreset('{pid}')")
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(850 if pid == "P4" else 250)
         st = page.evaluate("() => window.__sim.getState()")
         assert st["learn"]["activePreset"] == pid
         if pid in ("P3", "P4", "P5", "P8"):
@@ -150,6 +150,59 @@ def run_functional_flows(browser, errors, report):
     m_xr = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m_xr["xray"] is True and m_xr["sectionActive"] is False
     page.screenshot(path=str(OUT_DIR / "motor_xray.png"))
+
+    # 3b. Exploded-View Zero-Overlap 3D Box3 Audit (6 configurations)
+    explode_configs = [
+        ("s3_practical_100", 3, "practical", "commutator", 1.0, 35, "explode_s3_practical.png"),
+        ("s3_practical_85", 3, "practical", "commutator", 0.85, 90, None),
+        ("s3_simple_100", 3, "simple", "commutator", 1.0, 45, "explode_s3_simple.png"),
+        ("s4_ac_slip_100", 4, "practical", "slip", 1.0, 135, "explode_s4_ac_slip.png"),
+        ("s4_dc_comm_100", 4, "simple", "commutator", 1.0, 135, "explode_s4_dc_comm.png"),
+        ("s5_tx_100", 5, None, None, 1.0, 0, "explode_s5_tx.png"),
+    ]
+    explode_audits = {}
+    for cfg_name, station, build, ring, exp_val, angle_deg, shot_name in explode_configs:
+        page.evaluate(
+            """([st, b, r, ex, ang]) => {
+              window.__sim.setPaused(true);
+              window.__sim.setStation(st);
+              if (b) window.__sim.setBuild(b);
+              if (r) window.__sim.setRingType(r);
+              window.__sim.setViewMode('cutaway');
+              window.__sim.setAngleDeg(ang);
+              window.__sim.setExplode(ex);
+            }""",
+            [station, build, ring, exp_val, angle_deg],
+        )
+        page.wait_for_timeout(350)
+        audit = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
+        explode_audits[cfg_name] = {
+            "station": audit["station"],
+            "explode": audit["explode"],
+            "partCount": audit["partCount"],
+            "overlaps": audit["overlaps"],
+            "minGap": audit["minGap"],
+        }
+        if shot_name:
+            page.screenshot(path=str(OUT_DIR / shot_name))
+        assert len(audit["overlaps"]) == 0, f"[{cfg_name}] exploded part overlaps: {audit['overlaps']}"
+        assert audit["minGap"] is not None and audit["minGap"] >= 0.08, (
+            f"[{cfg_name}] minGap too small: {audit['minGap']}"
+        )
+
+    # Mid-transition 50% visual check (no overlap assertion at 50% since parts are exiting)
+    page.evaluate("""() => {
+      window.__sim.setPaused(true);
+      window.__sim.setStation(4);
+      window.__sim.setBuild('practical');
+      window.__sim.setRingType('slip');
+      window.__sim.setViewMode('cutaway');
+      window.__sim.setAngleDeg(135);
+      window.__sim.setExplode(0.5);
+    }""")
+    page.wait_for_timeout(350)
+    page.screenshot(path=str(OUT_DIR / "explode_s4_50pct.png"))
+    page.evaluate("() => window.__sim.setPaused(false)")
 
     page.evaluate("() => { window.__sim.setViewMode('exterior'); window.__sim.setExplode(0); }")
     page.wait_for_timeout(250)
@@ -224,6 +277,7 @@ def run_functional_flows(browser, errors, report):
         "rule31Clean": True,
         "allStationsAndPresets": True,
         "explodeCutawayXrayRoundtrip": True,
+        "explodeOverlaps": explode_audits,
         "langTogglePreserved": True,
         "tourEscapeRestored": True,
         "quizAndTeacherMode": True,

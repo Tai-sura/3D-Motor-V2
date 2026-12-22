@@ -262,7 +262,7 @@ export const PRESETS = [
       s.sci.motorRingType = 'commutator';
       s.sci.softIronCore = true;
       s.pres.viewMode = 'cutaway';
-      s.pres.explode = 0.65;
+      s.pres.explode = 1.0;
       s.pres.showLabels = true;
     },
   },
@@ -362,7 +362,7 @@ export const TOUR_CHAPTERS = [
     station: 3,
     zh: { title: '4. 爆炸拆解實務工業摩打', subtitle: '弧形磁極＋疊層矽鋼鐵芯＋多槽繞組＋12 片換向器，消滅死點並壓平力矩紋波。', narration: '拖動爆炸滑桿睇真內部：弧形磁極提供徑向磁場，多組線圈令轉動又順又大力。' },
     en: { title: '4. Exploding the Real Industrial Motor', subtitle: 'Curved pole shoes, laminated silicon-steel core, and 6-coil windings eliminate dead spots.', narration: 'Explode the frame to inspect curved poles, laminated teeth, and the 12-segment commutator.' },
-    apply: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 0.72; s.pres.showLabels = true; },
+    apply: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 1.0; s.pres.showLabels = true; },
   },
   {
     id: 'ch5',

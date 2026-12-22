@@ -49,6 +49,26 @@ const CAM_PRESETS = {
   s5: { pos: [2.9, 1.9, 4.2], target: [0, 0, 0] },
 };
 
+const CAM_EXPLODED = {
+  iso: { pos: [9.8, 4.9, 8.0], target: [0, 0.25, 0.35] },
+  front: { pos: [0, 0.55, 11.4], target: [0, 0.25, 0.55] },
+  comm: { pos: [2.9, 1.35, 5.4], target: [0, 0, 3.52] },
+  back: { pos: [-6.4, 3.5, -9.2], target: [0, 0.25, -0.8] },
+};
+
+function getMachineCamForExplode(camName, explodeT) {
+  const base = CAM_PRESETS.machine[camName] || CAM_PRESETS.machine.iso;
+  const exp = CAM_EXPLODED[camName] || CAM_EXPLODED.iso;
+  // Match Exploder stage-0 smoothstep curve (completes by t = 2/3) so outer shells never crop mid-drag
+  const raw = Math.max(0, Math.min(1, (Number(explodeT) || 0) / (2 / 3)));
+  const e = raw * raw * (3 - 2 * raw);
+  const lerpArr = (a, b) => a.map((v, i) => v + (b[i] - v) * e);
+  return {
+    pos: lerpArr(base.pos, exp.pos),
+    target: lerpArr(base.target, exp.target),
+  };
+}
+
 const TOUR_CHAPTER_DURATION_MS = 9000;
 
 const state = createInitialState();
@@ -518,7 +538,11 @@ function renderStationControls() {
       mkSlider(
         t('explodeLabel'),
         { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
-        (v) => { p.explode = v; }
+        (v) => {
+          p.explode = v;
+          const cam = getMachineCamForExplode(p.camPreset, v);
+          engine.flyTo(cam.pos, cam.target, 220);
+        }
       )
     );
     // Simple vs Practical Real Machine
@@ -907,7 +931,8 @@ function setStation(id) {
   state.learn.activePreset = null;
   if (next === 3 || next === 4) {
     state.pres.camPreset = 'iso';
-    engine.flyTo(CAM_PRESETS.machine.iso.pos, CAM_PRESETS.machine.iso.target);
+    const cam = getMachineCamForExplode('iso', state.pres.explode);
+    engine.flyTo(cam.pos, cam.target);
   } else if (next === 0) {
     engine.flyTo([3.2, 2.0, 4.65], [-0.5, -0.1, 0]);
   } else if (next === 1) {
@@ -927,13 +952,13 @@ function setStation(id) {
 }
 
 function setCamPreset(name) {
-  const p = CAM_PRESETS.machine[name];
-  if (!p) return;
+  if (!CAM_PRESETS.machine[name]) return;
   state.pres.camPreset = name;
   document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
     b.classList.toggle('active', b.dataset.cam === name);
   });
-  engine.flyTo(p.pos, p.target);
+  const cam = getMachineCamForExplode(name, state.pres.explode);
+  engine.flyTo(cam.pos, cam.target);
 }
 
 function applyPreset(presetId) {
@@ -1006,7 +1031,7 @@ function snapCamForStation(next) {
       ? CAM_PRESETS.s2
       : next === 5
       ? CAM_PRESETS.s5
-      : CAM_PRESETS.machine[state.pres.camPreset] || CAM_PRESETS.machine.iso;
+      : getMachineCamForExplode(state.pres.camPreset, state.pres.explode);
   engine.camera.position.set(target.pos[0], target.pos[1], target.pos[2]);
   engine.controls.target.set(target.target[0], target.target[1], target.target[2]);
   engine.controls.update();
@@ -1031,6 +1056,17 @@ function applyTourChapter(idx) {
   const ch = TOUR_CHAPTERS[step];
   ch.apply(state);
   tourStartMs = performance.now();
+  const camTarget =
+    state.station === 0
+      ? { pos: [3.2, 2.0, 4.65], target: [-0.5, -0.1, 0] }
+      : state.station === 1
+      ? CAM_PRESETS.s1
+      : state.station === 2
+      ? CAM_PRESETS.s2
+      : state.station === 5
+      ? CAM_PRESETS.s5
+      : getMachineCamForExplode(state.pres.camPreset, state.pres.explode);
+  engine.flyTo(camTarget.pos, camTarget.target);
   // Audio-Master hook placeholder
   if (tourAudioEl) {
     try { tourAudioEl.pause(); } catch { /* ignore */ }
@@ -1479,9 +1515,9 @@ window.__sim = {
   getState: () => JSON.parse(JSON.stringify(state)),
   setStation,
   setLang: (lang) => { state.prefs.lang = lang === 'en' ? 'en' : 'zh'; saveLang(state.prefs.lang); updateStaticCopy(); },
-  setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); renderStationControls(); },
+  setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); renderStationControls(); snapCamForStation(state.station); },
   setViewMode: (vm) => { if (['exterior', 'cutaway', 'xray'].includes(vm)) { state.pres.viewMode = vm; renderStationControls(); } },
-  setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; renderStationControls(); updateTelemetry(); } },
+  setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; if (b === 'practical') state.sci.softIronCore = true; renderStationControls(); updateTelemetry(); } },
   setRingType: (r) => {
     if (['commutator', 'slip'].includes(r)) {
       if (state.station === 4) state.sci.genRingType = r;
@@ -1503,6 +1539,7 @@ window.__sim = {
   toggleTeacherMode: (v) => { state.learn.teacherMode = typeof v === 'boolean' ? v : !state.learn.teacherMode; updateTransportUI(); if (state.learn.quizOpen) renderQuiz(); },
   pickPart: (id) => { state.learn.selectedPart = id; renderInspector(); updateMobileCaption(id); },
   setCamPreset,
+  auditExplodeOverlaps: () => engine.auditExplodeOverlaps(),
   getSceneMetrics: () => engine.getMetrics(),
   getPhysicsSnapshot,
   getUiMetrics: () => {
