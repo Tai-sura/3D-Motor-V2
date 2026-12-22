@@ -4,7 +4,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { loadFlemingLeftHandTemplate, FlemingLeftHandRig } from './flemingHand.js';
+import {
+  FlemingHandRig,
+  RightGripHandRig,
+  loadFlemingHandTemplate,
+  loadRightGripTemplate,
+  loadBonesTemplate,
+  isSkinSssShaderActive,
+} from './flemingHand.js';
 import { Exploder, Xray, Section, Labels, Picker } from './explodeKit.js';
 import {
   createLaminationMaps,
@@ -393,12 +400,19 @@ export class EmSceneEngine {
       },
     });
 
-    // Lazy-loaded Meshopt Fleming Left-Hand GLB (717 KB)
+    // Lazy-loaded realistic WebGL hands (manifest-driven with Skin SSS Shader & optional 27-bone X-Ray)
     this.flemingLeftGlb = null;
+    this.flemingRightGlb = null;
+    this.rightGripGlb = null;
     this.flemingLoading = false;
     this.flemingLeftA = null;
     this.flemingLeftB = null;
     this.flemingLeftS2 = null;
+    this.flemingRightA = null;
+    this.rightGripHand = null;
+    this.handBonesUrls = {};
+    this.handBonesLoading = new Set();
+    this.handBonesLoaded = new Set();
 
     // Build all stages
     this._buildS1Stage();
@@ -459,33 +473,94 @@ export class EmSceneEngine {
     };
   }
 
-  ensureFlemingLeftLoaded() {
-    if (this.flemingLeftGlb || this.flemingLoading) return;
+  ensureHandsLoaded() {
+    if ((this.flemingLeftGlb && this.flemingRightGlb) || this.flemingLoading) return;
     this.flemingLoading = true;
-    loadFlemingLeftHandTemplate('./assets/models/fleming-left.glb')
-      .then((tpl) => {
-        this.flemingLeftGlb = tpl;
-        if (this.machine.flemingLeftSlotA && !this.flemingLeftA) {
-          this.flemingLeftA = new FlemingLeftHandRig(tpl);
-          this.flemingLeftA.group.scale.setScalar(0.52);
-          this.machine.flemingLeftSlotA.add(this.flemingLeftA.group);
+    Promise.all([
+      loadFlemingHandTemplate('left'),
+      loadFlemingHandTemplate('right'),
+      loadRightGripTemplate(),
+    ])
+      .then(([leftTpl, rightTpl, gripTpl]) => {
+        if (leftTpl) {
+          this.flemingLeftGlb = leftTpl;
+          this.handBonesUrls.left = leftTpl.bonesUrl || null;
+          if (this.machine.flemingLeftSlotA && !this.flemingLeftA) {
+            this.flemingLeftA = new FlemingHandRig(leftTpl, {
+              handedness: 'left',
+              mirrorFromLeft: false,
+            });
+            this.flemingLeftA.group.scale.setScalar(0.52);
+            this.machine.flemingLeftSlotA.add(this.flemingLeftA.group);
+          }
+          if (this.machine.flemingLeftSlotB && !this.flemingLeftB) {
+            this.flemingLeftB = new FlemingHandRig(leftTpl, {
+              handedness: 'left',
+              mirrorFromLeft: false,
+            });
+            this.flemingLeftB.group.scale.setScalar(0.52);
+            this.machine.flemingLeftSlotB.add(this.flemingLeftB.group);
+          }
+          if (this.s2.flemingLeftSlot && !this.flemingLeftS2) {
+            this.flemingLeftS2 = new FlemingHandRig(leftTpl, {
+              handedness: 'left',
+              mirrorFromLeft: false,
+            });
+            this.flemingLeftS2.group.scale.setScalar(0.68);
+            this.s2.flemingLeftSlot.add(this.flemingLeftS2.group);
+          }
         }
-        if (this.machine.flemingLeftSlotB && !this.flemingLeftB) {
-          this.flemingLeftB = new FlemingLeftHandRig(tpl);
-          this.flemingLeftB.group.scale.setScalar(0.52);
-          this.machine.flemingLeftSlotB.add(this.flemingLeftB.group);
+        if (rightTpl) {
+          this.flemingRightGlb = rightTpl;
+          this.handBonesUrls.right = rightTpl.bonesUrl || null;
+          if (this.machine.flemingRightSlot && !this.flemingRightA) {
+            this.flemingRightA = new FlemingHandRig(rightTpl, {
+              handedness: 'right',
+              mirrorFromLeft: Boolean(rightTpl.mirrorFromLeft),
+            });
+            this.flemingRightA.group.scale.setScalar(0.52);
+            this.machine.flemingRightSlot.add(this.flemingRightA.group);
+          }
         }
-        if (this.s2.flemingLeftSlot && !this.flemingLeftS2) {
-          this.flemingLeftS2 = new FlemingLeftHandRig(tpl);
-          this.flemingLeftS2.group.scale.setScalar(0.68);
-          this.s2.flemingLeftSlot.add(this.flemingLeftS2.group);
+        if (gripTpl) {
+          this.rightGripGlb = gripTpl;
+          this.handBonesUrls.grip = gripTpl.bonesUrl || null;
+          if (this.s1.gripHandSlot && !this.rightGripHand) {
+            this.rightGripHand = new RightGripHandRig(gripTpl);
+            this.rightGripHand.group.scale.setScalar(0.86);
+            this.s1.gripHandSlot.add(this.rightGripHand.group);
+          }
         }
         this.flemingLoading = false;
       })
       .catch((err) => {
-        console.warn('Failed to load fleming-left.glb:', err);
+        console.warn('Failed to load realistic hand GLB:', err);
         this.flemingLoading = false;
       });
+  }
+
+  ensureHandBonesLoaded(key, rigs) {
+    const url = this.handBonesUrls[key];
+    if (!url || this.handBonesLoaded.has(key) || this.handBonesLoading.has(key)) return;
+    this.handBonesLoading.add(key);
+    loadBonesTemplate(url)
+      .then((bonesScene) => {
+        if (bonesScene) {
+          for (const rig of rigs) {
+            if (rig) rig.attachBones(bonesScene);
+          }
+          this.handBonesLoaded.add(key);
+        }
+        this.handBonesLoading.delete(key);
+      })
+      .catch((err) => {
+        console.warn(`Failed to load ${key} hand bones GLB:`, err);
+        this.handBonesLoading.delete(key);
+      });
+  }
+
+  ensureFlemingLeftLoaded() {
+    this.ensureHandsLoaded();
   }
 
   // -------------------------------------------------------------------------
@@ -567,7 +642,10 @@ export class EmSceneEngine {
 
     const gripCue = buildRightHandGripCue();
     gripCue.position.set(0, -0.58, 0);
-    straight.add(gripCue);
+    const gripHandSlot = new THREE.Group();
+    gripHandSlot.position.set(0, -0.58, 0);
+    gripHandSlot.visible = false;
+    straight.add(gripCue, gripHandSlot);
 
     // Circular coil sub-group
     const coilGrp = new THREE.Group();
@@ -668,6 +746,7 @@ export class EmSceneEngine {
       probeVec,
       ruler,
       gripCue,
+      gripHandSlot,
       coilGrp,
       coilAxisArrow,
       coilBeads,
@@ -1398,9 +1477,11 @@ export class EmSceneEngine {
 
     const flemingLeftSlotA = new THREE.Group();
     const flemingLeftSlotB = new THREE.Group();
+    const flemingRightSlot = new THREE.Group();
+    flemingRightSlot.visible = false;
     const flemingRightRig = buildProceduralRightHandRig();
     flemingRightRig.position.set(-0.62, 0.52, 0.4);
-    vectorRig.add(flemingLeftSlotA, flemingLeftSlotB, flemingRightRig);
+    vectorRig.add(flemingLeftSlotA, flemingLeftSlotB, flemingRightSlot, flemingRightRig);
     root.add(vectorRig);
 
     // Exploder, WeakMap Xray, and Section bound strictly to `assembly`
@@ -1489,6 +1570,7 @@ export class EmSceneEngine {
       vArrowB,
       flemingLeftSlotA,
       flemingLeftSlotB,
+      flemingRightSlot,
       flemingRightRig,
     };
   }
@@ -1755,8 +1837,23 @@ export class EmSceneEngine {
         const u = ((this.pulseTime * spd * 0.35 + i / o.straightBeads.length) % 1 + 1) % 1;
         b.position.set(0, sign * (u * 2.8 - 1.4), 0);
       });
-      o.gripCue.rotation.z = sign > 0 ? 0 : Math.PI;
-      o.gripCue.visible = showH && Math.abs(I) > 0.05;
+      const wantGrip = showH && Math.abs(I) > 0.05;
+      if (wantGrip) {
+        this.ensureHandsLoaded();
+      }
+      if (wantGrip && this.rightGripHand) {
+        o.gripCue.visible = false;
+        o.gripHandSlot.visible = true;
+        this.rightGripHand.orientTo(new THREE.Vector3(0, sign, 0));
+        if (p && p.viewMode === 'xray' && this.handBonesUrls.grip) {
+          this.ensureHandBonesLoaded('grip', [this.rightGripHand]);
+        }
+        this.rightGripHand.setXRay(Boolean(p && p.viewMode === 'xray'));
+      } else {
+        o.gripHandSlot.visible = false;
+        o.gripCue.rotation.z = sign > 0 ? 0 : Math.PI;
+        o.gripCue.visible = wantGrip;
+      }
     } else if (s.s1Mode === 'coil') {
       o.coilAxisArrow.rotation.x = sign > 0 ? Math.PI / 2 : -Math.PI / 2;
       o.coilAxisArrow.visible = showB && Math.abs(I) > 0.05;
@@ -2039,8 +2136,40 @@ export class EmSceneEngine {
 
       m.flemingLeftSlotA.visible = false;
       m.flemingLeftSlotB.visible = false;
-      m.flemingRightRig.rotation.y = s.polesSwapped ? Math.PI : 0;
-      m.flemingRightRig.visible = showOverlays && p.showHand;
+      const wantRightHand = showOverlays && p.showHand;
+      if (wantRightHand) {
+        this.ensureHandsLoaded();
+      }
+      if (wantRightHand && this.flemingRightA && s.genOmega > 0.05 && Math.abs(cosT) > 0.08) {
+        m.flemingRightRig.visible = false;
+        m.flemingRightSlot.visible = true;
+        const sideSign = cosT >= 0 ? -1 : 1;
+        const hxR = sideSign * (0.98 + 0.12 * Math.abs(cosT));
+        const hyR = THREE.MathUtils.clamp(0.42 * sinT + 0.18, -0.02, 0.58);
+        m.flemingRightSlot.position.set(hxR, hyR, 1.58);
+        const bVecR = new THREE.Vector3(s.polesSwapped ? -1 : 1, 0, 0);
+        const vVecR = new THREE.Vector3(0, cosT >= 0 ? 1 : -1, 0);
+        // Exact Fleming Right-Hand Rule: v x B points along induced current iA
+        const iSignR = gs.iA_sign !== 0 ? Math.sign(gs.iA_sign) : (vVecR.y * bVecR.x > 0 ? -1 : 1);
+        const iVecR = new THREE.Vector3(0, 0, iSignR);
+        this.flemingRightA.orientTo(bVecR, iVecR, vVecR);
+        this.flemingRightA.setVectorsVisible({
+          B: p.showBField,
+          F: p.showVectors,
+          I: s.genLoadConnected,
+        });
+        if (viewMode === 'xray' && this.handBonesUrls.right) {
+          this.ensureHandBonesLoaded('right', [this.flemingRightA]);
+        }
+        this.flemingRightA.setXRay(viewMode === 'xray');
+      } else if (wantRightHand && !this.flemingRightA) {
+        m.flemingRightSlot.visible = false;
+        m.flemingRightRig.rotation.y = s.polesSwapped ? Math.PI : 0;
+        m.flemingRightRig.visible = true;
+      } else {
+        m.flemingRightSlot.visible = false;
+        m.flemingRightRig.visible = false;
+      }
     } else {
       const effectiveN = isPractical ? 60 : s.simpleTurns;
       const ms = computeMotorState({
@@ -2101,7 +2230,7 @@ export class EmSceneEngine {
       m.inertiaGroup.visible = state.station === 3 && ms.inGap && showOverlays;
       m.inertiaGroup.scale.x = s.batteryReversed !== s.polesSwapped ? -1 : 1;
 
-      // Dual realistic Meshopt Fleming Left Hands (Side A / Side B / Both / Off)
+      // Dual realistic Skin-SSS Fleming Left Hands (Side A / Side B / Both / Off)
       const handMode = p.handMode || 'left';
       const canShowHand =
         showOverlays &&
@@ -2113,7 +2242,10 @@ export class EmSceneEngine {
         ms.iA !== 0 &&
         ms.fA_sign !== 0;
       if (showOverlays && p.showHand && state.station !== 0 && handMode !== 'none') {
-        this.ensureFlemingLeftLoaded();
+        this.ensureHandsLoaded();
+      }
+      if (viewMode === 'xray' && this.handBonesUrls.left && (this.flemingLeftA || this.flemingLeftB)) {
+        this.ensureHandBonesLoaded('left', [this.flemingLeftA, this.flemingLeftB, this.flemingLeftS2]);
       }
       const bVec = new THREE.Vector3(s.polesSwapped ? -1 : 1, 0, 0);
       const showLA = canShowHand && (handMode === 'left' || handMode === 'both');
@@ -2135,6 +2267,7 @@ export class EmSceneEngine {
           F: p.showVectors,
           I: s.circuitClosed && ms.iA !== 0,
         });
+        this.flemingLeftA.setXRay(viewMode === 'xray');
       }
       if (showLB && this.flemingLeftB) {
         const hxB = THREE.MathUtils.clamp(hRad * cosT, -0.56, 0.52);
@@ -2150,7 +2283,9 @@ export class EmSceneEngine {
           F: p.showVectors,
           I: s.circuitClosed && ms.iB !== 0,
         });
+        this.flemingLeftB.setXRay(viewMode === 'xray');
       }
+      m.flemingRightSlot.visible = false;
       m.flemingRightRig.visible = false;
     }
   }
@@ -2280,13 +2415,16 @@ export class EmSceneEngine {
       xray: this.machine.xray.on,
       sectionActive: this.machine.section.active,
       hasFlemingLeftGlb: Boolean(this.flemingLeftGlb),
+      hasFlemingRightGlb: Boolean(this.flemingRightGlb),
+      hasRightGripGlb: Boolean(this.rightGripGlb),
+      skinSssShaderActive: isSkinSssShaderActive(),
       s1BFieldVisible: Boolean(
         (s1.straight && s1.straight.visible && s1.straightRings && s1.straightRings.some((r) => r.visible)) ||
         (s1.coilGrp && s1.coilGrp.visible && s1.coilAxisArrow && s1.coilAxisArrow.visible) ||
         (s1.solenoid && s1.solenoid.visible && s1.solFieldGroup && s1.solFieldGroup.visible)
       ),
       s1VectorsVisible: Boolean(s1.probeVec && s1.probeVec.visible),
-      s1HandVisible: Boolean(s1.gripCue && s1.gripCue.visible),
+      s1HandVisible: Boolean((s1.gripCue && s1.gripCue.visible) || (s1.gripHandSlot && s1.gripHandSlot.visible)),
       s2BFieldVisible: Boolean(
         (s2.single && s2.single.visible && s2.singleBArrows && s2.singleBArrows.some((a) => a.visible)) ||
         (s2.parallel && s2.parallel.visible && s2.pRing && s2.pRing.visible) ||

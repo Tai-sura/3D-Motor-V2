@@ -1,21 +1,170 @@
-// Meshopt-aware realistic Fleming's Left-Hand GLB rig with exact orthonormal basis alignment.
-// Adapted from V1 flemingHand.js with V2 vector color palette (F violet, B cyan, I amber).
+// Realistic WebGL human hand rigs (Fleming Left, Fleming Right, S1 Right-Hand Grip)
+// with real-time Wrap-Lighting + Beer-Lambert Skin SSS Shader, Fresnel X-Ray shell,
+// lazy 27-bone BodyParts3D X-Ray support, and exact orthonormal basis alignment.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
-const COLOR_F = 0xa855f7; // Vivid Violet for Force F
+const COLOR_F = 0xa855f7; // Vivid Violet for Force F (Motor / Left Hand)
+const COLOR_V = 0x10b981; // Emerald Green for Motion v (Generator / Right Hand)
 const COLOR_B = 0x22d3ee; // Cyan for Magnetic Field B
 const COLOR_I = 0xf59e0b; // Amber Gold for Current I
 
 const SKIN_WARM = new THREE.Color(0xffd8bd);
+const DEFAULT_MANIFEST_URL = './assets/models/hands_manifest.json';
 
-let cachedTemplatePromise = null;
+let manifestPromise = null;
+const templatePromises = new Map();
+const boneTemplatePromises = new Map();
+let skinSssActiveCount = 0;
+
+export function isSkinSssShaderActive() {
+  return skinSssActiveCount > 0;
+}
 
 function createLoader() {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   return loader;
+}
+
+/**
+ * Injects real-time dermal Wrap-Lighting SSS + back-light Beer-Lambert translucency
+ * into a MeshPhysicalMaterial without breaking standard PBR shadows or tone mapping.
+ * Optional sssMap packs (R = normalized thickness [0..1], G = nailMask [0..1], B = BloodFlush [0..1]).
+ */
+export function applyRealisticSkinSSS(material, { sssMap = null, isBakedMpfb = false } = {}) {
+  if (!material || material.userData?.skinSssApplied) return material;
+  const hasSssMap = Boolean(sssMap);
+  const cacheKey = isBakedMpfb
+    ? hasSssMap
+      ? 'uniplus-skin-sss-mpfb-map-v1'
+      : 'uniplus-skin-sss-mpfb-v1'
+    : 'uniplus-skin-sss-std-v1';
+
+  material.userData = material.userData || {};
+  material.userData.skinSssApplied = true;
+  skinSssActiveCount += 1;
+
+  material.customProgramCacheKey = () => cacheKey;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSssColor = { value: new THREE.Color(0.92, 0.28, 0.14) };
+    shader.uniforms.uSssWrap = { value: 0.44 };
+    shader.uniforms.uSssStrength = { value: isBakedMpfb ? 0.34 : 0.26 };
+    shader.uniforms.uTranslucency = { value: isBakedMpfb ? 0.28 : 0.18 };
+    shader.uniforms.uMicroPore = { value: isBakedMpfb ? 0.035 : 0.075 };
+    shader.uniforms.uHasSssMap = { value: hasSssMap ? 1.0 : 0.0 };
+    shader.uniforms.uSkinSssMap = { value: sssMap || null };
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uSssColor;
+uniform float uSssWrap;
+uniform float uSssStrength;
+uniform float uTranslucency;
+uniform float uMicroPore;
+uniform float uHasSssMap;
+uniform sampler2D uSkinSssMap;`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+{
+  vec2 sssUv = vec2(0.5);
+  #ifdef USE_MAP
+    sssUv = vMapUv;
+  #endif
+  vec3 sssPack = (uHasSssMap > 0.5)
+    ? texture2D(uSkinSssMap, sssUv).rgb
+    : vec3(0.56, 0.0, 0.34);
+  float skinThick = clamp(sssPack.r, 0.05, 1.0);
+  float nailMask = clamp(sssPack.g, 0.0, 1.0);
+  float bloodFlush = clamp(sssPack.b, 0.0, 1.0);
+  float skinWeight = 1.0 - nailMask;
+
+  // Gentle organic micro-pore tonal modulation for non-baked fallback maps
+  float poreGrain = fract(sin(dot(sssUv * 1240.0, vec2(12.9898, 78.233))) * 43758.5453);
+  diffuseColor.rgb *= 1.0 + (poreGrain - 0.5) * uMicroPore * skinWeight;
+
+  float thinness = exp(-2.2 * (1.0 - skinThick));
+  vec3 scatterTint = mix(uSssColor, vec3(0.98, 0.36, 0.22), bloodFlush * 0.45);
+  vec3 sssAccum = vec3(0.0);
+
+  #if ( NUM_DIR_LIGHTS > 0 )
+    vec3 lDir0 = normalize(directionalLights[0].direction);
+    vec3 lCol0 = directionalLights[0].color;
+    float ndl0 = dot(geometryNormal, lDir0);
+    // Wrap-lighting terminator warmth: eliminates dead grey plastic shadow falloff
+    float wrapDiff = max(0.0, (ndl0 + uSssWrap) / (1.0 + uSssWrap)) - max(0.0, ndl0);
+    float terminatorBand = clamp(wrapDiff * 1.45, 0.0, 1.0) * (0.45 + 0.55 * bloodFlush);
+    // Back-light subsurface transmission through thin fingers & edges
+    vec3 backH = normalize(-lDir0 + geometryNormal * 0.28);
+    float backDot = pow(clamp(dot(geometryViewDir, backH), 0.0, 1.0), 3.0);
+    sssAccum += lCol0 * scatterTint * (
+      terminatorBand * uSssStrength +
+      backDot * uTranslucency * (0.42 + 0.58 * thinness)
+    );
+  #endif
+
+  // Soft view-edge warmth so skin remains lifelike under fill/rim lighting
+  float rimFres = pow(1.0 - clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0), 2.8);
+  sssAccum += scatterTint * diffuseColor.rgb * rimFres * (0.14 + 0.14 * bloodFlush) * uSssStrength * 2.2;
+
+  reflectedLight.directDiffuse += diffuseColor.rgb * sssAccum * skinWeight;
+}`
+      );
+  };
+  material.needsUpdate = true;
+  return material;
+}
+
+/**
+ * Creates a clean cyan-rimmed Fresnel translucent shell matching Playbook §6 X-Ray lookdev.
+ */
+export function createXRaySkinMaterial() {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x5cc9ff,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    blending: THREE.NormalBlending,
+  });
+  mat.customProgramCacheKey = () => 'uniplus-hand-xray-fresnel-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vXRayN;
+varying vec3 vXRayV;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vec4 mvPosXR = modelViewMatrix * vec4(transformed, 1.0);
+vXRayN = normalize(normalMatrix * normal);
+vXRayV = normalize(-mvPosXR.xyz);`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vXRayN;
+varying vec3 vXRayV;`
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `float ndv = abs(dot(normalize(vXRayN), normalize(vXRayV)));
+float fres = pow(clamp(1.0 - ndv, 0.0, 1.0), 1.85);
+vec3 xrCol = mix(vec3(0.08, 0.32, 0.48), vec3(0.38, 0.84, 1.0), fres);
+float xrAlpha = mix(0.06, 0.72, fres);
+gl_FragColor = vec4(xrCol, xrAlpha);`
+      );
+  };
+  return mat;
 }
 
 function findArrowDirection(root, key) {
@@ -37,15 +186,27 @@ function findArrowDirection(root, key) {
   return dir.normalize();
 }
 
-function classifyAndStyleHand(sceneRoot) {
+function isHandMeshNode(name) {
+  return name === 'hand' || name.startsWith('mesh-hand');
+}
+
+function classifyAndStyleHand(sceneRoot, { handedness = 'left', isMirrored = false, isBakedMpfb = false, hasSssPack = false } = {}) {
   const vectorGroups = { F: [], B: [], I: [] };
-  const colorMap = { F: COLOR_F, B: COLOR_B, I: COLOR_I };
+  const thumbColor = handedness === 'right' ? COLOR_V : COLOR_F;
+  const colorMap = { F: thumbColor, B: COLOR_B, I: COLOR_I };
+  const skinEntries = [];
+  const xrayMat = createXRaySkinMaterial();
 
   sceneRoot.traverse((obj) => {
     const name = obj.name || '';
     const match = /^(letter|arrow)-([FBI])/.exec(name);
     if (match) {
+      const kind = match[1];
       const key = match[2];
+      if (isMirrored && kind === 'letter') {
+        obj.visible = false;
+        return;
+      }
       vectorGroups[key].push(obj);
       obj.traverse((child) => {
         if (child instanceof THREE.Mesh) {
@@ -54,28 +215,58 @@ function classifyAndStyleHand(sceneRoot) {
           const col = colorMap[key];
           child.material = new THREE.MeshStandardMaterial({
             color: col,
-            roughness: 0.34,
-            metalness: 0.08,
+            roughness: 0.30,
+            metalness: 0.10,
             emissive: col,
-            emissiveIntensity: 0.24,
+            emissiveIntensity: 0.28,
+            side: isMirrored ? THREE.DoubleSide : THREE.FrontSide,
           });
         }
       });
       return;
     }
 
-    if (name === 'hand' || name.startsWith('mesh-hand')) {
+    if (name.startsWith('triad-')) {
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material && isMirrored) {
+          child.material = child.material.clone();
+          child.material.side = THREE.DoubleSide;
+        }
+      });
+      return;
+    }
+
+    if (isHandMeshNode(name)) {
       obj.traverse((child) => {
         if (child instanceof THREE.Mesh) {
+          let anc = child;
+          let isOverlay = false;
+          while (anc) {
+            if (/^(arrow|letter|triad)-/.test(anc.name || '')) {
+              isOverlay = true;
+              break;
+            }
+            if (anc === obj) break;
+            anc = anc.parent;
+          }
+          if (isOverlay) return;
           child.castShadow = true;
           child.receiveShadow = true;
           const src = Array.isArray(child.material) ? child.material[0] : child.material;
           if (src && src.isMeshStandardMaterial) {
             if (src.map) src.map.colorSpace = THREE.SRGBColorSpace;
             const hasMap = Boolean(src.map);
-            child.material = new THREE.MeshPhysicalMaterial({
+            // Extract silent packed SSS map carried in emissiveTexture when emissiveFactor is [0,0,0]
+            let sssMap = null;
+            if (hasSssPack && src.emissiveMap) {
+              sssMap = src.emissiveMap;
+              sssMap.colorSpace = THREE.NoColorSpace;
+            }
+            const skinMat = new THREE.MeshPhysicalMaterial({
               map: src.map || null,
               roughnessMap: src.roughnessMap || null,
+              aoMap: src.aoMap || null,
+              aoMapIntensity: src.aoMap ? 0.85 : 0.0,
               normalMap: src.normalMap || null,
               normalScale: src.normalScale
                 ? src.normalScale.clone()
@@ -84,70 +275,152 @@ function classifyAndStyleHand(sceneRoot) {
                 ? new THREE.Color(0xffffff)
                 : new THREE.Color(0xffffff).lerp(SKIN_WARM, 0.16),
               metalness: 0,
-              roughness: src.roughnessMap ? 1 : Math.max(0.45, src.roughness || 0.65),
-              sheen: hasMap ? 0.08 : 0.42,
+              roughness: src.roughnessMap ? 1 : Math.max(0.42, src.roughness || 0.62),
+              ior: 1.40,
+              sheen: hasMap ? 0.18 : 0.42,
               sheenColor: new THREE.Color(0xc87a5c),
-              sheenRoughness: hasMap ? 0.7 : 0.55,
-              clearcoat: hasMap ? 0.02 : 0.08,
-              clearcoatRoughness: 0.55,
-              envMapIntensity: hasMap ? 0.35 : 0.45,
+              sheenRoughness: hasMap ? 0.54 : 0.52,
+              clearcoat: src.clearcoatMap ? 1.0 : hasMap ? 0.08 : 0.08,
+              clearcoatMap: src.clearcoatMap || null,
+              clearcoatRoughness: src.clearcoatRoughnessMap ? 1.0 : 0.36,
+              clearcoatRoughnessMap: src.clearcoatRoughnessMap || null,
+              envMapIntensity: hasMap ? 0.42 : 0.48,
               vertexColors: false,
+              side: isMirrored ? THREE.DoubleSide : THREE.FrontSide,
             });
+            applyRealisticSkinSSS(skinMat, { sssMap, isBakedMpfb });
+            child.material = skinMat;
+            skinEntries.push({ mesh: child, opaqueMat: skinMat, xrayMat });
           }
         }
       });
     }
   });
 
-  return vectorGroups;
+  return { vectorGroups, skinEntries };
+}
+
+function styleBoneScene(bonesScene, { isRightFleming = false } = {}) {
+  bonesScene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const n = obj.name || '';
+    let col = 0xece3d2;
+    let em = 0x8fb8d8;
+    let emInt = 0.22;
+    if (/MC1_Thumb|Thumb_/.test(n)) {
+      col = isRightFleming ? 0xd4f2e6 : 0xe6d6f5;
+      em = isRightFleming ? COLOR_V : COLOR_F;
+      emInt = 0.52;
+    } else if (/MC2_Index|Index_/.test(n)) {
+      col = 0xcdeaf5;
+      em = COLOR_B;
+      emInt = 0.52;
+    } else if (/MC3_Middle|Middle_/.test(n)) {
+      col = 0xf8e8c8;
+      em = COLOR_I;
+      emInt = 0.52;
+    }
+    obj.material = new THREE.MeshStandardMaterial({
+      color: col,
+      roughness: 0.34,
+      metalness: 0.0,
+      emissive: em,
+      emissiveIntensity: emInt,
+      side: THREE.DoubleSide,
+    });
+    obj.castShadow = false;
+    obj.receiveShadow = false;
+  });
+}
+
+function measureAndNormalizeModel(model, isMirrored = false, { preferGripAxis = false } = {}) {
+  model.position.set(0, 0, 0);
+  model.scale.set(1, 1, 1);
+  model.updateWorldMatrix(true, true);
+
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const span = Math.max(size.x, size.y, size.z, 1e-4);
+  const normScale = 1.0 / span;
+
+  let handCenter;
+  const gripAxis = preferGripAxis ? model.getObjectByName('grip-axis') : null;
+  if (gripAxis) {
+    handCenter = gripAxis.getWorldPosition(new THREE.Vector3());
+  } else {
+    const handObj = model.getObjectByName('mesh-hand-skin') || model.getObjectByName('hand') || model;
+    handCenter = new THREE.Box3().setFromObject(handObj).getCenter(new THREE.Vector3());
+  }
+
+  const mirrorWrap = new THREE.Group();
+  model.scale.setScalar(normScale);
+  model.position.copy(handCenter).multiplyScalar(-normScale);
+  mirrorWrap.add(model);
+  if (isMirrored) mirrorWrap.scale.x = -1;
+
+  return { mirrorWrap, normScale, handCenter };
 }
 
 /**
- * Wraps the realistic Fleming's Left Hand GLB with exact orthonormal basis alignment
- * so orientTo(B, I, F) points Index=B, Middle=I, Thumb=F accurately in 3D space.
+ * Generalized realistic Fleming's Hand Rig (Left Hand for Motor S2/S3, Right Hand for Generator S4).
+ * Exact det=+1 orthonormal basis alignment:
+ *   Left Hand:  b x f = +i  (Index=B, Middle=I, Thumb=F)
+ *   Right Hand: f x b = +i  (Index=B, Middle=I, Thumb=v)
  */
-export class FlemingLeftHandRig {
-  constructor(templateData) {
+export class FlemingHandRig {
+  constructor(templateData, { handedness = 'left', mirrorFromLeft = false } = {}) {
+    this.handedness = handedness;
+    this.isRight = handedness === 'right';
+    this.isMirrored = Boolean(mirrorFromLeft);
+
     this.group = new THREE.Group();
     this.pose = new THREE.Group();
     this.group.add(this.pose);
 
     this.model = templateData.scene.clone(true);
-    this.vectorGroups = classifyAndStyleHand(this.model);
+    const styled = classifyAndStyleHand(this.model, {
+      handedness: this.handedness,
+      isMirrored: this.isMirrored,
+      isBakedMpfb: Boolean(templateData.isBakedMpfb),
+      hasSssPack: Boolean(templateData.hasSssPack),
+    });
+    this.vectorGroups = styled.vectorGroups;
+    this.skinEntries = styled.skinEntries;
 
-    this.model.position.set(0, 0, 0);
-    this.model.scale.set(1, 1, 1);
-    this.model.updateWorldMatrix(true, true);
+    const { mirrorWrap, normScale, handCenter } = measureAndNormalizeModel(this.model, this.isMirrored);
+    this.mirrorWrap = mirrorWrap;
+    this.normScale = normScale;
+    this.handCenter = handCenter;
+    this.pose.add(this.mirrorWrap);
 
-    const box = new THREE.Box3().setFromObject(this.model);
-    const size = box.getSize(new THREE.Vector3());
-    const span = Math.max(size.x, size.y, size.z, 1e-4);
-    const normScale = 1.0 / span;
+    this.bonesGroup = null;
+    this.xrayEnabled = false;
 
-    const handObj = this.model.getObjectByName('hand') || this.model;
-    const handCenter = new THREE.Box3().setFromObject(handObj).getCenter(new THREE.Vector3());
+    // Build orthonormal det=+1 source basis in this.pose space
+    const b0 = templateData.dirB.clone();
+    const f0 = templateData.dirF.clone();
+    if (this.isMirrored) {
+      b0.x = -b0.x;
+      f0.x = -f0.x;
+    }
+    b0.normalize();
+    f0.addScaledVector(b0, -f0.dot(b0)).normalize();
+    const c0 = new THREE.Vector3().crossVectors(b0, f0).normalize();
+    this.srcMatrixInv = new THREE.Matrix4().makeBasis(b0, f0, c0).transpose();
 
-    this.model.scale.setScalar(normScale);
-    this.model.position.copy(handCenter).multiplyScalar(-normScale);
-    this.pose.add(this.model);
-
-    // Baked orthonormal source basis (measured on unrotated model)
-    this.srcMatrixInv = templateData.srcMatrix.clone().transpose();
     this.tmpDst = new THREE.Matrix4();
     this.tmpRot = new THREE.Matrix4();
   }
 
   /**
-   * Aligns the physical left hand so:
-   *   Index finger points along bVec (Magnetic Field B)
-   *   Thumb points along fVec (Magnetic Force F)
-   *   Middle finger points along iVec (Current I)
+   * Aligns hand so Index=bVec (B), Middle=iVec (I), Thumb=thumbVec (F on Left, v on Right).
    */
-  orientTo(bVec, iVec, fVec) {
+  orientTo(bVec, iVec, thumbVec) {
     const b = bVec.clone().normalize();
-    const f = fVec.clone().addScaledVector(b, -fVec.dot(b)).normalize();
+    const f = thumbVec.clone().addScaledVector(b, -thumbVec.dot(b)).normalize();
     const crossBF = new THREE.Vector3().crossVectors(b, f).normalize();
-    if (crossBF.dot(iVec) < 0) {
+    // Left hand:  b x f == +i; Right hand: b x f == -i (since f x b == +i)
+    if (this.isRight ? crossBF.dot(iVec) > 0 : crossBF.dot(iVec) < 0) {
       f.negate();
       crossBF.negate();
     }
@@ -161,35 +434,174 @@ export class FlemingLeftHandRig {
     for (const o of this.vectorGroups.B) o.visible = B;
     for (const o of this.vectorGroups.I) o.visible = I;
   }
+
+  attachBones(bonesScene) {
+    if (this.bonesGroup) return;
+    const cloned = bonesScene.clone(true);
+    styleBoneScene(cloned, { isRightFleming: this.isRight });
+    cloned.scale.setScalar(this.normScale);
+    cloned.position.copy(this.handCenter).multiplyScalar(-this.normScale);
+    this.mirrorWrap.add(cloned);
+    this.bonesGroup = cloned;
+    this.bonesGroup.visible = this.xrayEnabled;
+  }
+
+  setXRay(enabled) {
+    const active = Boolean(enabled && this.bonesGroup);
+    this.xrayEnabled = active;
+    for (const entry of this.skinEntries) {
+      entry.mesh.material = active ? entry.xrayMat : entry.opaqueMat;
+    }
+    if (this.bonesGroup) {
+      this.bonesGroup.visible = active;
+    }
+  }
+}
+
+export const FlemingLeftHandRig = FlemingHandRig;
+
+/**
+ * S1 Right-Hand Grip Rule GLB Rig (aligns thumb / arrow-I axis along wire current direction).
+ */
+export class RightGripHandRig {
+  constructor(templateData) {
+    this.group = new THREE.Group();
+    this.pose = new THREE.Group();
+    this.group.add(this.pose);
+
+    this.model = templateData.scene.clone(true);
+    const styled = classifyAndStyleHand(this.model, {
+      handedness: 'right',
+      isMirrored: false,
+      isBakedMpfb: Boolean(templateData.isBakedMpfb),
+      hasSssPack: Boolean(templateData.hasSssPack),
+    });
+    this.vectorGroups = styled.vectorGroups;
+    this.skinEntries = styled.skinEntries;
+
+    const { mirrorWrap, normScale, handCenter } = measureAndNormalizeModel(this.model, false, { preferGripAxis: true });
+    this.mirrorWrap = mirrorWrap;
+    this.normScale = normScale;
+    this.handCenter = handCenter;
+    this.pose.add(this.mirrorWrap);
+
+    this.srcAxis = (templateData.dirI || new THREE.Vector3(0, 1, 0)).clone().normalize();
+    this.bonesGroup = null;
+    this.xrayEnabled = false;
+  }
+
+  orientTo(axisDir) {
+    const target = axisDir.clone().normalize();
+    this.pose.quaternion.setFromUnitVectors(this.srcAxis, target);
+  }
+
+  attachBones(bonesScene) {
+    if (this.bonesGroup) return;
+    const cloned = bonesScene.clone(true);
+    styleBoneScene(cloned, { isRightFleming: true });
+    cloned.scale.setScalar(this.normScale);
+    cloned.position.copy(this.handCenter).multiplyScalar(-this.normScale);
+    this.mirrorWrap.add(cloned);
+    this.bonesGroup = cloned;
+    this.bonesGroup.visible = this.xrayEnabled;
+  }
+
+  setXRay(enabled) {
+    const active = Boolean(enabled && this.bonesGroup);
+    this.xrayEnabled = active;
+    for (const entry of this.skinEntries) {
+      entry.mesh.material = active ? entry.xrayMat : entry.opaqueMat;
+    }
+    if (this.bonesGroup) {
+      this.bonesGroup.visible = active;
+    }
+  }
+}
+
+export async function loadHandsManifest(url = DEFAULT_MANIFEST_URL) {
+  if (!manifestPromise) {
+    manifestPromise = fetch(url)
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+  }
+  return manifestPromise;
+}
+
+async function loadHandGlbTemplate(url, meta = {}) {
+  const key = `${url}|${meta.format || ''}|${meta.hasSssPack ? 1 : 0}`;
+  if (!templatePromises.has(key)) {
+    templatePromises.set(
+      key,
+      (async () => {
+        const loader = createLoader();
+        const gltf = await loader.loadAsync(url);
+        const scene = gltf.scene;
+        scene.updateWorldMatrix(true, true);
+
+        const dirB = findArrowDirection(scene, 'B') || new THREE.Vector3(0, 0, 1);
+        const dirF = findArrowDirection(scene, 'F') || new THREE.Vector3(0, 1, 0);
+        const dirI = findArrowDirection(scene, 'I') || new THREE.Vector3(1, 0, 0);
+
+        return {
+          scene,
+          dirB,
+          dirF,
+          dirI,
+          isBakedMpfb: meta.format === 'mpfb2-baked-pbr-v1',
+          hasSssPack: Boolean(meta.hasSssPack),
+        };
+      })()
+    );
+  }
+  return templatePromises.get(key);
+}
+
+export async function loadFlemingHandTemplate(handedness = 'left') {
+  const manifest = await loadHandsManifest();
+  const entry = manifest?.hands?.[handedness];
+  const fallbackUrl = './assets/models/fleming-left.glb';
+  const url = entry?.url || fallbackUrl;
+  const mirrorFromLeft = Boolean(handedness === 'right' && (entry?.fallbackMirrorLeft || url === fallbackUrl));
+  const tpl = await loadHandGlbTemplate(url, entry || {});
+  return {
+    ...tpl,
+    handedness,
+    mirrorFromLeft,
+    bonesUrl: entry?.bonesUrl || null,
+  };
 }
 
 export async function loadFlemingLeftHandTemplate(url = './assets/models/fleming-left.glb') {
-  if (!cachedTemplatePromise) {
-    cachedTemplatePromise = (async () => {
-      const loader = createLoader();
-      const gltf = await loader.loadAsync(url);
-      const scene = gltf.scene;
-      scene.updateWorldMatrix(true, true);
-
-      const dirB = findArrowDirection(scene, 'B') || new THREE.Vector3(0, 0, 1);
-      const dirF = findArrowDirection(scene, 'F') || new THREE.Vector3(0, 1, 0);
-      const dirI = findArrowDirection(scene, 'I') || new THREE.Vector3(1, 0, 0);
-
-      const b0 = dirB.clone().normalize();
-      const f0 = dirF.clone().addScaledVector(b0, -dirF.dot(b0)).normalize();
-      const i0 = new THREE.Vector3().crossVectors(b0, f0).normalize();
-      if (i0.dot(dirI) < 0) {
-        console.warn('FlemingLeftHand GLB basis check: i0 opposes dirI');
-      }
-      const srcMatrix = new THREE.Matrix4().makeBasis(b0, f0, i0);
-
-      return { scene, srcMatrix, dirB, dirF, dirI };
-    })();
+  if (url === './assets/models/fleming-left.glb') {
+    return loadFlemingHandTemplate('left');
   }
-  return cachedTemplatePromise;
+  return loadHandGlbTemplate(url, {});
+}
+
+export async function loadRightGripTemplate() {
+  const manifest = await loadHandsManifest();
+  const entry = manifest?.hands?.grip;
+  if (!entry?.url) return null;
+  const tpl = await loadHandGlbTemplate(entry.url, entry);
+  return { ...tpl, bonesUrl: entry.bonesUrl || null };
+}
+
+export async function loadBonesTemplate(url) {
+  if (!url) return null;
+  if (!boneTemplatePromises.has(url)) {
+    boneTemplatePromises.set(
+      url,
+      (async () => {
+        const loader = createLoader();
+        const gltf = await loader.loadAsync(url);
+        return gltf.scene;
+      })()
+    );
+  }
+  return boneTemplatePromises.get(url);
 }
 
 export async function createFlemingLeftHandRig(url = './assets/models/fleming-left.glb') {
   const tpl = await loadFlemingLeftHandTemplate(url);
-  return new FlemingLeftHandRig(tpl);
+  return new FlemingHandRig(tpl, { handedness: 'left', mirrorFromLeft: false });
 }

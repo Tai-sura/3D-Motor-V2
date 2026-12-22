@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "source": "Current baseline (fleming-left.glb + real-time Skin SSS Shader). Replace via scripts/blender/export_motor_v2_web_hands.py for MPFB2 baked hands + 27-bone X-Ray.",
+  "bonesLicense": null,
+  "bonesAttribution": null,
+  "hands": {
+    "left": {
+      "url": "./assets/models/fleming-left.glb",
+      "bonesUrl": null,
+      "format": "legacy-tripo-v1",
+      "hasSssPack": false
+    },
+    "right": {
+      "url": "./assets/models/fleming-left.glb",
+      "fallbackMirrorLeft": true,
+      "bonesUrl": null,
+      "format": "legacy-tripo-v1",
+      "hasSssPack": false
+    },
+    "grip": {
+      "url": null,
+      "bonesUrl": null,
+      "format": "procedural-fallback",
+      "hasSssPack": false
+    }
+  }
+}
