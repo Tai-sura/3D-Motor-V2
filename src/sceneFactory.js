@@ -719,12 +719,14 @@ export class EmSceneEngine {
     yoke.position.set(0, -0.56, 0);
     single.add(nPole, sPole, nDecal, sDecal, yoke);
 
+    const singleBArrows = [];
     for (const z of [-0.55, 0, 0.55]) {
       const ba = createVectorArrow(VEC_COLORS.B, 0.02, 0.055, 0.14);
       ba.rotation.z = -Math.PI / 2;
       ba.position.set(-0.85, 0.08, z);
       ba.setLength(1.7);
       single.add(ba);
+      singleBArrows.push(ba);
     }
 
     const wirePivot = new THREE.Group();
@@ -780,6 +782,7 @@ export class EmSceneEngine {
     );
     track.rotation.x = Math.PI / 2;
     charge.add(track);
+    const chargeBArrows = [];
     for (let ix = -1; ix <= 1; ix++) {
       for (let iz = -1; iz <= 1; iz++) {
         const bField = createVectorArrow(VEC_COLORS.B, 0.018, 0.048, 0.12);
@@ -787,6 +790,7 @@ export class EmSceneEngine {
         bField.position.set(ix * 0.72, 0.6, iz * 0.72);
         bField.setLength(1.2);
         charge.add(bField);
+        chargeBArrows.push(bField);
       }
     }
     const particle = makeMesh(
@@ -800,6 +804,7 @@ export class EmSceneEngine {
     g.add(single, parallel, charge);
     this.s2 = {
       single,
+      singleBArrows,
       wirePivot,
       sBeads,
       forceArrow,
@@ -813,6 +818,7 @@ export class EmSceneEngine {
       pBeads1,
       pBeads2,
       charge,
+      chargeBArrows,
       track,
       orbitR,
       particle,
@@ -1682,7 +1688,7 @@ export class EmSceneEngine {
     if (showMachine) {
       this.picker.setParts(this.machine.parts);
       this.labels.setEnabled(
-        Boolean(p.showLabels) && state.station !== 0 && p.viewMode !== 'exterior'
+        Boolean(p.showLabels) && p.viewMode !== 'exterior' && (state.station !== 0 || p.explode >= 0.15)
       );
       this._syncMachine(state);
     } else if (state.station === 1) {
@@ -1724,6 +1730,9 @@ export class EmSceneEngine {
     const sign = I >= 0 ? 1 : -1;
     const spd = Math.min(2.2, Math.abs(I) * 0.18 + 0.25);
     const animFlow = !p || p.animateCurrent !== false;
+    const showB = !p || p.showBField !== false;
+    const showV = !p || p.showVectors !== false;
+    const showH = !p || p.showHand !== false;
 
     if (s.s1Mode === 'wire') {
       const res = computeStraightWireB({ I, r: s.s1Radius });
@@ -1736,24 +1745,24 @@ export class EmSceneEngine {
       o.probeVec.position.set(rScene, 0.12, 0);
       o.probeVec.rotation.set((-Math.PI / 2) * sign, 0, 0); // -Z at +X for +Y current (CCW!)
       o.probeVec.setLength(THREE.MathUtils.clamp(0.28 + res.B_mT * 6, 0.25, 0.95));
-      o.probeVec.visible = res.direction !== 'none';
+      o.probeVec.visible = showV && res.direction !== 'none';
       o.straightRings.forEach((rg) => {
-        rg.visible = res.direction !== 'none';
+        rg.visible = showB && res.direction !== 'none';
         rg.scale.set(1, 1, sign);
       });
       o.straightBeads.forEach((b, i) => {
         b.visible = Math.abs(I) > 0.05 && animFlow;
-        const u = ((this.flowTime * spd * 0.35 + i / o.straightBeads.length) % 1 + 1) % 1;
+        const u = ((this.pulseTime * spd * 0.35 + i / o.straightBeads.length) % 1 + 1) % 1;
         b.position.set(0, sign * (u * 2.8 - 1.4), 0);
       });
       o.gripCue.rotation.z = sign > 0 ? 0 : Math.PI;
-      o.gripCue.visible = Math.abs(I) > 0.05;
+      o.gripCue.visible = showH && Math.abs(I) > 0.05;
     } else if (s.s1Mode === 'coil') {
       o.coilAxisArrow.rotation.x = sign > 0 ? Math.PI / 2 : -Math.PI / 2;
-      o.coilAxisArrow.visible = Math.abs(I) > 0.05;
+      o.coilAxisArrow.visible = showB && Math.abs(I) > 0.05;
       o.coilBeads.forEach((b, i) => {
         b.visible = Math.abs(I) > 0.05 && animFlow;
-        const a = (this.flowTime * spd * sign + (i / o.coilBeads.length) * Math.PI * 2);
+        const a = (this.pulseTime * spd * sign + (i / o.coilBeads.length) * Math.PI * 2);
         b.position.set(Math.cos(a) * 0.85, Math.sin(a) * 0.85, 0);
       });
     } else {
@@ -1765,11 +1774,11 @@ export class EmSceneEngine {
       });
       o.ironCore.position.x = THREE.MathUtils.lerp(o.ironCore.position.x, s.s1SoftIron ? 0 : 2.15, 0.16);
       o.ironCore.visible = s.s1SoftIron || o.ironCore.position.x < 1.95;
-      o.solFieldGroup.visible = res.polarity !== 'none';
+      o.solFieldGroup.visible = showB && res.polarity !== 'none';
       o.solFieldGroup.rotation.y = sign > 0 ? 0 : Math.PI;
       o.solBeads.forEach((b, i) => {
         b.visible = Math.abs(I) > 0.05 && animFlow;
-        const t = ((this.flowTime * spd * 0.18 * sign + i / o.solBeads.length) % 1 + 1) % 1;
+        const t = ((this.pulseTime * spd * 0.18 * sign + i / o.solBeads.length) % 1 + 1) % 1;
         b.position.copy(o.solCurve.getPoint(t));
       });
     }
@@ -1778,33 +1787,37 @@ export class EmSceneEngine {
   _syncS2(s, p) {
     const o = this.s2;
     const animFlow = !p || p.animateCurrent !== false;
+    const showB = !p || p.showBField !== false;
+    const showV = !p || p.showVectors !== false;
+    const showH = !p || p.showHand !== false;
     o.single.visible = s.s2Mode === 'wire';
     o.parallel.visible = s.s2Mode === 'parallel';
     o.charge.visible = s.s2Mode === 'charge';
 
     if (s.s2Mode === 'wire') {
       this.ensureFlemingLeftLoaded();
+      o.singleBArrows.forEach((a) => { a.visible = showB; });
       o.wirePivot.rotation.y = ((90 - s.s2AngleDeg) * Math.PI) / 180;
       const sinT = Math.abs(Math.sin((s.s2AngleDeg * Math.PI) / 180));
-      o.forceArrow.visible = sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
+      o.forceArrow.visible = showV && sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
       o.forceArrow.rotation.z = s.s2Current >= 0 ? 0 : Math.PI;
       o.forceArrow.setLength(0.28 + 0.72 * sinT * (Math.abs(s.s2Current) / 8));
       const sign = s.s2Current >= 0 ? 1 : -1;
       if (this.flemingLeftS2) {
-        const showH = Boolean(!p || p.showHand) && sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
-        this.flemingLeftS2.group.visible = showH;
-        if (showH) {
+        const showHand = showH && sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
+        this.flemingLeftS2.group.visible = showHand;
+        if (showHand) {
           this.flemingLeftS2.orientTo(
             new THREE.Vector3(1, 0, 0),
             new THREE.Vector3(0, 0, sign),
             new THREE.Vector3(0, sign, 0)
           );
-          this.flemingLeftS2.setVectorsVisible({ B: true, F: true, I: true });
+          this.flemingLeftS2.setVectorsVisible({ B: showB, F: showV, I: true });
         }
       }
       o.sBeads.forEach((b, i) => {
         b.visible = Math.abs(s.s2Current) > 0.05 && animFlow;
-        const u = ((this.flowTime * 0.45 * sign + i / o.sBeads.length) % 1 + 1) % 1;
+        const u = ((this.pulseTime * 0.45 * sign + i / o.sBeads.length) % 1 + 1) % 1;
         b.position.set(0, 0, u * 1.9 - 0.95);
       });
     } else if (s.s2Mode === 'parallel') {
@@ -1819,10 +1832,10 @@ export class EmSceneEngine {
       o.w2.position.x = half;
       o.pRing.position.x = -half;
       o.pRing.scale.setScalar((half * 2) / 1.36);
-      o.pRing.visible = Math.abs(s.s2Current) > 0.05;
+      o.pRing.visible = showB && Math.abs(s.s2Current) > 0.05;
       const hasF = res.interaction !== 'zero';
-      o.pF1.visible = hasF;
-      o.pF2.visible = hasF;
+      o.pF1.visible = showV && hasF;
+      o.pF2.visible = showV && hasF;
       const attract = res.interaction === 'attract';
       o.pF1.position.x = -half;
       o.pF2.position.x = half;
@@ -1835,15 +1848,16 @@ export class EmSceneEngine {
       const s2Sign = s.s2SameDir ? s1Sign : -s1Sign;
       o.pBeads1.forEach((b, i) => {
         b.visible = Math.abs(s.s2Current) > 0.05 && animFlow;
-        const u = ((this.flowTime * 0.4 * s1Sign + i / o.pBeads1.length) % 1 + 1) % 1;
+        const u = ((this.pulseTime * 0.4 * s1Sign + i / o.pBeads1.length) % 1 + 1) % 1;
         b.position.set(-half, u * 2.6 - 1.3, 0);
       });
       o.pBeads2.forEach((b, i) => {
         b.visible = Math.abs(s.s2Current2) > 0.05 && animFlow;
-        const u = ((this.flowTime * 0.4 * s2Sign + i / o.pBeads2.length) % 1 + 1) % 1;
+        const u = ((this.pulseTime * 0.4 * s2Sign + i / o.pBeads2.length) % 1 + 1) % 1;
         b.position.set(half, u * 2.6 - 1.3, 0);
       });
     } else {
+      o.chargeBArrows.forEach((a) => { a.visible = showB; });
       const sinT = Math.abs(Math.sin((s.s2AngleDeg * Math.PI) / 180));
       const up = new THREE.Vector3(0, 1, 0);
       if (sinT < 0.03) {
@@ -1851,6 +1865,7 @@ export class EmSceneEngine {
         o.track.visible = false;
         const yPos = -(((this.pulseTime * 1.1) % 2.0 + 2.0) % 2.0) + 1.0;
         o.particle.position.set(0, yPos, 0);
+        o.vArr.visible = showV;
         o.vArr.position.copy(o.particle.position);
         o.vArr.quaternion.setFromUnitVectors(up, new THREE.Vector3(0, -1, 0));
         o.vArr.setLength(0.65);
@@ -1868,10 +1883,11 @@ export class EmSceneEngine {
         const vDir = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).normalize();
         // Force inward for electron (q<0) in B=-Y: q(v x B) = (-cos a, 0, -sin a)
         const fDir = new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a)).normalize();
+        o.vArr.visible = showV;
         o.vArr.position.copy(o.particle.position);
         o.vArr.quaternion.setFromUnitVectors(up, vDir);
         o.vArr.setLength(0.65);
-        o.fArr.visible = true;
+        o.fArr.visible = showV;
         o.fArr.position.copy(o.particle.position);
         o.fArr.quaternion.setFromUnitVectors(up, fDir);
         o.fArr.setLength(THREE.MathUtils.clamp(0.35 + s.fieldB * 0.7 * sinT, 0.35, 0.72));
@@ -1886,9 +1902,9 @@ export class EmSceneEngine {
     const isGen = state.station === 4;
     const isPractical = s.machineBuild === 'practical';
 
-    // View mode: Exterior / Cutaway / X-Ray + Explode slider
-    const viewMode = state.station === 0 ? 'cutaway' : p.viewMode;
-    const explodeT = state.station === 0 ? 0.08 : p.explode;
+    // View mode: Exterior / Cutaway / X-Ray + Explode slider (works on S0, S3, and S4!)
+    const viewMode = p.viewMode;
+    const explodeT = p.explode;
     const showOverlays = explodeT < 0.22;
     m.xray.set(viewMode === 'xray', 0.14);
     m.section.set(viewMode === 'cutaway' ? (explodeT > 0.25 ? 10 : 0.02) : null);
@@ -1919,8 +1935,8 @@ export class EmSceneEngine {
     // Offset carbon brushes axially onto separate slip rings (sr1 @ 0.52, sr2 @ 0.68) to prevent short-circuit!
     m.brushLeft.position.z = ringType === 'slip' ? -0.08 : 0;
     m.brushRight.position.z = ringType === 'slip' ? 0.08 : 0;
-    m.leadLeft.visible = !isDirect && explodeT <= 0.12;
-    m.leadRight.visible = !isDirect && explodeT <= 0.12;
+    m.leadLeft.visible = !isDirect && explodeT <= 0.12 && state.station !== 0;
+    m.leadRight.visible = !isDirect && explodeT <= 0.12 && state.station !== 0;
 
     // External polarity visuals
     m.nFlat.material.color.setHex(s.polesSwapped ? VEC_COLORS.S : VEC_COLORS.N);
@@ -2251,6 +2267,8 @@ export class EmSceneEngine {
   }
 
   getMetrics() {
+    const s1 = this.s1 || {};
+    const s2 = this.s2 || {};
     return {
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
@@ -2258,9 +2276,27 @@ export class EmSceneEngine {
       textures: this.renderer.info.memory.textures,
       activeStation: this.activeStation,
       explode: this.machine.exploder.t,
+      txExplode: this.s5 && this.s5.txExploder ? this.s5.txExploder.t : 0,
       xray: this.machine.xray.on,
       sectionActive: this.machine.section.active,
       hasFlemingLeftGlb: Boolean(this.flemingLeftGlb),
+      s1BFieldVisible: Boolean(
+        (s1.straight && s1.straight.visible && s1.straightRings && s1.straightRings.some((r) => r.visible)) ||
+        (s1.coilGrp && s1.coilGrp.visible && s1.coilAxisArrow && s1.coilAxisArrow.visible) ||
+        (s1.solenoid && s1.solenoid.visible && s1.solFieldGroup && s1.solFieldGroup.visible)
+      ),
+      s1VectorsVisible: Boolean(s1.probeVec && s1.probeVec.visible),
+      s1HandVisible: Boolean(s1.gripCue && s1.gripCue.visible),
+      s2BFieldVisible: Boolean(
+        (s2.single && s2.single.visible && s2.singleBArrows && s2.singleBArrows.some((a) => a.visible)) ||
+        (s2.parallel && s2.parallel.visible && s2.pRing && s2.pRing.visible) ||
+        (s2.charge && s2.charge.visible && s2.chargeBArrows && s2.chargeBArrows.some((a) => a.visible))
+      ),
+      s2VectorsVisible: Boolean(
+        (s2.single && s2.single.visible && s2.forceArrow && s2.forceArrow.visible) ||
+        (s2.parallel && s2.parallel.visible && s2.pF1 && s2.pF1.visible) ||
+        (s2.charge && s2.charge.visible && s2.vArr && s2.vArr.visible)
+      ),
     };
   }
 }

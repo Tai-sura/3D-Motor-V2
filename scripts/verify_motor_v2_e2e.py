@@ -364,6 +364,227 @@ def run_functional_flows(browser, errors, report):
     ctx.close()
 
 
+def verify_all_controls(browser, errors, report):
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[ctrls] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[ctrls] console.error: {m.text}") if m.type == "error" else None)
+
+    wait_ready(page)
+
+    def set_slider(selector_expr, value):
+        page.evaluate(f"""([sel, val]) => {{
+          const el = document.querySelector(sel);
+          if (!el) throw new Error('Slider not found: ' + sel);
+          el.value = String(val);
+          el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+          el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        }}""", [selector_expr, value])
+
+    # ---- S0 Overview: housing view modes + explode slider + overlay hide/restore + Box3 zero-overlap ----
+    assert page.evaluate("() => window.__sim.getState().station") == 0
+    page.click("#stationControls button[data-value='exterior']")
+    page.wait_for_timeout(150)
+    m = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m["xray"] is False and m["sectionActive"] is False, f"S0 exterior failed: {m}"
+
+    page.click("#stationControls button[data-value='xray']")
+    page.wait_for_timeout(200)
+    m = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m["xray"] is True and m["sectionActive"] is False, f"S0 xray failed: {m}"
+    assert "hidden" in (page.get_attribute("#s0Overlay", "class") or ""), "S0 overlay did not hide in xray mode"
+    page.screenshot(path=str(OUT_DIR / "s0_xray.png"))
+
+    page.click("#stationControls button[data-value='cutaway']")
+    page.wait_for_timeout(150)
+    m = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m["xray"] is False and m["sectionActive"] is True, f"S0 cutaway failed: {m}"
+    assert "hidden" not in (page.get_attribute("#s0Overlay", "class") or ""), "S0 overlay did not reappear in cutaway mode"
+
+    set_slider("#stationControls input[type='range']", 1)
+    page.wait_for_timeout(650)
+    m = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert abs(m["explode"] - 1.0) < 0.02, f"S0 explode slider failed: {m}"
+    assert "hidden" in (page.get_attribute("#s0Overlay", "class") or ""), "S0 overlay did not hide at explode=100%"
+    s0_audit = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
+    assert len(s0_audit["overlaps"]) == 0, f"S0 explode overlaps: {s0_audit['overlaps']}"
+    assert s0_audit["minGap"] is not None and s0_audit["minGap"] >= 0.08, f"S0 minGap too small: {s0_audit['minGap']}"
+    page.screenshot(path=str(OUT_DIR / "s0_explode_100.png"))
+
+    set_slider("#stationControls input[type='range']", 0)
+    page.wait_for_timeout(350)
+    m = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m["explode"] < 0.02, f"S0 explode return failed: {m}"
+    assert "hidden" not in (page.get_attribute("#s0Overlay", "class") or ""), "S0 overlay did not reappear at explode=0%"
+
+    # ---- S1 Wire / Coil / Solenoid + sliders + bottom toggles ----
+    page.evaluate("() => window.__sim.setStation(1)")
+    page.wait_for_timeout(250)
+    # Cam HUD should hide comm/back on S1
+    assert "hidden" in (page.get_attribute(".cam-hud button[data-cam='comm']", "class") or ""), "comm cam should be hidden on S1"
+    assert "hidden" in (page.get_attribute(".cam-hud button[data-cam='back']", "class") or ""), "back cam should be hidden on S1"
+
+    page.click("#stationControls button[data-value='wire']")
+    page.wait_for_timeout(200)
+    b1 = page.evaluate("() => window.__sim.getPhysicsSnapshot().B")
+    set_slider("#stationControls input[aria-label*='電流'], #stationControls input[aria-label*='Current']", 8)
+    page.wait_for_timeout(120)
+    b2 = page.evaluate("() => window.__sim.getPhysicsSnapshot().B")
+    assert b2 > b1, f"S1 current slider did not raise B: {b1} -> {b2}"
+    set_slider("#stationControls input[aria-label*='距離'], #stationControls input[aria-label*='Distance']", 0.02)
+    page.wait_for_timeout(120)
+    b3 = page.evaluate("() => window.__sim.getPhysicsSnapshot().B")
+    assert b3 > b2, f"S1 radius slider did not raise B: {b2} -> {b3}"
+
+    # Verify S1 bottom toggles affect 3D meshes!
+    page.click("#btnTogBField")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getSceneMetrics().s1BFieldVisible") is False
+    page.click("#btnTogBField")
+    page.click("#btnTogVectors")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getSceneMetrics().s1VectorsVisible") is False
+    page.click("#btnTogVectors")
+    page.click("#btnTogHand")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getSceneMetrics().s1HandVisible") is False
+    page.click("#btnTogHand")
+
+    page.click("#stationControls button[data-value='coil']")
+    page.wait_for_timeout(120)
+    page.click("#stationControls button[data-value='solenoid']")
+    page.wait_for_timeout(120)
+    b_in = page.evaluate("() => window.__sim.getPhysicsSnapshot().B_center")
+    set_slider("#stationControls input[aria-label*='匝數'], #stationControls input[aria-label*='Turns']", 400)
+    page.wait_for_timeout(100)
+    b_400 = page.evaluate("() => window.__sim.getPhysicsSnapshot().B_center")
+    assert b_400 > b_in, f"S1 turns slider failed: {b_in} -> {b_400}"
+    page.click("#stationControls .ctrl-switch")
+    page.wait_for_timeout(120)
+    b_out = page.evaluate("() => window.__sim.getPhysicsSnapshot().B_center")
+    assert b_out < b_400 * 0.05, f"S1 iron core toggle failed: {b_400} -> {b_out}"
+
+    # ---- S2 Wire / Parallel (with I2!) / Charge + bottom toggles ----
+    page.evaluate("() => window.__sim.setStation(2)")
+    page.wait_for_timeout(250)
+    page.click("#stationControls button[data-value='parallel']")
+    page.wait_for_timeout(150)
+    assert page.locator("#stationControls input[aria-label*='磁場 B'], #stationControls input[aria-label*='Field B']").count() == 0, "Unused Field B slider should be hidden in S2 parallel mode"
+    f1 = page.evaluate("() => window.__sim.getPhysicsSnapshot().F")
+    set_slider("#stationControls input[aria-label*='I₂']", 1.0)
+    page.wait_for_timeout(120)
+    f2 = page.evaluate("() => window.__sim.getPhysicsSnapshot().F")
+    assert f2 < f1, f"S2 I2 slider did not change force: {f1} -> {f2}"
+    page.click("#stationControls button[data-value='false']")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getPhysicsSnapshot().interaction") == "repel"
+
+    page.click("#btnTogBField")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getSceneMetrics().s2BFieldVisible") is False
+    page.click("#btnTogBField")
+    page.click("#btnTogVectors")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getSceneMetrics().s2VectorsVisible") is False
+    page.click("#btnTogVectors")
+
+    page.click("#stationControls button[data-value='wire']")
+    page.wait_for_timeout(150)
+    set_slider("#stationControls input[aria-label*='夾角'], #stationControls input[aria-label*='Angle']", 0)
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getPhysicsSnapshot().F") == 0
+    page.click("#stationControls button[data-value='charge']")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => window.__sim.getPhysicsSnapshot().isStraight") is True
+
+    # ---- S3 Bidirectional handMode <-> btnTogHand + live #ctrlAngleSlider + btnReset ----
+    page.evaluate("() => { window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.jumpToAngle(15); }")
+    page.wait_for_timeout(200)
+    # Cam HUD comm/back MUST be visible on S3
+    assert "hidden" not in (page.get_attribute(".cam-hud button[data-cam='comm']", "class") or "")
+    page.click("#stationControls button[data-value='none']")
+    page.wait_for_timeout(100)
+    assert page.get_attribute("#btnTogHand", "aria-pressed") == "false", "handMode=none did not sync btnTogHand off"
+    page.click("#btnTogHand")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getState().pres.handMode") == "left", "btnTogHand ON did not restore handMode='left'"
+    assert page.get_attribute("#btnTogHand", "aria-pressed") == "true"
+
+    # Live angle slider sync during playback
+    before_sl = int(page.input_value("#ctrlAngleSlider"))
+    page.click("#btnPlay")
+    page.wait_for_timeout(450)
+    after_sl = int(page.input_value("#ctrlAngleSlider"))
+    assert after_sl != before_sl, f"ctrlAngleSlider did not live-sync while playing: {before_sl} -> {after_sl}"
+    page.click("#btnPlay")
+
+    # Reset button restores defaults cleanly
+    page.evaluate("() => window.__sim.setExplode(0.6)")
+    page.click("#btnReset")
+    page.wait_for_timeout(200)
+    assert page.evaluate("() => window.__sim.getState().pres.explode") == 0
+
+    # ---- S4 Keyframes, poleSwap, load, slip/commutator ----
+    page.evaluate("() => window.__sim.setStation(4)")
+    page.wait_for_timeout(200)
+    for deg in (0, 45, 90, 180):
+        page.click(f".kf-btn[data-kf-deg='{deg}']")
+        page.wait_for_timeout(80)
+        assert abs(int(page.input_value("#ctrlAngleSlider")) - deg) <= 1, f"S4 keyframe {deg} mismatch"
+    page.click("#stationControls button[data-value='commutator']")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getState().sci.genRingType") == "commutator"
+    page.click("#stationControls button[data-value='slip']")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__sim.getState().sci.genRingType") == "slip"
+
+    # ---- S5 Transformer explode slider, laminated/solid, Np/Ns/V, hidden cam buttons ----
+    page.evaluate("() => window.__sim.setStation(5)")
+    page.wait_for_timeout(200)
+    assert "hidden" in (page.get_attribute(".cam-hud button[data-cam='comm']", "class") or ""), "comm cam should be hidden on S5"
+    set_slider("#stationControls input[type='range']", 1)
+    page.wait_for_timeout(350)
+    assert abs(page.evaluate("() => window.__sim.getSceneMetrics().txExplode") - 1.0) < 0.02
+    page.click("#stationControls button[data-value='false']")
+    page.wait_for_timeout(100)
+    solid_loss = page.evaluate("() => window.__sim.getPhysicsSnapshot().eddy.P_active")
+    page.click("#stationControls button[data-value='true']")
+    page.wait_for_timeout(100)
+    lam_loss = page.evaluate("() => window.__sim.getPhysicsSnapshot().eddy.P_active")
+    assert solid_loss > lam_loss * 10
+    set_slider("#stationControls input[aria-label*='Nₚ']", 200)
+    set_slider("#stationControls input[aria-label*='Nₛ']", 1000)
+    set_slider("#stationControls input[aria-label*='V']", 400)
+    page.wait_for_timeout(120)
+    s5_snap = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    assert s5_snap["tx"]["Vs"] > 1000 and s5_snap["grid"]["lossPct"] < 0.1
+
+    # ---- Quiz 3D Demo switches station + snaps camera cleanly ----
+    page.evaluate("() => window.__sim.openQuiz()")
+    page.wait_for_timeout(150)
+    page.locator("#quizList .q-item").first.locator(".btn-sm").click()
+    page.wait_for_timeout(250)
+    assert page.evaluate("() => window.__sim.getState().station") == 1
+    assert "hidden" not in (page.get_attribute("#btnReturnQuiz", "class") or "")
+    page.click("#btnReturnQuiz")
+    page.wait_for_timeout(150)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(150)
+    assert page.evaluate("() => window.__sim.getState().station") == 5
+
+    report["controlsAudit"] = {
+        "s0ExplodeZeroOverlap": len(s0_audit["overlaps"]) == 0,
+        "s0ExplodeMinGap": s0_audit["minGap"],
+        "s1TogglesAndSliders": True,
+        "s2ParallelI2AndToggles": True,
+        "s3HandSyncAndLiveAngleSlider": True,
+        "s4KeyframesAndRings": True,
+        "s5TxExplodeAndSliders": True,
+        "quiz3dDemoRestore": True,
+    }
+    ctx.close()
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -373,6 +594,7 @@ def main():
         for w, h, tag in VIEWPORTS:
             check_viewport(browser, w, h, tag, errors, report["viewports"])
         run_functional_flows(browser, errors, report)
+        verify_all_controls(browser, errors, report)
         browser.close()
 
     report["errors"] = errors

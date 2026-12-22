@@ -70,6 +70,39 @@ function getMachineCamForExplode(camName, explodeT) {
   };
 }
 
+function getCameraForStation(station, camName = 'iso', explodeT = 0) {
+  const ex = Math.max(0, Math.min(1, Number(explodeT) || 0));
+  const lerpArr = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  if (station === 0) {
+    if (camName === 'iso') {
+      const hero = { pos: [3.2, 2.0, 4.65], target: [-0.5, -0.1, 0] };
+      const raw = Math.max(0, Math.min(1, ex / (2 / 3)));
+      const e = raw * raw * (3 - 2 * raw);
+      return {
+        pos: lerpArr(hero.pos, CAM_EXPLODED.iso.pos, e),
+        target: lerpArr(hero.target, CAM_EXPLODED.iso.target, e),
+      };
+    }
+    return getMachineCamForExplode(camName, ex);
+  }
+  if (station === 3 || station === 4) {
+    return getMachineCamForExplode(camName, ex);
+  }
+  if (station === 5) {
+    if (camName === 'front') {
+      return { pos: [0, 0.35, 4.8 + ex * 1.4], target: [0, 0, 0] };
+    }
+    return {
+      pos: lerpArr(CAM_PRESETS.s5.pos, [4.2, 2.35, 5.7], ex),
+      target: [0, 0, 0],
+    };
+  }
+  if (camName === 'front') {
+    return { pos: [0, 0.35, 4.4], target: [0, 0, 0] };
+  }
+  return station === 1 ? CAM_PRESETS.s1 : CAM_PRESETS.s2;
+}
+
 const TOUR_CHAPTER_DURATION_MS = 9000;
 
 const state = createInitialState();
@@ -434,6 +467,27 @@ function mkSwitch(label, active, onToggle, warn = false) {
   return b;
 }
 
+function syncS0OverlayVisibility() {
+  if (!dom.s0Overlay) return;
+  dom.s0Overlay.classList.toggle(
+    'hidden',
+    state.station !== 0 || state.learn.tourOpen || state.pres.explode > 0.15 || state.pres.viewMode === 'xray'
+  );
+}
+
+function syncCamHudUI() {
+  const isMachine = state.station === 0 || state.station === 3 || state.station === 4;
+  if (!isMachine && (state.pres.camPreset === 'comm' || state.pres.camPreset === 'back')) {
+    state.pres.camPreset = 'iso';
+  }
+  document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
+    const cam = b.dataset.cam;
+    const allowed = isMachine || cam === 'iso' || cam === 'front';
+    b.classList.toggle('hidden', !allowed);
+    b.classList.toggle('active', cam === state.pres.camPreset);
+  });
+}
+
 function renderStationControls() {
   const root = dom.stationControls;
   root.innerHTML = '';
@@ -455,6 +509,7 @@ function renderStationControls() {
         p.viewMode,
         (v) => {
           state.pres.viewMode = v;
+          syncS0OverlayVisibility();
           renderStationControls();
         }
       )
@@ -463,7 +518,12 @@ function renderStationControls() {
       mkSlider(
         t('explodeLabel'),
         { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
-        (v) => { state.pres.explode = v; }
+        (v) => {
+          state.pres.explode = v;
+          syncS0OverlayVisibility();
+          const cam = getCameraForStation(0, state.pres.camPreset, v);
+          engine.flyTo(cam.pos, cam.target, 220);
+        }
       )
     );
     const goRow = document.createElement('div');
@@ -537,20 +597,43 @@ function renderStationControls() {
           { value: 'charge', label: zh ? '運動電荷' : 'Charge BQv' },
         ],
         s.s2Mode,
-        (v) => { s.s2Mode = v; renderStationControls(); updateTelemetry(); }
+        (v) => {
+          s.s2Mode = v;
+          if (v === 'parallel' && s.s2Current < 0) s.s2Current = Math.abs(s.s2Current);
+          renderStationControls();
+          updateTelemetry();
+        }
       )
     );
-    grp.appendChild(
-      mkSlider(
-        zh ? '磁場 B' : 'Field B',
-        { min: 0.05, max: 0.8, step: 0.05, value: s.fieldB, format: (v) => `${formatSigFigs(v, 3)} T` },
-        (v) => { s.fieldB = v; updateTelemetry(); }
-      )
-    );
-    if (s.s2Mode !== 'charge') {
+    if (s.s2Mode !== 'parallel') {
       grp.appendChild(
         mkSlider(
-          s.s2Mode === 'parallel' ? (zh ? '導線 1 電流 I₁' : 'Wire 1 Current I₁') : (zh ? '電流 I' : 'Current I'),
+          zh ? '磁場 B' : 'Field B',
+          { min: 0.05, max: 0.8, step: 0.05, value: s.fieldB, format: (v) => `${formatSigFigs(v, 3)} T` },
+          (v) => { s.fieldB = v; updateTelemetry(); }
+        )
+      );
+    }
+    if (s.s2Mode === 'parallel') {
+      if (s.s2Current < 0) s.s2Current = Math.abs(s.s2Current);
+      grp.appendChild(
+        mkSlider(
+          zh ? '導線 1 電流 I₁' : 'Wire 1 Current I₁',
+          { min: 0, max: 8, step: 0.2, value: s.s2Current, format: (v) => `${formatSigFigs(v, 3)} A` },
+          (v) => { s.s2Current = v; updateTelemetry(); }
+        )
+      );
+      grp.appendChild(
+        mkSlider(
+          zh ? '導線 2 電流 I₂' : 'Wire 2 Current I₂',
+          { min: 0, max: 8, step: 0.2, value: s.s2Current2, format: (v) => `${formatSigFigs(v, 3)} A` },
+          (v) => { s.s2Current2 = v; updateTelemetry(); }
+        )
+      );
+    } else if (s.s2Mode === 'wire') {
+      grp.appendChild(
+        mkSlider(
+          zh ? '電流 I' : 'Current I',
           { min: -8, max: 8, step: 0.2, value: s.s2Current, format: (v) => `${formatSigFigs(v, 3)} A` },
           (v) => { s.s2Current = v; updateTelemetry(); }
         )
@@ -677,26 +760,29 @@ function renderStationControls() {
     );
     // Angle scrub slider + 4 exam keyframe shortcuts
     const curDegRounded = Math.round(((normalizeAngleRad(s.thetaRad) * 180) / Math.PI)) % 360;
-    grp.appendChild(
-      mkSlider(
-        zh ? '轉子角度 θ' : 'Coil Angle θ',
-        {
-          min: 0,
-          max: 360,
-          step: 1,
-          value: curDegRounded,
-          format: (v) => `${v}°`,
-        },
-        (v) => {
-          s.thetaRad = (v * Math.PI) / 180;
-          state.pres.paused = true;
-          motorOmega = 0;
-          gapKickActive = false;
-          updateTransportUI();
-          updateTelemetry();
-        }
-      )
+    const angleWrap = mkSlider(
+      zh ? '轉子角度 θ' : 'Coil Angle θ',
+      {
+        min: 0,
+        max: 360,
+        step: 1,
+        value: curDegRounded,
+        format: (v) => `${v}°`,
+      },
+      (v) => {
+        s.thetaRad = (v * Math.PI) / 180;
+        state.pres.paused = true;
+        motorOmega = 0;
+        gapKickActive = false;
+        updateTransportUI();
+        updateTelemetry();
+      }
     );
+    const angInp = angleWrap.querySelector('input');
+    const angVal = angleWrap.querySelector('.ctrl-val');
+    if (angInp) angInp.id = 'ctrlAngleSlider';
+    if (angVal) angVal.id = 'ctrlAngleVal';
+    grp.appendChild(angleWrap);
     const kfDefs = isGen
       ? [
           { deg: 0, lbl: zh ? '0° |ε|最大' : '0° |ε| Max' },
@@ -732,7 +818,7 @@ function renderStationControls() {
     grp.appendChild(kfRow);
 
     if (!isGen) {
-      // 4-way Fleming Left-Hand comparison mode
+      // 4-way Fleming Left-Hand comparison mode (bidirectional sync with bottom Hand toggle)
       grp.appendChild(
         mkSegGroup(
           zh ? '弗萊明左手示範' : 'Fleming Left-Hand',
@@ -742,10 +828,10 @@ function renderStationControls() {
             { value: 'right', label: t('handRight') },
             { value: 'both', label: t('handBoth') },
           ],
-          p.handMode || 'left',
+          p.showHand ? (p.handMode || 'left') : 'none',
           (v) => {
             p.handMode = v;
-            if (v !== 'none') p.showHand = true;
+            p.showHand = v !== 'none';
             renderStationControls();
             updateTransportUI();
           },
@@ -807,7 +893,11 @@ function renderStationControls() {
       mkSlider(
         t('explodeLabel'),
         { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
-        (v) => { p.explode = v; }
+        (v) => {
+          p.explode = v;
+          const cam = getCameraForStation(5, p.camPreset, v);
+          engine.flyTo(cam.pos, cam.target, 220);
+        }
       )
     );
     grp.appendChild(
@@ -1002,8 +1092,25 @@ function updateTelemetry() {
     return;
   }
 
+  const syncAngleSliderUI = (degVal) => {
+    const sl = document.getElementById('ctrlAngleSlider');
+    const lb = document.getElementById('ctrlAngleVal');
+    const rounded = ((Math.round(degVal) % 360) + 360) % 360;
+    if (sl && document.activeElement !== sl) {
+      sl.value = String(rounded);
+    }
+    if (lb && document.activeElement !== sl) {
+      lb.textContent = `${rounded}°`;
+    }
+    document.querySelectorAll('.kf-btn[data-kf-deg]').forEach((kb) => {
+      const target = Number(kb.dataset.kfDeg);
+      kb.classList.toggle('active', Math.abs(rounded - target) <= 2);
+    });
+  };
+
   if (state.station === 4) {
     const deg = Math.round(snap.thetaDeg);
+    syncAngleSliderUI(deg);
     const rmsText = snap.emfRms !== null ? `${formatSigFigs(snap.emfRms, 3)} V` : zh ? 'N/A（非正弦）' : 'N/A (non-sine)';
     setMetrics(
       [
@@ -1039,6 +1146,7 @@ function updateTelemetry() {
 
   // S0 / S3 Motor — full semantic causal status banner
   const deg = Math.round(snap.thetaDeg);
+  if (state.station === 3) syncAngleSliderUI(deg);
   const expectedCW = Boolean(s.batteryReversed) === Boolean(s.polesSwapped);
   let bannerText = '';
   let bannerCls = '';
@@ -1115,18 +1223,11 @@ function setStation(id) {
   state.learn.activePreset = null;
   if (next === 3 || next === 4) {
     state.pres.camPreset = 'iso';
-    const cam = getMachineCamForExplode('iso', state.pres.explode);
-    engine.flyTo(cam.pos, cam.target);
-  } else if (next === 0) {
-    engine.flyTo([3.2, 2.0, 4.65], [-0.5, -0.1, 0]);
-  } else if (next === 1) {
-    engine.flyTo(CAM_PRESETS.s1.pos, CAM_PRESETS.s1.target);
-  } else if (next === 2) {
-    engine.flyTo(CAM_PRESETS.s2.pos, CAM_PRESETS.s2.target);
-  } else if (next === 5) {
-    engine.flyTo(CAM_PRESETS.s5.pos, CAM_PRESETS.s5.target);
   }
-  dom.s0Overlay.classList.toggle('hidden', next !== 0);
+  syncCamHudUI();
+  const cam = getCameraForStation(next, state.pres.camPreset, state.pres.explode);
+  engine.flyTo(cam.pos, cam.target);
+  syncS0OverlayVisibility();
   renderStationTabs();
   renderPresetButtons();
   renderStationControls();
@@ -1137,12 +1238,12 @@ function setStation(id) {
 }
 
 function setCamPreset(name) {
+  const isMachine = state.station === 0 || state.station === 3 || state.station === 4;
+  if (!isMachine && name !== 'iso' && name !== 'front') return;
   if (!CAM_PRESETS.machine[name]) return;
   state.pres.camPreset = name;
-  document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.cam === name);
-  });
-  const cam = getMachineCamForExplode(name, state.pres.explode);
+  syncCamHudUI();
+  const cam = getCameraForStation(state.station, name, state.pres.explode);
   engine.flyTo(cam.pos, cam.target);
 }
 
@@ -1156,6 +1257,7 @@ function applyPreset(presetId) {
   state.learn.activePreset = p.id;
   renderPresetButtons();
   renderStationControls();
+  syncS0OverlayVisibility();
   updateTransportUI();
   updateTelemetry();
 }
@@ -1208,16 +1310,8 @@ function syncLayoutClasses() {
 }
 
 function snapCamForStation(next) {
-  const target =
-    next === 0
-      ? { pos: [3.2, 2.0, 4.65], target: [-0.5, -0.1, 0] }
-      : next === 1
-      ? CAM_PRESETS.s1
-      : next === 2
-      ? CAM_PRESETS.s2
-      : next === 5
-      ? CAM_PRESETS.s5
-      : getMachineCamForExplode(state.pres.camPreset, state.pres.explode);
+  syncCamHudUI();
+  const target = getCameraForStation(next, state.pres.camPreset, state.pres.explode);
   engine.camera.position.set(target.pos[0], target.pos[1], target.pos[2]);
   engine.controls.target.set(target.target[0], target.target[1], target.target[2]);
   engine.controls.update();
@@ -1232,7 +1326,7 @@ function openTour() {
   tourAutoPlaying = true;
   applyTourChapter(0);
   dom.tourBar.classList.remove('hidden');
-  dom.s0Overlay.classList.add('hidden');
+  syncS0OverlayVisibility();
 }
 
 function applyTourChapter(idx) {
@@ -1242,16 +1336,8 @@ function applyTourChapter(idx) {
   const ch = TOUR_CHAPTERS[step];
   ch.apply(state);
   tourStartMs = performance.now();
-  const camTarget =
-    state.station === 0
-      ? { pos: [3.2, 2.0, 4.65], target: [-0.5, -0.1, 0] }
-      : state.station === 1
-      ? CAM_PRESETS.s1
-      : state.station === 2
-      ? CAM_PRESETS.s2
-      : state.station === 5
-      ? CAM_PRESETS.s5
-      : getMachineCamForExplode(state.pres.camPreset, state.pres.explode);
+  syncCamHudUI();
+  const camTarget = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
   engine.flyTo(camTarget.pos, camTarget.target);
   // Audio-Master hook placeholder
   if (tourAudioEl) {
@@ -1261,7 +1347,9 @@ function applyTourChapter(idx) {
   renderStationTabs();
   renderStationControls();
   renderInspector();
+  renderStudyDrawer();
   refreshEngineLabels();
+  updateTransportUI();
   updateTourUI();
   updateTelemetry();
 }
@@ -1288,12 +1376,13 @@ function closeTour() {
   }
   dom.tourBar.classList.add('hidden');
   stateStack.pop('tour', state);
-  dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
+  syncS0OverlayVisibility();
   syncLayoutClasses();
   snapCamForStation(state.station);
   renderStationTabs();
   renderStationControls();
   renderInspector();
+  renderStudyDrawer();
   refreshEngineLabels();
   updateTransportUI();
   updateTelemetry();
@@ -1322,12 +1411,13 @@ function closeQuiz(restore = true) {
   dom.quizBackdrop.classList.add('hidden');
   if (restore) {
     stateStack.pop('quiz', state);
-    dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
+    syncS0OverlayVisibility();
     syncLayoutClasses();
     snapCamForStation(state.station);
     renderStationTabs();
     renderStationControls();
     renderInspector();
+    renderStudyDrawer();
     refreshEngineLabels();
     updateTransportUI();
     updateTelemetry();
@@ -1411,10 +1501,13 @@ function renderQuiz() {
       state.learn.quizOpen = false;
       dom.quizBackdrop.classList.add('hidden');
       dom.btnReturnQuiz.classList.remove('hidden');
-      dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
+      syncS0OverlayVisibility();
+      syncCamHudUI();
+      snapCamForStation(state.station);
       renderStationTabs();
       renderStationControls();
       renderInspector();
+      renderStudyDrawer();
       refreshEngineLabels();
       updateTransportUI();
       updateTelemetry();
@@ -1586,6 +1679,8 @@ dom.btnReset.addEventListener('click', () => {
     b.classList.toggle('active', b.dataset.cam === 'iso');
   });
   syncLayoutClasses();
+  syncS0OverlayVisibility();
+  syncCamHudUI();
   snapCamForStation(keepStation);
   renderStationControls();
   renderInspector();
@@ -1613,6 +1708,12 @@ dom.btnTogBField.addEventListener('click', () => {
 });
 dom.btnTogHand.addEventListener('click', () => {
   state.pres.showHand = !state.pres.showHand;
+  if (state.station === 3) {
+    if (state.pres.showHand && state.pres.handMode === 'none') {
+      state.pres.handMode = 'left';
+    }
+    renderStationControls();
+  }
   updateTransportUI();
 });
 if (dom.btnTogEco) {
@@ -1744,7 +1845,8 @@ document.addEventListener('visibilitychange', () => {
 // =========================================================================
 if (state.pres.ecoMode) engine.setEcoMode(true);
 updateStaticCopy();
-dom.s0Overlay.classList.toggle('hidden', state.station !== 0);
+syncS0OverlayVisibility();
+syncCamHudUI();
 if (state.pres.theatreMode) toggleTheatre(true);
 if (state.learn.tourOpen) openTour();
 if (state.learn.quizOpen) openQuiz();
@@ -1757,11 +1859,11 @@ window.__sim = {
   getState: () => JSON.parse(JSON.stringify(state)),
   setStation,
   setLang: (lang) => { state.prefs.lang = lang === 'en' ? 'en' : 'zh'; saveLang(state.prefs.lang); updateStaticCopy(); },
-  setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); renderStationControls(); snapCamForStation(state.station); },
-  setViewMode: (vm) => { if (['exterior', 'cutaway', 'xray'].includes(vm)) { state.pres.viewMode = vm; renderStationControls(); } },
+  setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); syncS0OverlayVisibility(); renderStationControls(); snapCamForStation(state.station); },
+  setViewMode: (vm) => { if (['exterior', 'cutaway', 'xray'].includes(vm)) { state.pres.viewMode = vm; syncS0OverlayVisibility(); renderStationControls(); } },
   setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; if (b === 'practical') state.sci.softIronCore = true; renderStationControls(); renderStudyDrawer(); updateTelemetry(); } },
   setSimpleTurns: (n) => { state.sci.simpleTurns = Number(n) === 4 ? 4 : 1; renderStationControls(); updateTelemetry(); },
-  setHandMode: (m) => { if (['none', 'left', 'right', 'both'].includes(m)) { state.pres.handMode = m; if (m !== 'none') state.pres.showHand = true; renderStationControls(); updateTransportUI(); } },
+  setHandMode: (m) => { if (['none', 'left', 'right', 'both'].includes(m)) { state.pres.handMode = m; state.pres.showHand = m !== 'none'; renderStationControls(); updateTransportUI(); } },
   setShowEye: (v) => { state.pres.showEye = Boolean(v); renderStationControls(); },
   setAnimateCurrent: (v) => { state.pres.animateCurrent = Boolean(v); renderStationControls(); },
   setEcoMode: (v) => { state.pres.ecoMode = Boolean(v); engine.setEcoMode(state.pres.ecoMode); resizeAll(); updateTransportUI(); },

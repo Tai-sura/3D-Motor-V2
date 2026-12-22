@@ -299,7 +299,10 @@ export const PRESETS = [
       s.sci.machineBuild = 'simple';
       s.sci.motorRingType = 'slip';
       s.sci.softIronCore = false;
+      s.sci.magnetEnabled = true;
+      s.sci.circuitClosed = true;
       s.sci.thetaRad = (130 * Math.PI) / 180;
+      s.pres.paused = false;
       s.pres.viewMode = 'cutaway';
       s.pres.explode = 0;
       s.pres.showVectors = true;
@@ -315,6 +318,9 @@ export const PRESETS = [
       s.sci.machineBuild = 'practical';
       s.sci.motorRingType = 'commutator';
       s.sci.softIronCore = true;
+      s.sci.magnetEnabled = true;
+      s.sci.circuitClosed = true;
+      s.pres.paused = false;
       s.pres.viewMode = 'cutaway';
       s.pres.explode = 1.0;
       s.pres.showLabels = true;
@@ -333,6 +339,7 @@ export const PRESETS = [
       s.sci.genOmega = Math.PI * 2;
       s.sci.thetaRad = 0;
       s.sci.genLoadConnected = true;
+      s.pres.paused = false;
       s.pres.viewMode = 'cutaway';
       s.pres.explode = 0;
     },
@@ -349,6 +356,7 @@ export const PRESETS = [
       s.sci.softIronCore = false;
       s.sci.genOmega = Math.PI * 4;
       s.sci.genLoadConnected = true;
+      s.pres.paused = false;
       s.pres.viewMode = 'cutaway';
       s.pres.explode = 0;
     },
@@ -363,6 +371,7 @@ export const PRESETS = [
       s.sci.machineBuild = 'practical';
       s.sci.genRingType = 'slip';
       s.sci.genLoadConnected = true;
+      s.pres.paused = false;
       s.pres.showVectors = true;
       s.pres.viewMode = 'cutaway';
       s.pres.explode = 0.08;
@@ -480,7 +489,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: '簡易直流摩打若錯將「分瓣換向器」換成「雙滑環」，線圈會點樣？', opts: ['轉得更快', '持續反轉方向', '於 90° 位置來回震盪停止', '完全唔受力'], exp: '【1M】過了垂直位後線圈內電流冇反轉，力矩倒轉。【1A】在阻尼作用下於垂直平衡位來回震盪後停止。' },
     en: { q: 'Replacing a DC motor’s split-ring commutator with slip rings causes the coil to:', opts: ['Spin faster', 'Spin steadily backwards', 'Oscillate and stop near 90°', 'Feel zero force'], exp: '[1M] Coil current fails to reverse every half-turn so torque flips past 90°. [1A] Under damping, oscillates and stalls vertically.' },
     ans: 2,
-    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'slip'; s.sci.thetaRad = (125 * Math.PI) / 180; },
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'slip'; s.sci.thetaRad = (125 * Math.PI) / 180; s.pres.explode = 0; },
   },
   {
     id: 'q6',
@@ -488,7 +497,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: '在簡易直流摩打中，同時對調電池正負極及磁鐵 N/S 極，轉向會？', opts: ['保持不變', '立即反轉', '停頓', '減速一半'], exp: '【1M】由 F ∝ I × B，電流與磁場各反轉一次（負負得正）。【1A】淨轉向保持不變。' },
     en: { q: 'Reversing BOTH battery polarity and magnet N/S poles in a DC motor makes rotation:', opts: ['Unchanged', 'Reversed', 'Stopped', 'Halved in speed'], exp: '[1M] Force flips twice (F ∝ I × B). [1A] Rotation direction remains unchanged.' },
     ans: 0,
-    demo: (s) => { s.station = 3; s.sci.motorRingType = 'commutator'; s.sci.magnetEnabled = true; s.sci.circuitClosed = true; s.sci.batteryReversed = true; s.sci.polesSwapped = true; },
+    demo: (s) => { s.station = 3; s.sci.motorRingType = 'commutator'; s.sci.magnetEnabled = true; s.sci.circuitClosed = true; s.sci.batteryReversed = true; s.sci.polesSwapped = true; s.pres.explode = 0; },
   },
   {
     id: 'q7',
@@ -496,7 +505,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: '【實務工程】真實摩打採用弧形磁極靴，主要物理目的係？', opts: ['減低重量', '產生徑向磁場保持力矩較平穩', '消除所有電阻', '取代碳刷'], exp: '【1M】弧形磁極提供徑向磁場。【1A】線圈面與磁場維持平行（力臂保持最大），輸出較強且穩定的力矩。' },
     en: { q: '[Engineering] Curved pole shoes are used in real motors mainly to:', opts: ['Reduce mass', 'Create a radial B-field for steady torque', 'Remove wire resistance', 'Replace brushes'], exp: '[1M] Radial magnetic field keeps perpendicular force arm over a wider angle. [1A] Stronger, smoother torque.' },
     ans: 1,
-    demo: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.pres.viewMode = 'cutaway'; },
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; },
   },
   {
     id: 'q8',
@@ -504,7 +513,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: '裝有分瓣換向器的簡易單線圈摩打轉至垂直死點（θ = 90°）時，碳刷正位於？', opts: ['完全短路', '換向器絕緣縫（開路）', '磁極中心', '電源內部'], exp: '【1M】線圈面垂直磁場時力矩為零，同時碳刷經過絕緣縫。【1A】靠慣性越過 90° 完成換向。' },
     en: { q: 'At the vertical dead spot (θ = 90°) in a simple split-ring DC motor, the brushes sit at:', opts: ['Short circuit', 'Insulating gap (open circuit)', 'Pole center', 'Inside battery'], exp: '[1M] Torque is zero and brushes cross the mica/air insulating gap. [1A] Inertia carries it past 90°.' },
     ans: 1,
-    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'commutator'; s.sci.thetaRad = Math.PI / 2; s.pres.paused = true; },
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'commutator'; s.sci.thetaRad = Math.PI / 2; s.pres.paused = true; s.pres.explode = 0; },
   },
   {
     id: 'q9',
@@ -512,7 +521,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: 'A.C. 發電機線圈轉至「水平位置（平行磁場 B）」瞬間，下列何者正確？', opts: ['Φ 最大、|ε| 最大', 'Φ = 0、|ε| = 0', 'Φ = 0、|ε| 最大', 'Φ 最大、|ε| = 0'], exp: '【1M】由法拉第定律 ε = −N ΔΦ/Δt。【1A】水平時 Φ = 0，但線圈邊垂直切割磁力線，故變化率及 |ε| 最大。' },
     en: { q: 'When an AC generator coil is horizontal (parallel to B):', opts: ['Φ max, |ε| max', 'Φ = 0, |ε| = 0', 'Φ = 0, |ε| max', 'Φ max, |ε| = 0'], exp: '[1M] Faraday law ε = −N ΔΦ/Δt. [1A] Φ = 0 yet cutting rate is steepest so |ε| peaks.' },
     ans: 2,
-    demo: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.paused = true; },
+    demo: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.paused = true; s.pres.explode = 0; },
   },
   {
     id: 'q10',
@@ -520,7 +529,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: '將簡易發電機轉速 ω 加倍，輸出波形會如何改變？', opts: ['只將頻率加倍', '只將峰值電壓加倍', '頻率加倍且峰值電壓加倍', '均方根值不變'], exp: '【1M】f = ω/(2π) 且 ε₀ = NBAω。【1A】兩者皆正比於 ω，同時 ×2。' },
     en: { q: 'Doubling a generator’s angular speed ω changes its output by:', opts: ['2× frequency only', '2× peak e.m.f. only', '2× frequency AND 2× peak e.m.f.', 'No change to r.m.s.'], exp: '[1M] f = ω/(2π) and ε₀ = NBAω. [1A] Both double together.' },
     ans: 2,
-    demo: (s) => { s.station = 4; s.sci.genOmega = Math.PI * 4; s.pres.paused = false; },
+    demo: (s) => { s.station = 4; s.sci.genOmega = Math.PI * 4; s.pres.paused = false; s.pres.explode = 0; },
   },
   {
     id: 'q11',
@@ -528,7 +537,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: '判斷「發電機感生電流方向」與「摩打受力方向」分別用邊隻手？', opts: ['兩者左手', '發電機右手 · 摩打左手', '發電機左手 · 摩打右手', '兩者右手握拳'], exp: '【1M】摩打用左手（輸入電出機械力）。【1A】發電機用弗萊明右手（輸入運動出感生電流）。' },
     en: { q: 'Which Fleming rules apply to generator induced current vs motor force?', opts: ['Both left', 'Gen: Right · Motor: Left', 'Gen: Left · Motor: Right', 'Both Right Grip'], exp: '[1M] Motor uses Left-Hand Rule. [1A] Generator uses Right-Hand Rule.' },
     ans: 1,
-    demo: (s) => { s.station = 4; s.pres.showHand = true; s.pres.showVectors = true; },
+    demo: (s) => { s.station = 4; s.pres.showHand = true; s.pres.showVectors = true; s.pres.explode = 0; },
   },
   {
     id: 'q12',
@@ -536,7 +545,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: '正弦交流電峰值 V₀ = 10.0 V，其均方根電壓 V_rms 為？（3 sf）', opts: ['5.00 V', '7.07 V', '14.1 V', '6.37 V'], exp: '【1M】正弦波專用 V_rms = V₀ / √2。【1A】10.0 / √2 = 7.07 V。' },
     en: { q: 'A sinusoidal AC source has peak V₀ = 10.0 V. What is V_rms (3 sf)?', opts: ['5.00 V', '7.07 V', '14.1 V', '6.37 V'], exp: '[1M] Sinusoidal V_rms = V₀ / √2. [1A] 10.0 / √2 = 7.07 V.' },
     ans: 1,
-    demo: (s) => { s.station = 4; s.sci.genRingType = 'slip'; s.sci.machineBuild = 'simple'; },
+    demo: (s) => { s.station = 4; s.sci.genRingType = 'slip'; s.sci.machineBuild = 'simple'; s.pres.explode = 0; },
   },
   {
     id: 'q13',
@@ -544,7 +553,7 @@ export const QUIZ_QUESTIONS = [
     zh: { q: '發電機原本開路空轉，突然接通低電阻燈泡後，搖動曲柄為何即時變吃力？', opts: ['碳刷變熱膨脹', '感生電流產生楞次阻力矩抗拒轉動', '磁鐵磁力增強', '地心吸力增加'], exp: '【1M】由楞次定律，感生電流方向必阻礙造成它的相對運動。【1A】需輸入額外機械功轉化為電能。' },
     en: { q: 'Why does cranking a generator suddenly feel harder when a bulb is switched on?', opts: ['Brush thermal expansion', 'Induced current creates opposing Lenz torque', 'Magnet gets stronger', 'More gravity'], exp: '[1M] Lenz’s law: induced current opposes the motion creating it. [1A] Mechanical work supplies electrical energy.' },
     ans: 1,
-    demo: (s) => { s.station = 4; s.sci.genLoadConnected = true; s.pres.showVectors = true; },
+    demo: (s) => { s.station = 4; s.sci.genLoadConnected = true; s.pres.showVectors = true; s.pres.explode = 0; },
   },
   {
     id: 'q14',
