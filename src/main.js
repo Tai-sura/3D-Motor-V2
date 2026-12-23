@@ -8,6 +8,7 @@ import {
   computeCircularCoilCenterB,
   computeSolenoidB,
   computeWireForce,
+  computeCatapultNull,
   computeParallelWires,
   computeChargeForce,
   computeMotorState,
@@ -16,6 +17,7 @@ import {
   computeEddyComparison,
   computeTransformer,
   computeGridTransmission,
+  checkNumericAnswer,
   formatSigFigs,
   formatAutoPrefix,
 } from './emPhysics.js';
@@ -70,6 +72,16 @@ function getMachineCamForExplode(camName, explodeT) {
   };
 }
 
+function getAllowedCamPresets(station = state.station, s1Mode = state.sci.s1Mode) {
+  if (station === 1 && s1Mode === 'wire') {
+    return ['iso', 'front', 'paper-front', 'paper-back'];
+  }
+  if (station === 0 || station === 3 || station === 4) {
+    return ['iso', 'front', 'comm', 'back'];
+  }
+  return ['iso', 'front'];
+}
+
 function getCameraForStation(station, camName = 'iso', explodeT = 0) {
   const ex = Math.max(0, Math.min(1, Number(explodeT) || 0));
   const lerpArr = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -81,26 +93,37 @@ function getCameraForStation(station, camName = 'iso', explodeT = 0) {
       return {
         pos: lerpArr(hero.pos, CAM_EXPLODED.iso.pos, e),
         target: lerpArr(hero.target, CAM_EXPLODED.iso.target, e),
+        up: [0, 1, 0],
       };
     }
-    return getMachineCamForExplode(camName, ex);
+    return { ...getMachineCamForExplode(camName, ex), up: [0, 1, 0] };
   }
   if (station === 3 || station === 4) {
-    return getMachineCamForExplode(camName, ex);
+    return { ...getMachineCamForExplode(camName, ex), up: [0, 1, 0] };
   }
   if (station === 5) {
     if (camName === 'front') {
-      return { pos: [0, 0.35, 4.8 + ex * 1.4], target: [0, 0, 0] };
+      return { pos: [0, 0.35, 4.8 + ex * 1.4], target: [0, 0, 0], up: [0, 1, 0] };
     }
     return {
       pos: lerpArr(CAM_PRESETS.s5.pos, [4.2, 2.35, 5.7], ex),
       target: [0, 0, 0],
+      up: [0, 1, 0],
     };
   }
-  if (camName === 'front') {
-    return { pos: [0, 0.35, 4.4], target: [0, 0, 0] };
+  if (station === 1 && state.sci.s1Mode === 'wire') {
+    if (camName === 'paper-front') {
+      return { pos: [0, 4.05, 0.001], target: [0, 0, 0], up: [0, 0, -1] };
+    }
+    if (camName === 'paper-back') {
+      return { pos: [0, -4.05, 0.001], target: [0, 0, 0], up: [0, 0, -1] };
+    }
   }
-  return station === 1 ? CAM_PRESETS.s1 : CAM_PRESETS.s2;
+  if (camName === 'front') {
+    return { pos: [0, 0.35, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
+  }
+  const base = station === 1 ? CAM_PRESETS.s1 : CAM_PRESETS.s2;
+  return { pos: base.pos, target: base.target, up: [0, 1, 0] };
 }
 
 const TOUR_CHAPTER_DURATION_MS = 9000;
@@ -198,6 +221,9 @@ const dom = {
   btnQuizRetryWrong: $('btnQuizRetryWrong'),
   btnReturnQuiz: $('btnReturnQuiz'),
   returnQuizText: $('returnQuizText'),
+  paperBackBanner: $('paperBackBanner'),
+  btnQuizReveal3D: $('btnQuizReveal3D'),
+  quizReveal3DText: $('quizReveal3DText'),
 };
 
 const engine = new EmSceneEngine(dom.glCanvas, dom.labelsOverlay, {
@@ -212,6 +238,16 @@ const engine = new EmSceneEngine(dom.glCanvas, dom.labelsOverlay, {
     }
   },
 });
+
+engine.onS1ProbeDrag = (rM, phiRad) => {
+  state.sci.s1Radius = rM;
+  state.sci.s1ProbePhi = phiRad;
+  const sl = document.getElementById('ctrlS1Radius');
+  const vl = document.getElementById('ctrlS1RadiusVal');
+  if (sl && document.activeElement !== sl) sl.value = String(rM);
+  if (vl) vl.textContent = `${formatSigFigs(rM * 100, 3)} cm`;
+  updateTelemetry();
+};
 
 // Helper: copy shortcut
 const t = (key) => (UI_COPY[state.prefs.lang] || UI_COPY.zh)[key] || key;
@@ -272,6 +308,8 @@ function updateStaticCopy() {
   refreshEngineLabels();
   updateTransportUI();
   updateTourUI();
+  syncPaperBackState();
+  syncQuizRevealUI();
   if (state.learn.quizOpen) renderQuiz();
   updateTelemetry();
 }
@@ -475,17 +513,29 @@ function syncS0OverlayVisibility() {
   );
 }
 
+function syncPaperBackState() {
+  const isBack =
+    state.station === 1 &&
+    state.sci.s1Mode === 'wire' &&
+    state.pres.camPreset === 'paper-back';
+  state.pres.viewingBack = isBack;
+  if (dom.paperBackBanner) {
+    dom.paperBackBanner.textContent = t('paperBackWarn');
+    dom.paperBackBanner.classList.toggle('hidden', !isBack);
+  }
+}
+
 function syncCamHudUI() {
-  const isMachine = state.station === 0 || state.station === 3 || state.station === 4;
-  if (!isMachine && (state.pres.camPreset === 'comm' || state.pres.camPreset === 'back')) {
+  const allowed = getAllowedCamPresets();
+  if (!allowed.includes(state.pres.camPreset)) {
     state.pres.camPreset = 'iso';
   }
   document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
     const cam = b.dataset.cam;
-    const allowed = isMachine || cam === 'iso' || cam === 'front';
-    b.classList.toggle('hidden', !allowed);
+    b.classList.toggle('hidden', !allowed.includes(cam));
     b.classList.toggle('active', cam === state.pres.camPreset);
   });
+  syncPaperBackState();
 }
 
 function renderStationControls() {
@@ -522,7 +572,7 @@ function renderStationControls() {
           state.pres.explode = v;
           syncS0OverlayVisibility();
           const cam = getCameraForStation(0, state.pres.camPreset, v);
-          engine.flyTo(cam.pos, cam.target, 220);
+          engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
         }
       )
     );
@@ -550,7 +600,17 @@ function renderStationControls() {
           { value: 'solenoid', label: zh ? '螺線管' : 'Solenoid' },
         ],
         s.s1Mode,
-        (v) => { s.s1Mode = v; renderStationControls(); updateTelemetry(); }
+        (v) => {
+          const prevCam = state.pres.camPreset;
+          s.s1Mode = v;
+          syncCamHudUI();
+          if (v !== 'wire' && (prevCam === 'paper-front' || prevCam === 'paper-back')) {
+            const cam = getCameraForStation(1, state.pres.camPreset, 0);
+            engine.flyTo(cam.pos, cam.target, 500, cam.up || [0, 1, 0]);
+          }
+          renderStationControls();
+          updateTelemetry();
+        }
       )
     );
     grp.appendChild(
@@ -561,19 +621,75 @@ function renderStationControls() {
       )
     );
     if (s.s1Mode === 'wire') {
-      grp.appendChild(
-        mkSlider(
-          zh ? '量度距離 r' : 'Distance r',
-          { min: 0.01, max: 0.12, step: 0.005, value: s.s1Radius, format: (v) => `${formatSigFigs(v * 100, 3)} cm` },
-          (v) => { s.s1Radius = v; updateTelemetry(); }
+      const quickRow = document.createElement('div');
+      quickRow.className = 'quick-row';
+      const mkQuickBtn = (label, onClick) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'seg-btn';
+        b.textContent = label;
+        b.addEventListener('click', onClick);
+        return b;
+      };
+      quickRow.append(
+        mkQuickBtn(t('btnReverseI'), () => {
+          s.s1Current = Math.abs(s.s1Current) < 1e-6 ? 4.0 : -s.s1Current;
+          renderStationControls();
+          updateTelemetry();
+        }),
+        mkQuickBtn(t('btnI2'), () => {
+          const next = Math.abs(s.s1Current) < 1e-6 ? 2.0 : s.s1Current * 2;
+          s.s1Current = Math.max(-8, Math.min(8, Number(next.toFixed(2))));
+          renderStationControls();
+          updateTelemetry();
+        }),
+        mkQuickBtn(t('btnR2'), () => {
+          s.s1Radius = Math.max(0.01, Math.min(0.12, Number((s.s1Radius * 2).toFixed(4))));
+          renderStationControls();
+          updateTelemetry();
+        })
+      );
+      grp.appendChild(quickRow);
+
+      const rWrap = mkSlider(
+        zh ? '量度距離 r' : 'Distance r',
+        { min: 0.01, max: 0.12, step: 0.005, value: s.s1Radius, format: (v) => `${formatSigFigs(v * 100, 3)} cm` },
+        (v) => { s.s1Radius = v; updateTelemetry(); }
+      );
+      const rInp = rWrap.querySelector('input');
+      const rVal = rWrap.querySelector('.ctrl-val');
+      if (rInp) rInp.id = 'ctrlS1Radius';
+      if (rVal) rVal.id = 'ctrlS1RadiusVal';
+      grp.appendChild(rWrap);
+
+      const tg = document.createElement('div');
+      tg.className = 'toggle-grid';
+      tg.appendChild(
+        mkSwitch(
+          t('btnFollowB'),
+          Boolean(p.s1HandFollowB),
+          (v) => { p.s1HandFollowB = v; renderStationControls(); }
         )
       );
+      grp.appendChild(tg);
+
+      const subCard = document.createElement('div');
+      subCard.id = 's1FormulaSub';
+      subCard.className = 'formula-sub-card';
+      grp.appendChild(subCard);
     } else if (s.s1Mode === 'solenoid') {
       grp.appendChild(
         mkSlider(
-          zh ? '總匝數 N (L = 20.0 cm)' : 'Turns N (L = 20.0 cm)',
+          zh ? '總匝數 N' : 'Total Turns N',
           { min: 40, max: 400, step: 20, value: s.s1Turns, format: (v) => `${v}` },
           (v) => { s.s1Turns = v; updateTelemetry(); }
+        )
+      );
+      grp.appendChild(
+        mkSlider(
+          t('solLengthLabel'),
+          { min: 0.08, max: 0.4, step: 0.01, value: Math.max(0.08, Math.min(0.4, Number(s.s1SolLength) || 0.2)), format: (v) => `${formatSigFigs(v * 100, 3)} cm` },
+          (v) => { s.s1SolLength = v; updateTelemetry(); }
         )
       );
       const tg = document.createElement('div');
@@ -585,7 +701,22 @@ function renderStationControls() {
           (v) => { s.s1SoftIron = v; renderStationControls(); updateTelemetry(); }
         )
       );
+      const revBtn = document.createElement('button');
+      revBtn.type = 'button';
+      revBtn.className = 'ctrl-switch';
+      revBtn.textContent = t('btnReverseI');
+      revBtn.addEventListener('click', () => {
+        s.s1Current = Math.abs(s.s1Current) < 1e-6 ? 4.0 : -s.s1Current;
+        renderStationControls();
+        updateTelemetry();
+      });
+      tg.appendChild(revBtn);
       grp.appendChild(tg);
+
+      const subCard = document.createElement('div');
+      subCard.id = 's1FormulaSub';
+      subCard.className = 'formula-sub-card';
+      grp.appendChild(subCard);
     }
   } else if (state.station === 2) {
     grp.appendChild(
@@ -667,6 +798,18 @@ function renderStationControls() {
           (v) => { s.s2AngleDeg = v; updateTelemetry(); }
         )
       );
+      if (s.s2Mode === 'wire') {
+        const tg = document.createElement('div');
+        tg.className = 'toggle-grid';
+        tg.appendChild(
+          mkSwitch(
+            t('catapultToggle'),
+            Boolean(s.s2ShowCatapult),
+            (v) => { s.s2ShowCatapult = v; renderStationControls(); updateTelemetry(); }
+          )
+        );
+        grp.appendChild(tg);
+      }
     }
   } else if (state.station === 3 || state.station === 4) {
     const isGen = state.station === 4;
@@ -691,7 +834,7 @@ function renderStationControls() {
         (v) => {
           p.explode = v;
           const cam = getMachineCamForExplode(p.camPreset, v);
-          engine.flyTo(cam.pos, cam.target, 220);
+          engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
         }
       )
     );
@@ -896,7 +1039,7 @@ function renderStationControls() {
         (v) => {
           p.explode = v;
           const cam = getCameraForStation(5, p.camPreset, v);
-          engine.flyTo(cam.pos, cam.target, 220);
+          engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
         }
       )
     );
@@ -964,7 +1107,8 @@ function getPhysicsSnapshot() {
   if (state.station === 1) {
     if (s.s1Mode === 'wire') return computeStraightWireB({ I: s.s1Current, r: s.s1Radius });
     if (s.s1Mode === 'coil') return computeCircularCoilCenterB({ I: s.s1Current, R: 0.06, N: 10 });
-    return computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: 0.2, softIronCore: s.s1SoftIron });
+    const solLen = Math.max(0.08, Math.min(0.4, Number(s.s1SolLength) || 0.2));
+    return computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: solLen, softIronCore: s.s1SoftIron });
   }
   if (state.station === 2) {
     if (s.s2Mode === 'wire') return computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg });
@@ -1013,6 +1157,7 @@ function getPhysicsSnapshot() {
 function updateTelemetry() {
   const zh = isZh();
   const s = state.sci;
+  const mask = state.pres.quizHideMask || {};
   const snap = getPhysicsSnapshot();
 
   dom.telemetryTag.className = `badge ${state.station === 3 && s.backEmfEnabled ? 'badge-ext' : 'badge-core'}`;
@@ -1020,73 +1165,138 @@ function updateTelemetry() {
 
   if (state.station === 1) {
     if (s.s1Mode === 'wire') {
+      const bStr = mask.B ? '???' : formatAutoPrefix(snap.B, 'T');
+      const obsDir = state.pres.viewingBack
+        ? snap.direction === 'ccw'
+          ? 'cw'
+          : snap.direction === 'cw'
+            ? 'ccw'
+            : 'none'
+        : snap.direction;
+      const dirStr = mask.B
+        ? '???'
+        : obsDir === 'ccw'
+          ? (state.pres.viewingBack ? (zh ? '紙背 CCW (⊙)' : 'Back CCW (⊙)') : 'CCW (⊙)')
+          : obsDir === 'cw'
+            ? (state.pres.viewingBack ? (zh ? '紙背 CW (⊗)' : 'Back CW (⊗)') : 'CW (⊗)')
+            : '0';
       setMetrics(
         [
-          { k: 'B(r)', v: formatAutoPrefix(snap.B, 'T'), cls: 'is-cyan' },
-          { k: zh ? '方向' : 'Direction', v: snap.direction === 'ccw' ? 'CCW (⊙)' : snap.direction === 'cw' ? 'CW (⊗)' : '0', cls: 'is-gold' },
+          { k: 'B(r)', v: bStr, cls: 'is-cyan' },
+          { k: zh ? '方向' : 'Direction', v: dirStr, cls: 'is-gold' },
           { k: 'I', v: `${formatSigFigs(s.s1Current, 3)} A` },
           { k: 'r', v: `${formatSigFigs(s.s1Radius * 100, 3)} cm` },
         ],
-        `S1 · B = ${formatAutoPrefix(snap.B, 'T')}`
+        `S1 · B = ${bStr}`
       );
+      const subEl = document.getElementById('s1FormulaSub');
+      if (subEl) {
+        const absI = formatSigFigs(Math.abs(s.s1Current), 3);
+        const rM = formatSigFigs(s.s1Radius, 3);
+        subEl.innerHTML =
+          `<div><strong>B = μ₀I / (2πr)</strong></div>` +
+          `<div>= (4π×10⁻⁷ × ${absI}) / (2π × ${rM} m)</div>` +
+          `<div>= <span style="color:var(--cyan)">${bStr}</span></div>`;
+      }
     } else if (s.s1Mode === 'coil') {
+      const bStr = mask.B ? '???' : formatAutoPrefix(snap.B, 'T');
+      const poleStr = mask.B ? '???' : snap.polarity === 'north_front' ? 'N' : snap.polarity === 'south_front' ? 'S' : '—';
       setMetrics(
         [
-          { k: zh ? '圓心 B' : 'Center B', v: formatAutoPrefix(snap.B, 'T'), cls: 'is-cyan' },
-          { k: zh ? '前端磁極' : 'Front Pole', v: snap.polarity === 'north_front' ? 'N' : snap.polarity === 'south_front' ? 'S' : '—', cls: 'is-gold' },
+          { k: zh ? '圓心 B' : 'Center B', v: bStr, cls: 'is-cyan' },
+          { k: zh ? '前端磁極' : 'Front Pole', v: poleStr, cls: 'is-gold' },
           { k: 'I', v: `${formatSigFigs(s.s1Current, 3)} A` },
           { k: 'N', v: '10' },
         ],
-        `S1 · B = ${formatAutoPrefix(snap.B, 'T')}`
+        `S1 · B = ${bStr}`
       );
     } else {
+      const solLen = Math.max(0.08, Math.min(0.4, Number(s.s1SolLength) || 0.2));
+      const bCen = mask.B ? '???' : formatAutoPrefix(snap.B_center, 'T');
+      const bEnd = mask.B ? '???' : formatAutoPrefix(snap.B_end, 'T');
+      const poleStr = mask.B ? '???' : snap.polarity === 'north_right' ? 'N' : snap.polarity === 'north_left' ? 'S' : '—';
       setMetrics(
         [
-          { k: zh ? '管內中心 B' : 'Center B', v: formatAutoPrefix(snap.B_center, 'T'), cls: 'is-cyan' },
-          { k: zh ? '管口 B/2' : 'End B/2', v: formatAutoPrefix(snap.B_end, 'T') },
+          { k: zh ? '管內中心 B' : 'Center B', v: bCen, cls: 'is-cyan' },
+          { k: zh ? '管口 B/2' : 'End B/2', v: bEnd },
           { k: zh ? '相對磁導 μᵣ' : 'Core μᵣ', v: `${snap.muR}×`, cls: 'is-gold' },
-          { k: zh ? '磁極 (右端)' : 'Right Pole', v: snap.polarity === 'north_right' ? 'N' : snap.polarity === 'north_left' ? 'S' : '—' },
+          { k: zh ? '磁極 (右端)' : 'Right Pole', v: poleStr },
         ],
-        `S1 · B = ${formatAutoPrefix(snap.B_center, 'T')} · ${s.s1SoftIron ? 'μᵣ=200' : 'Air'}`,
+        `S1 · B = ${bCen} · ${s.s1SoftIron ? 'μᵣ=200' : 'Air'}`,
         s.s1SoftIron ? (zh ? '模型假設：μᵣ = 200 為非飽和軟鐵芯教學示意倍數。' : 'Assumption: μᵣ = 200 is illustrative only.') : ''
       );
+      const subEl = document.getElementById('s1FormulaSub');
+      if (subEl) {
+        const nTurnM = formatSigFigs(s.s1Turns / solLen, 3);
+        const absI = formatSigFigs(Math.abs(s.s1Current), 3);
+        const lM = formatSigFigs(solLen, 3);
+        const muPref = s.s1SoftIron ? 'μᵣ' : '';
+        const muFactor = s.s1SoftIron ? `${snap.muR} × ` : '';
+        subEl.innerHTML =
+          `<div><strong>n = N / ℓ</strong> = ${s.s1Turns} / ${lM} m = ${nTurnM} m⁻¹</div>` +
+          `<div><strong>B = ${muPref}μ₀NI / ℓ</strong> = ${muFactor}4π×10⁻⁷ × ${nTurnM} × ${absI}</div>` +
+          `<div>= <span style="color:var(--cyan)">${bCen}</span>${mask.B ? '' : ` · B/2 = ${bEnd}`}</div>`;
+      }
     }
     return;
   }
 
   if (state.station === 2) {
     if (s.s2Mode === 'wire') {
+      const fStr = mask.F ? '???' : formatAutoPrefix(snap.F, 'N');
+      const nInfo = computeCatapultNull({ B_ext: s.fieldB, I: s.s2Current, angleDeg: s.s2AngleDeg });
+      let banner = '';
+      let bCls = '';
+      if (snap.isParallel) {
+        banner = zh ? '導線平行磁場線：sin 0° = 0 ⇒ 零磁力。' : 'Parallel to B: sin 0° = 0 ⇒ F = 0 N.';
+        bCls = 'status-off';
+      } else if (s.s2ShowCatapult && nInfo.hasNull && !mask.B && !mask.F) {
+        const r0 = formatAutoPrefix(nInfo.rNullSI, 'm');
+        banner = zh
+          ? `彈弓場：r₀ = ${r0}（${nInfo.denseSide === 'below' ? '下密上疏 ⇒ 受力向上' : '上密下疏 ⇒ 受力向下'}）`
+          : `Catapult: r₀ = ${r0} (${nInfo.denseSide === 'below' ? 'dense below → force up' : 'dense above → force down'})`;
+        bCls = 'status-ok';
+      }
       setMetrics(
         [
-          { k: 'F = BIl sin θ', v: formatAutoPrefix(snap.F, 'N'), cls: 'is-violet' },
+          { k: 'F = BIl sin θ', v: fStr, cls: 'is-violet' },
           { k: 'sin θ', v: formatSigFigs(snap.sinTheta, 3) },
           { k: 'B', v: `${formatSigFigs(s.fieldB, 3)} T`, cls: 'is-cyan' },
           { k: 'θ', v: `${s.s2AngleDeg}°` },
         ],
-        `S2 · F = ${formatAutoPrefix(snap.F, 'N')}`,
-        snap.isParallel ? (zh ? '導線平行磁場線：sin 0° = 0 ⇒ 零磁力。' : 'Parallel to B: sin 0° = 0 ⇒ F = 0 N.') : '',
-        snap.isParallel ? 'status-off' : ''
+        `S2 · F = ${fStr}`,
+        banner,
+        bCls
       );
     } else if (s.s2Mode === 'parallel') {
-      const label = snap.interaction === 'attract' ? (zh ? '互相吸引' : 'Attract') : snap.interaction === 'repel' ? (zh ? '互相排斥' : 'Repel') : 'F = 0';
+      const fStr = mask.F ? '???' : formatAutoPrefix(snap.F, 'N');
+      const fpmStr = mask.F ? '???' : `${formatAutoPrefix(snap.forcePerMeter, 'N')} m⁻¹`;
+      const label = mask.F
+        ? '???'
+        : snap.interaction === 'attract'
+          ? (zh ? '互相吸引' : 'Attract')
+          : snap.interaction === 'repel'
+            ? (zh ? '互相排斥' : 'Repel')
+            : 'F = 0';
       setMetrics(
         [
-          { k: 'F (L=0.5 m)', v: formatAutoPrefix(snap.F, 'N'), cls: 'is-violet' },
-          { k: 'F / L', v: `${formatAutoPrefix(snap.forcePerMeter, 'N')} m⁻¹` },
+          { k: 'F (L=0.5 m)', v: fStr, cls: 'is-violet' },
+          { k: 'F / L', v: fpmStr },
           { k: 'B₁ at 2', v: formatAutoPrefix(snap.B1at2, 'T'), cls: 'is-cyan' },
           { k: zh ? '作用' : 'Action', v: label, cls: 'is-gold' },
         ],
-        `S2 · ${label} · ${formatAutoPrefix(snap.F, 'N')}`
+        `S2 · ${label} · ${fStr}`
       );
     } else {
+      const fStr = mask.F ? '???' : formatAutoPrefix(snap.F, 'N');
       setMetrics(
         [
-          { k: 'F = BQv sin θ', v: formatAutoPrefix(snap.F, 'N'), cls: 'is-violet' },
+          { k: 'F = BQv sin θ', v: fStr, cls: 'is-violet' },
           { k: zh ? '軌道半徑 r' : 'Orbit r', v: Number.isFinite(snap.radius) ? formatAutoPrefix(snap.radius, 'm') : '∞', cls: 'is-green' },
           { k: 'v', v: '2.00 × 10^6 m s⁻¹' },
           { k: 'θ', v: `${s.s2AngleDeg}°` },
         ],
-        `S2 · e⁻ · F = ${formatAutoPrefix(snap.F, 'N')}`
+        `S2 · e⁻ · F = ${fStr}`
       );
     }
     return;
@@ -1111,17 +1321,18 @@ function updateTelemetry() {
   if (state.station === 4) {
     const deg = Math.round(snap.thetaDeg);
     syncAngleSliderUI(deg);
-    const rmsText = snap.emfRms !== null ? `${formatSigFigs(snap.emfRms, 3)} V` : zh ? 'N/A（非正弦）' : 'N/A (non-sine)';
+    const epsStr = mask.I ? '???' : `${formatSigFigs(snap.emfOut, 3)} V`;
+    const rmsText = mask.I ? '???' : snap.emfRms !== null ? `${formatSigFigs(snap.emfRms, 3)} V` : zh ? 'N/A（非正弦）' : 'N/A (non-sine)';
     setMetrics(
       [
         { k: 'θ', v: `${deg}°`, cls: 'is-gold' },
         { k: 'Φ = BA sin θ', v: formatAutoPrefix(snap.flux, 'Wb'), cls: 'is-cyan' },
-        { k: zh ? '輸出 ε_out' : 'Output ε_out', v: `${formatSigFigs(snap.emfOut, 3)} V`, cls: 'is-gold' },
-        { k: 'V_rms', v: rmsText, cls: snap.emfRms !== null ? 'is-green' : '' },
+        { k: zh ? '輸出 ε_out' : 'Output ε_out', v: epsStr, cls: 'is-gold' },
+        { k: 'V_rms', v: rmsText, cls: snap.emfRms !== null && !mask.I ? 'is-green' : '' },
         { k: 'f', v: `${formatSigFigs(snap.freqHz, 3)} Hz` },
         { k: zh ? '楞次阻力矩' : 'Lenz τ', v: `${formatSigFigs(snap.lenzTorque * 1e3, 3)} mN m`, cls: 'is-violet' },
       ],
-      `S4 · ${s.genRingType === 'slip' ? 'A.C.' : 'D.C.'} · θ=${deg}° · ε=${formatSigFigs(snap.emfOut, 3)} V`,
+      `S4 · ${s.genRingType === 'slip' ? 'A.C.' : 'D.C.'} · θ=${deg}° · ε=${epsStr}`,
       s.genLoadConnected
         ? (zh ? '負載燈泡已接通：產生感生電流及反向楞次阻力矩。' : 'Bulb load connected: Lenz braking torque opposes rotation.')
         : (zh ? '開路空轉：ε 存在但 I_ind = 0、阻力矩 = 0。' : 'Open circuit: ε exists, I_ind = 0, zero Lenz drag.'),
@@ -1151,38 +1362,44 @@ function updateTelemetry() {
   let bannerText = '';
   let bannerCls = '';
   if (state.station !== 0) {
-    switch (snap.modeNote) {
-      case 'switch_open':
-        bannerText = t('statusSwitchOpen'); bannerCls = 'status-off'; break;
-      case 'no_field':
-        bannerText = t('statusNoB'); bannerCls = 'status-off'; break;
-      case 'direct_twisted':
-        bannerText = t('statusDirectTwisted'); bannerCls = 'status-err'; break;
-      case 'direct_brake':
-        bannerText = t('statusDirectBrake'); bannerCls = 'status-err'; break;
-      case 'direct_oscillating':
-        bannerText = t('statusDirectOsc'); bannerCls = 'status-err'; break;
-      case 'torque_reversed':
-        bannerText = t('statusSlipRev'); bannerCls = 'status-err'; break;
-      case 'oscillating':
-        bannerText = t('statusSlipOsc'); bannerCls = 'status-err'; break;
-      case 'in_gap':
-        bannerText = gapKickActive ? t('statusGapKick') : t('statusGap'); bannerCls = 'status-gap'; break;
-      case 'dead_spot':
-        bannerText = t('statusDeadSpot'); bannerCls = 'status-gap'; break;
-      case 'commutated':
-        bannerText = t('statusCommutated'); bannerCls = 'status-swap'; break;
-      default:
-        bannerText = state.pres.paused
-          ? (expectedCW ? t('statusPauseCW') : t('statusPauseCCW'))
-          : (expectedCW ? t('statusRunCW') : t('statusRunCCW'));
-        bannerCls = 'status-ok';
+    if (mask.F) {
+      bannerText = '???';
+      bannerCls = 'status-off';
+    } else {
+      switch (snap.modeNote) {
+        case 'switch_open':
+          bannerText = t('statusSwitchOpen'); bannerCls = 'status-off'; break;
+        case 'no_field':
+          bannerText = t('statusNoB'); bannerCls = 'status-off'; break;
+        case 'direct_twisted':
+          bannerText = t('statusDirectTwisted'); bannerCls = 'status-err'; break;
+        case 'direct_brake':
+          bannerText = t('statusDirectBrake'); bannerCls = 'status-err'; break;
+        case 'direct_oscillating':
+          bannerText = t('statusDirectOsc'); bannerCls = 'status-err'; break;
+        case 'torque_reversed':
+          bannerText = t('statusSlipRev'); bannerCls = 'status-err'; break;
+        case 'oscillating':
+          bannerText = t('statusSlipOsc'); bannerCls = 'status-err'; break;
+        case 'in_gap':
+          bannerText = gapKickActive ? t('statusGapKick') : t('statusGap'); bannerCls = 'status-gap'; break;
+        case 'dead_spot':
+          bannerText = t('statusDeadSpot'); bannerCls = 'status-gap'; break;
+        case 'commutated':
+          bannerText = t('statusCommutated'); bannerCls = 'status-swap'; break;
+        default:
+          bannerText = state.pres.paused
+            ? (expectedCW ? t('statusPauseCW') : t('statusPauseCCW'))
+            : (expectedCW ? t('statusRunCW') : t('statusRunCCW'));
+          bannerCls = 'status-ok';
+      }
     }
   }
+  const tauStr = mask.F ? '???' : `${formatSigFigs(snap.torque_mNm, 3)} mN m`;
   const cells = [
     { k: 'θ', v: `${deg}°`, cls: 'is-gold' },
-    { k: 'τ', v: `${formatSigFigs(snap.torque_mNm, 3)} mN m`, cls: 'is-violet' },
-    { k: zh ? 'A 邊電流 iA' : 'Side A iA', v: snap.iA > 0 ? '⊙ (+Z)' : snap.iA < 0 ? '⊗ (−Z)' : '0', cls: 'is-gold' },
+    { k: 'τ', v: tauStr, cls: 'is-violet' },
+    { k: zh ? 'A 邊電流 iA' : 'Side A iA', v: mask.I ? '???' : snap.iA > 0 ? '⊙ (+Z)' : snap.iA < 0 ? '⊗ (−Z)' : '0', cls: 'is-gold' },
     { k: 'I_eff', v: `${formatSigFigs(snap.I_eff, 3)} A` },
     { k: 'B_eff', v: `${formatSigFigs(snap.B_eff, 3)} T`, cls: 'is-cyan' },
     {
@@ -1208,7 +1425,7 @@ function updateTelemetry() {
   ];
   setMetrics(
     cells,
-    `${state.station === 0 ? 'S0' : 'S3'} · θ=${deg}° · τ=${formatSigFigs(snap.torque_mNm, 3)} mN m`,
+    `${state.station === 0 ? 'S0' : 'S3'} · θ=${deg}° · τ=${tauStr}`,
     bannerText,
     bannerCls
   );
@@ -1217,16 +1434,42 @@ function updateTelemetry() {
 // =========================================================================
 // NAVIGATION, VIEW, TOUR & QUIZ
 // =========================================================================
+function isQuestionAnswered(q) {
+  if (q.kind === 'numeric') return Boolean(state.learn.quizResults && state.learn.quizResults[q.id]);
+  return state.learn.quizAnswers[q.id] !== undefined;
+}
+
+function isQuestionCorrect(q) {
+  if (q.kind === 'numeric') {
+    const r = state.learn.quizResults && state.learn.quizResults[q.id];
+    return Boolean(r && r.ok);
+  }
+  return state.learn.quizAnswers[q.id] === q.ans;
+}
+
+function syncQuizRevealUI() {
+  if (!dom.btnQuizReveal3D) return;
+  if (dom.quizReveal3DText) dom.quizReveal3DText.textContent = t('quizReveal3D');
+  const show = quizDemoActive && state.pres.quizHideMask !== null;
+  dom.btnQuizReveal3D.classList.toggle('hidden', !show);
+}
+
+function clearQuizMask() {
+  state.pres.quizHideMask = null;
+  syncQuizRevealUI();
+}
+
 function setStation(id) {
   const next = Math.max(0, Math.min(5, Math.round(Number(id) || 0)));
   state.station = next;
   state.learn.activePreset = null;
+  clearQuizMask();
   if (next === 3 || next === 4) {
     state.pres.camPreset = 'iso';
   }
   syncCamHudUI();
   const cam = getCameraForStation(next, state.pres.camPreset, state.pres.explode);
-  engine.flyTo(cam.pos, cam.target);
+  engine.flyTo(cam.pos, cam.target, 680, cam.up || [0, 1, 0]);
   syncS0OverlayVisibility();
   renderStationTabs();
   renderPresetButtons();
@@ -1238,18 +1481,18 @@ function setStation(id) {
 }
 
 function setCamPreset(name) {
-  const isMachine = state.station === 0 || state.station === 3 || state.station === 4;
-  if (!isMachine && name !== 'iso' && name !== 'front') return;
-  if (!CAM_PRESETS.machine[name]) return;
+  const allowed = getAllowedCamPresets();
+  if (!allowed.includes(name)) return;
   state.pres.camPreset = name;
   syncCamHudUI();
   const cam = getCameraForStation(state.station, name, state.pres.explode);
-  engine.flyTo(cam.pos, cam.target);
+  engine.flyTo(cam.pos, cam.target, 680, cam.up || [0, 1, 0]);
 }
 
 function applyPreset(presetId) {
   const p = PRESETS.find((x) => x.id === presetId);
   if (!p) return;
+  clearQuizMask();
   p.apply(state);
   state.learn.activePreset = p.id;
   if (state.station === 3) motorOmega = 0;
@@ -1312,6 +1555,8 @@ function syncLayoutClasses() {
 function snapCamForStation(next) {
   syncCamHudUI();
   const target = getCameraForStation(next, state.pres.camPreset, state.pres.explode);
+  const up = target.up || [0, 1, 0];
+  engine.camera.up.set(up[0], up[1], up[2]);
   engine.camera.position.set(target.pos[0], target.pos[1], target.pos[2]);
   engine.controls.target.set(target.target[0], target.target[1], target.target[2]);
   engine.controls.update();
@@ -1338,7 +1583,7 @@ function applyTourChapter(idx) {
   tourStartMs = performance.now();
   syncCamHudUI();
   const camTarget = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
-  engine.flyTo(camTarget.pos, camTarget.target);
+  engine.flyTo(camTarget.pos, camTarget.target, 680, camTarget.up || [0, 1, 0]);
   // Audio-Master hook placeholder
   if (tourAudioEl) {
     try { tourAudioEl.pause(); } catch { /* ignore */ }
@@ -1397,6 +1642,7 @@ function openQuiz() {
   }
   state.learn.quizOpen = true;
   quizDemoActive = false;
+  clearQuizMask();
   dom.btnReturnQuiz.classList.add('hidden');
   dom.quizBackdrop.classList.remove('hidden');
   renderQuiz();
@@ -1407,6 +1653,7 @@ function closeQuiz(restore = true) {
   if (!state.learn.quizOpen && !quizDemoActive) return;
   state.learn.quizOpen = false;
   quizDemoActive = false;
+  clearQuizMask();
   dom.btnReturnQuiz.classList.add('hidden');
   dom.quizBackdrop.classList.add('hidden');
   if (restore) {
@@ -1429,13 +1676,12 @@ function closeQuiz(restore = true) {
 
 function renderQuiz() {
   const zh = isZh();
-  const ans = state.learn.quizAnswers;
   let correct = 0;
   let answered = 0;
   for (const q of QUIZ_QUESTIONS) {
-    if (ans[q.id] !== undefined) {
+    if (isQuestionAnswered(q)) {
       answered++;
-      if (ans[q.id] === q.ans) correct++;
+      if (isQuestionCorrect(q)) correct++;
     }
   }
   dom.quizScoreText.textContent = state.learn.teacherMode
@@ -1451,9 +1697,9 @@ function renderQuiz() {
   });
 
   const filtered = QUIZ_QUESTIONS.filter((q) => {
-    const pick = ans[q.id];
-    if (state.learn.quizFilter === 'wrong') return pick !== undefined && pick !== q.ans;
-    if (state.learn.quizFilter === 'unanswered') return pick === undefined;
+    const done = isQuestionAnswered(q);
+    if (state.learn.quizFilter === 'wrong') return done && !isQuestionCorrect(q);
+    if (state.learn.quizFilter === 'unanswered') return !done;
     return true;
   });
 
@@ -1465,32 +1711,132 @@ function renderQuiz() {
 
   for (const q of filtered) {
     const copy = zh ? q.zh : q.en;
-    const pick = ans[q.id];
+    const isNumeric = q.kind === 'numeric';
+    const done = isQuestionAnswered(q);
+    const ok = isQuestionCorrect(q);
+    const hints = Array.isArray(copy.hints) ? copy.hints : [];
+    const shownHints = Math.min(hints.length, Number((state.learn.quizHints && state.learn.quizHints[q.id]) || 0));
+
     const card = document.createElement('div');
     card.className = 'q-item';
-    card.innerHTML = `<div class="q-title">${q.id.toUpperCase()}. ${copy.q}</div>`;
+    card.dataset.qid = q.id;
+    const titleEl = document.createElement('div');
+    titleEl.className = 'q-title';
+    titleEl.textContent = `${q.id.toUpperCase()}. ${copy.q}`;
+    if (q.hide) {
+      const sp = document.createElement('span');
+      sp.className = 'q-badge-spoiler';
+      sp.textContent = t('quizSpoilerActive');
+      titleEl.appendChild(document.createTextNode(' '));
+      titleEl.appendChild(sp);
+    }
+    card.appendChild(titleEl);
 
-    const opts = document.createElement('div');
-    opts.className = 'q-opts';
-    copy.opts.forEach((label, idx) => {
-      const ob = document.createElement('button');
-      ob.type = 'button';
-      ob.className = 'q-opt';
-      if (!state.learn.teacherMode && pick !== undefined) {
-        if (idx === pick) ob.classList.add(pick === q.ans ? 'selected-ok' : 'selected-err');
-        else if (idx === q.ans && pick !== q.ans) ob.classList.add('reveal-ok');
+    if (isNumeric) {
+      const draft = (state.learn.quizNumericDrafts && state.learn.quizNumericDrafts[q.id]) || {};
+      const row = document.createElement('div');
+      row.className = 'q-num-row';
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.step = 'any';
+      inp.className = 'q-num-input';
+      inp.placeholder = t('quizNumericPlaceholder');
+      inp.value = draft.value !== undefined && draft.value !== null ? String(draft.value) : '';
+      inp.setAttribute('aria-label', `${q.id.toUpperCase()} numeric answer`);
+
+      const sel = document.createElement('select');
+      sel.className = 'q-unit-select';
+      sel.setAttribute('aria-label', `${q.id.toUpperCase()} unit`);
+      const units = Array.isArray(q.units) ? q.units : ['T', 'mT', 'μT'];
+      for (const u of units) {
+        const opt = document.createElement('option');
+        opt.value = u;
+        opt.textContent = u;
+        sel.appendChild(opt);
       }
-      ob.textContent = `${String.fromCharCode(65 + idx)}. ${label}`;
-      ob.addEventListener('click', () => {
-        state.learn.quizAnswers[q.id] = idx;
+      sel.value = draft.unit || q.defaultUnit || units[0];
+
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'button';
+      submitBtn.className = 'btn-sm';
+      submitBtn.textContent = t('quizSubmitBtn');
+
+      const submitNumeric = () => {
+        if (!state.learn.quizNumericDrafts) state.learn.quizNumericDrafts = {};
+        if (!state.learn.quizResults) state.learn.quizResults = {};
+        state.learn.quizNumericDrafts[q.id] = { value: inp.value, unit: sel.value };
+        state.learn.quizResults[q.id] = checkNumericAnswer(q.expectedSI, inp.value, sel.value, q.quantity || 'B', 0.015);
         renderQuiz();
+      };
+      submitBtn.addEventListener('click', submitNumeric);
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitNumeric();
+        }
       });
-      opts.appendChild(ob);
-    });
-    card.appendChild(opts);
+      inp.addEventListener('input', () => {
+        if (!state.learn.quizNumericDrafts) state.learn.quizNumericDrafts = {};
+        state.learn.quizNumericDrafts[q.id] = { value: inp.value, unit: sel.value };
+      });
+      sel.addEventListener('change', () => {
+        if (!state.learn.quizNumericDrafts) state.learn.quizNumericDrafts = {};
+        state.learn.quizNumericDrafts[q.id] = { value: inp.value, unit: sel.value };
+      });
+
+      row.append(inp, sel, submitBtn);
+      card.appendChild(row);
+    } else {
+      const pick = state.learn.quizAnswers[q.id];
+      const opts = document.createElement('div');
+      opts.className = 'q-opts';
+      copy.opts.forEach((label, idx) => {
+        const ob = document.createElement('button');
+        ob.type = 'button';
+        ob.className = 'q-opt';
+        if (!state.learn.teacherMode && pick !== undefined) {
+          if (idx === pick) ob.classList.add(pick === q.ans ? 'selected-ok' : 'selected-err');
+          else if (idx === q.ans && pick !== q.ans) ob.classList.add('reveal-ok');
+        }
+        ob.textContent = `${String.fromCharCode(65 + idx)}. ${label}`;
+        ob.addEventListener('click', () => {
+          state.learn.quizAnswers[q.id] = idx;
+          renderQuiz();
+        });
+        opts.appendChild(ob);
+      });
+      card.appendChild(opts);
+    }
+
+    if (shownHints > 0) {
+      const hb = document.createElement('div');
+      hb.className = 'q-hint-box';
+      hb.innerHTML = hints
+        .slice(0, shownHints)
+        .map((h, i) => `<div><strong>${zh ? '提示' : 'Hint'} ${i + 1}:</strong> ${h}</div>`)
+        .join('');
+      card.appendChild(hb);
+    }
 
     const foot = document.createElement('div');
     foot.className = 'q-foot';
+    const footLeft = document.createElement('div');
+    footLeft.className = 'q-foot-left';
+
+    if (hints.length > 0) {
+      const hintBtn = document.createElement('button');
+      hintBtn.type = 'button';
+      hintBtn.className = 'btn-sm';
+      hintBtn.textContent = `${t('quizHintBtn')} (${shownHints}/${hints.length})`;
+      hintBtn.disabled = shownHints >= hints.length;
+      hintBtn.addEventListener('click', () => {
+        if (!state.learn.quizHints) state.learn.quizHints = {};
+        state.learn.quizHints[q.id] = Math.min(hints.length, shownHints + 1);
+        renderQuiz();
+      });
+      footLeft.appendChild(hintBtn);
+    }
+
     const demoBtn = document.createElement('button');
     demoBtn.type = 'button';
     demoBtn.className = 'btn-sm';
@@ -1499,8 +1845,10 @@ function renderQuiz() {
       q.demo(state);
       quizDemoActive = true;
       state.learn.quizOpen = false;
+      state.pres.quizHideMask = (!isQuestionAnswered(q) || state.learn.teacherMode) && q.hide ? { ...q.hide } : null;
       dom.quizBackdrop.classList.add('hidden');
       dom.btnReturnQuiz.classList.remove('hidden');
+      syncQuizRevealUI();
       syncS0OverlayVisibility();
       syncCamHudUI();
       snapCamForStation(state.station);
@@ -1512,7 +1860,8 @@ function renderQuiz() {
       updateTransportUI();
       updateTelemetry();
     });
-    foot.appendChild(demoBtn);
+    footLeft.appendChild(demoBtn);
+    foot.appendChild(footLeft);
     card.appendChild(foot);
 
     if (state.learn.teacherMode) {
@@ -1520,10 +1869,23 @@ function renderQuiz() {
       note.className = 'q-exp';
       note.textContent = t('quizTeacherHidden');
       card.appendChild(note);
-    } else if (pick !== undefined) {
+    } else if (done) {
       const exp = document.createElement('div');
-      exp.className = 'q-exp';
-      exp.textContent = copy.exp;
+      if (isNumeric) {
+        const res = state.learn.quizResults[q.id];
+        exp.className = `q-exp ${res.ok ? 'q-ok' : 'q-err'}`;
+        const lead = res.ok
+          ? t('quizCorrect')
+          : res.reason === 'nan'
+            ? t('quizNanErr')
+            : res.reason === 'unit'
+              ? t('quizUnitErr')
+              : t('quizTolErr');
+        exp.textContent = `${lead} ${copy.exp}`;
+      } else {
+        exp.className = `q-exp ${ok ? 'q-ok' : 'q-err'}`;
+        exp.textContent = `${ok ? t('quizCorrect') : t('quizWrong')} ${copy.exp}`;
+      }
       card.appendChild(exp);
     }
     dom.quizList.appendChild(card);
@@ -1568,9 +1930,16 @@ dom.btnTourPlay.addEventListener('click', () => {
 
 dom.btnQuiz.addEventListener('click', () => (state.learn.quizOpen ? closeQuiz(true) : openQuiz()));
 dom.btnQuizClose.addEventListener('click', () => closeQuiz(true));
+if (dom.btnQuizReveal3D) {
+  dom.btnQuizReveal3D.addEventListener('click', () => {
+    clearQuizMask();
+    updateTelemetry();
+  });
+}
 dom.btnReturnQuiz.addEventListener('click', () => {
   quizDemoActive = false;
   state.learn.quizOpen = true;
+  clearQuizMask();
   dom.btnReturnQuiz.classList.add('hidden');
   dom.quizBackdrop.classList.remove('hidden');
   renderQuiz();
@@ -1582,8 +1951,16 @@ dom.btnQuizTeacher.addEventListener('click', () => {
 });
 dom.btnQuizRetryWrong.addEventListener('click', () => {
   for (const q of QUIZ_QUESTIONS) {
-    const pick = state.learn.quizAnswers[q.id];
-    if (pick !== undefined && pick !== q.ans) delete state.learn.quizAnswers[q.id];
+    if (q.kind === 'numeric') {
+      const r = state.learn.quizResults && state.learn.quizResults[q.id];
+      if (r && !r.ok) {
+        delete state.learn.quizResults[q.id];
+        if (state.learn.quizNumericDrafts) delete state.learn.quizNumericDrafts[q.id];
+      }
+    } else {
+      const pick = state.learn.quizAnswers[q.id];
+      if (pick !== undefined && pick !== q.ans) delete state.learn.quizAnswers[q.id];
+    }
   }
   state.learn.quizFilter = 'unanswered';
   renderQuiz();
@@ -1672,6 +2049,7 @@ dom.btnReset.addEventListener('click', () => {
   Object.assign(state.pres, fresh.pres);
   state.learn.activePreset = null;
   state.learn.selectedPart = null;
+  clearQuizMask();
   motorOmega = 0;
   gapKickActive = false;
   engine.setEcoMode(false);
@@ -1734,7 +2112,7 @@ document.addEventListener('keydown', (e) => {
     if (state.pres.theatreMode) { e.preventDefault(); toggleTheatre(false); return; }
   }
   if (e.key === 'Tab' && state.learn.quizOpen) {
-    const focusables = dom.quizModal.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    const focusables = dom.quizModal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])');
     if (focusables.length === 0) return;
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
@@ -1867,6 +2245,28 @@ window.__sim = {
   setShowEye: (v) => { state.pres.showEye = Boolean(v); renderStationControls(); },
   setAnimateCurrent: (v) => { state.pres.animateCurrent = Boolean(v); renderStationControls(); },
   setEcoMode: (v) => { state.pres.ecoMode = Boolean(v); engine.setEcoMode(state.pres.ecoMode); resizeAll(); updateTransportUI(); },
+  setS1Mode: (m) => { if (['wire', 'coil', 'solenoid'].includes(m)) { state.sci.s1Mode = m; syncCamHudUI(); renderStationControls(); updateTelemetry(); } },
+  setS1Probe: (rM, phiRad) => {
+    if (Number.isFinite(Number(rM))) state.sci.s1Radius = Math.max(0.01, Math.min(0.12, Number(rM)));
+    if (Number.isFinite(Number(phiRad))) state.sci.s1ProbePhi = Number(phiRad);
+    renderStationControls();
+    updateTelemetry();
+  },
+  setS1HandFollowB: (v) => { state.pres.s1HandFollowB = Boolean(v); renderStationControls(); },
+  setS1SolLength: (lenM) => {
+    if (Number.isFinite(Number(lenM))) state.sci.s1SolLength = Math.max(0.08, Math.min(0.4, Number(lenM)));
+    renderStationControls();
+    updateTelemetry();
+  },
+  setS2Mode: (m) => {
+    if (['wire', 'parallel', 'charge'].includes(m)) {
+      state.sci.s2Mode = m;
+      if (m === 'parallel' && state.sci.s2Current < 0) state.sci.s2Current = Math.abs(state.sci.s2Current);
+      renderStationControls();
+      updateTelemetry();
+    }
+  },
+  setS2ShowCatapult: (v) => { state.sci.s2ShowCatapult = Boolean(v); renderStationControls(); updateTelemetry(); },
   jumpToAngle: (deg) => { state.sci.thetaRad = normalizeAngleRad((Number(deg) * Math.PI) / 180); state.pres.paused = true; motorOmega = 0; gapKickActive = false; renderStationControls(); updateTransportUI(); updateTelemetry(); },
   setRingType: (r) => {
     if (['commutator', 'slip', 'direct'].includes(r)) {
@@ -1890,6 +2290,25 @@ window.__sim = {
   openQuiz,
   closeQuiz: () => closeQuiz(true),
   answerQuiz: (id, idx) => { state.learn.quizAnswers[id] = idx; if (state.learn.quizOpen) renderQuiz(); },
+  answerQuizNumeric: (id, value, unit) => {
+    const q = QUIZ_QUESTIONS.find((x) => x.id === id && x.kind === 'numeric');
+    if (!q) return null;
+    if (!state.learn.quizNumericDrafts) state.learn.quizNumericDrafts = {};
+    if (!state.learn.quizResults) state.learn.quizResults = {};
+    const u = unit || q.defaultUnit || (q.units && q.units[0]) || 'T';
+    state.learn.quizNumericDrafts[id] = { value: String(value), unit: u };
+    const res = checkNumericAnswer(q.expectedSI, value, u, q.quantity || 'B', 0.015);
+    state.learn.quizResults[id] = res;
+    if (state.learn.quizOpen) renderQuiz();
+    return res;
+  },
+  revealQuizHint: (id, count) => {
+    if (!state.learn.quizHints) state.learn.quizHints = {};
+    const next = Number.isFinite(Number(count)) ? Number(count) : ((state.learn.quizHints[id] || 0) + 1);
+    state.learn.quizHints[id] = Math.max(0, next);
+    if (state.learn.quizOpen) renderQuiz();
+  },
+  revealQuiz3D: () => { clearQuizMask(); updateTelemetry(); },
   toggleTeacherMode: (v) => { state.learn.teacherMode = typeof v === 'boolean' ? v : !state.learn.teacherMode; updateTransportUI(); if (state.learn.quizOpen) renderQuiz(); },
   pickPart: (id) => { state.learn.selectedPart = id; engine.labels.setFocus(id); renderInspector(); updateMobileCaption(id); },
   setCamPreset,

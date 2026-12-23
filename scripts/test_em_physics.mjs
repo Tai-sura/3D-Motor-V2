@@ -21,6 +21,9 @@ import {
   computeEddyComparison,
   computeTransformer,
   computeGridTransmission,
+  computeCatapultNull,
+  computeCatapultField,
+  checkNumericAnswer,
 } from '../src/emPhysics.js';
 
 let passed = 0;
@@ -371,4 +374,70 @@ test('EM-043', 'Commutator at 105 deg swaps coil current and keeps positive CW t
   assert.ok(s105.torque > 0, 'commutated torque at 105 deg must remain positive CW');
 });
 
-console.log(`\nALL ${passed}/43 EM PHYSICS SSOT TESTS PASSED`);
+test('EM-044', 'computeCatapultNull exact SI rNull and dense/sparse/force sides for +I vs -I', () => {
+  const pos = computeCatapultNull({ B_ext: 0.25, I: 5, angleDeg: 90 });
+  assert.equal(pos.hasNull, true);
+  approx(pos.rNullSI, (MU_0 * 5) / (TWO_PI * 0.25), 1e-12);
+  assert.equal(pos.nullSide, 'above');
+  assert.equal(pos.denseSide, 'below');
+  assert.equal(pos.forceDirY, 1);
+
+  const neg = computeCatapultNull({ B_ext: 0.25, I: -5, angleDeg: 90 });
+  assert.equal(neg.hasNull, true);
+  approx(neg.rNullSI, pos.rNullSI, 1e-12);
+  assert.equal(neg.nullSide, 'below');
+  assert.equal(neg.denseSide, 'above');
+  assert.equal(neg.forceDirY, -1);
+});
+
+test('EM-045', 'computeCatapultNull returns no null at angleDeg 0 or 180', () => {
+  const a0 = computeCatapultNull({ B_ext: 0.25, I: 5, angleDeg: 0 });
+  assert.equal(a0.hasNull, false);
+  assert.equal(a0.forceDirY, 0);
+  const a180 = computeCatapultNull({ B_ext: 0.25, I: 5, angleDeg: 180 });
+  assert.equal(a180.hasNull, false);
+  assert.equal(a180.forceDirY, 0);
+});
+
+test('EM-046', 'computeCatapultField vanishes identically at (0, k_vis/B_vis) and intensifies below', () => {
+  const fNull = computeCatapultField({ B_vis: 1.0, k_vis: 0.45, x: 0, y: 0.45 });
+  assert.ok(fNull.Bmag < 1e-12, `expected zero at null point, got ${fNull.Bmag}`);
+  const fAbove = computeCatapultField({ B_vis: 1.0, k_vis: 0.45, x: 0, y: 0.25 });
+  const fBelow = computeCatapultField({ B_vis: 1.0, k_vis: 0.45, x: 0, y: -0.25 });
+  assert.ok(fBelow.Bx > 1.0 && fAbove.Bx < 1.0, `expected Bx below > 1 > Bx above, got ${fBelow.Bx}, ${fAbove.Bx}`);
+});
+
+test('EM-047', 'computeCatapultField reverses dense/sparse sides when k_vis < 0', () => {
+  const fNull = computeCatapultField({ B_vis: 1.0, k_vis: -0.45, x: 0, y: -0.45 });
+  assert.ok(fNull.Bmag < 1e-12, `expected zero at negative null point, got ${fNull.Bmag}`);
+  const fAbove = computeCatapultField({ B_vis: 1.0, k_vis: -0.45, x: 0, y: 0.25 });
+  const fBelow = computeCatapultField({ B_vis: 1.0, k_vis: -0.45, x: 0, y: -0.25 });
+  assert.ok(fAbove.Bx > 1.0 && fBelow.Bx < 1.0);
+});
+
+test('EM-048', 'checkNumericAnswer handles T/mT/uT conversion, tolerance, bad units, and NaN', () => {
+  assert.equal(checkNumericAnswer(1.2e-5, '1.2e-5', 'T', 'B').ok, true);
+  assert.equal(checkNumericAnswer(1.2e-5, '0.012', 'mT', 'B').ok, true);
+  assert.equal(checkNumericAnswer(1.2e-5, '12', 'μT', 'B').ok, true);
+  assert.equal(checkNumericAnswer(1.2e-5, '12.1', 'μT', 'B').ok, true);
+  assert.equal(checkNumericAnswer(1.2e-5, '15', 'μT', 'B').reason, 'tolerance');
+  assert.equal(checkNumericAnswer(1.2e-5, '12', 'V', 'B').reason, 'unit');
+  assert.equal(checkNumericAnswer(1.2e-5, 'abc', 'μT', 'B').reason, 'nan');
+});
+
+test('EM-049', 'computeSolenoidB scales inversely with variable length and end ≈ B/2', () => {
+  const s1 = computeSolenoidB({ I: 2, N: 200, length: 0.20, softIronCore: false });
+  const s2 = computeSolenoidB({ I: 2, N: 200, length: 0.40, softIronCore: false });
+  approx(s1.B_center / s2.B_center, 2.0, 1e-12);
+  approx(s2.B_end, 0.5 * s2.B_center, 1e-12);
+});
+
+test('EM-050', 'computeStraightWireB quick-action ratio identities (I×2 -> B×2, r×2 -> B÷2)', () => {
+  const base = computeStraightWireB({ I: 2, r: 0.04 });
+  const i2 = computeStraightWireB({ I: 4, r: 0.04 });
+  const r2 = computeStraightWireB({ I: 2, r: 0.08 });
+  approx(i2.B / base.B, 2.0, 1e-12);
+  approx(r2.B / base.B, 0.5, 1e-12);
+});
+
+console.log(`\nALL ${passed}/50 EM PHYSICS SSOT TESTS PASSED`);

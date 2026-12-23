@@ -90,6 +90,8 @@
           <div class="cam-hud" role="group" aria-label="Camera Presets">
             <button type="button" class="hud-btn active" data-cam="iso" data-copy="camIso">立體</button>
             <button type="button" class="hud-btn" data-cam="front" data-copy="camFront">眼睛前視</button>
+            <button type="button" class="hud-btn hidden" data-cam="paper-front" data-copy="camPaperFront">紙面正面</button>
+            <button type="button" class="hud-btn hidden" data-cam="paper-back" data-copy="camPaperBack">紙背</button>
             <button type="button" class="hud-btn" data-cam="comm" data-copy="camComm">換向器</button>
             <button type="button" class="hud-btn" data-cam="back" data-copy="camBack">風扇端</button>
             <button id="btnCollapseSide" type="button" class="hud-btn desktop-only" title="Toggle Side Panel" aria-label="Toggle Side Panel">
@@ -100,11 +102,19 @@
           <!-- Live telemetry pill badge in 3D corner (compact in theatre / mobile) -->
           <div id="stageBadge" class="stage-badge" aria-live="polite"></div>
 
-          <!-- Return to quiz pill when using 3D Demo -->
-          <button id="btnReturnQuiz" type="button" class="return-quiz-btn hidden">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
-            <span id="returnQuizText">返回小測</span>
-          </button>
+          <!-- Paper-back observer warning (S1 wire paper-back camera) -->
+          <div id="paperBackBanner" class="paper-back-banner hidden" role="status" aria-live="polite"></div>
+
+          <!-- Return to quiz & optional 3D spoiler reveal pills when using 3D Demo -->
+          <div class="quiz-demo-pills">
+            <button id="btnQuizReveal3D" type="button" class="return-quiz-btn reveal-3d-btn hidden">
+              <span id="quizReveal3DText">揭示 3D 答案</span>
+            </button>
+            <button id="btnReturnQuiz" type="button" class="return-quiz-btn hidden">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+              <span id="returnQuizText">返回小測</span>
+            </button>
+          </div>
 
           <!-- S0 Causal Overview Overlay (compact card docked bottom-left so hero cutaway motor stays clear) -->
           <div id="s0Overlay" class="s0-overlay hidden" role="region" aria-label="E&amp;M Causal Overview">

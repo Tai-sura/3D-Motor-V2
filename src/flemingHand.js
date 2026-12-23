@@ -190,12 +190,67 @@ function isHandMeshNode(name) {
   return name === 'hand' || name.startsWith('mesh-hand');
 }
 
-function classifyAndStyleHand(sceneRoot, { handedness = 'left', isMirrored = false, isBakedMpfb = false, hasSssPack = false } = {}) {
+function classifyAndStyleHand(sceneRoot, { handedness = 'left', isMirrored = false, isBakedMpfb = false, hasSssPack = false, isGripModel = false } = {}) {
   const vectorGroups = { F: [], B: [], I: [] };
   const thumbColor = handedness === 'right' ? COLOR_V : COLOR_F;
   const colorMap = { F: thumbColor, B: COLOR_B, I: COLOR_I };
   const skinEntries = [];
   const xrayMat = createXRaySkinMaterial();
+
+  const styleSkinMesh = (child) => {
+    child.castShadow = true;
+    child.receiveShadow = true;
+    const src = Array.isArray(child.material) ? child.material[0] : child.material;
+    if (src && src.isMeshStandardMaterial) {
+      if (src.map) src.map.colorSpace = THREE.SRGBColorSpace;
+      const hasMap = Boolean(src.map);
+      // Extract silent packed SSS map carried in emissiveTexture when emissiveFactor is [0,0,0]
+      let sssMap = null;
+      if (hasSssPack && src.emissiveMap) {
+        sssMap = src.emissiveMap;
+        sssMap.colorSpace = THREE.NoColorSpace;
+      }
+      const skinMat = new THREE.MeshPhysicalMaterial({
+        map: src.map || null,
+        roughnessMap: src.roughnessMap || null,
+        aoMap: src.aoMap || null,
+        aoMapIntensity: src.aoMap ? 0.85 : 0.0,
+        normalMap: src.normalMap || null,
+        normalScale: src.normalScale
+          ? src.normalScale.clone()
+          : new THREE.Vector2(hasMap ? 1 : 0.4, hasMap ? 1 : 0.4),
+        color: hasMap
+          ? new THREE.Color(0xffffff)
+          : new THREE.Color(0xffffff).lerp(SKIN_WARM, 0.16),
+        metalness: 0,
+        roughness: src.roughnessMap ? 1.0 : isGripModel ? 0.52 : Math.max(0.42, src.roughness || 0.62),
+        ior: 1.40,
+        sheen: isGripModel ? 0.22 : hasMap ? 0.18 : 0.42,
+        sheenColor: new THREE.Color(0xc87a5c),
+        sheenRoughness: hasMap ? 0.54 : 0.52,
+        clearcoat: src.clearcoatMap ? 1.0 : hasMap ? 0.08 : 0.08,
+        clearcoatMap: src.clearcoatMap || null,
+        clearcoatRoughness: src.clearcoatRoughnessMap ? 1.0 : 0.36,
+        clearcoatRoughnessMap: src.clearcoatRoughnessMap || null,
+        envMapIntensity: isGripModel ? 0.55 : hasMap ? 0.42 : 0.48,
+        vertexColors: false,
+        side: isMirrored ? THREE.DoubleSide : THREE.FrontSide,
+      });
+      applyRealisticSkinSSS(skinMat, { sssMap, isBakedMpfb });
+      child.material = skinMat;
+      skinEntries.push({ mesh: child, opaqueMat: skinMat, xrayMat });
+    }
+  };
+
+  const hasOverlayAncestor = (node, stopAt = null) => {
+    let anc = node;
+    while (anc) {
+      if (/^(arrow|letter|triad)-/.test(anc.name || '')) return true;
+      if (stopAt && anc === stopAt) break;
+      anc = anc.parent;
+    }
+    return false;
+  };
 
   sceneRoot.traverse((obj) => {
     const name = obj.name || '';
@@ -236,62 +291,16 @@ function classifyAndStyleHand(sceneRoot, { handedness = 'left', isMirrored = fal
       return;
     }
 
+    if (isGripModel && obj instanceof THREE.Mesh) {
+      if (!hasOverlayAncestor(obj)) styleSkinMesh(obj);
+      return;
+    }
+
     if (isHandMeshNode(name)) {
       obj.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          let anc = child;
-          let isOverlay = false;
-          while (anc) {
-            if (/^(arrow|letter|triad)-/.test(anc.name || '')) {
-              isOverlay = true;
-              break;
-            }
-            if (anc === obj) break;
-            anc = anc.parent;
-          }
-          if (isOverlay) return;
-          child.castShadow = true;
-          child.receiveShadow = true;
-          const src = Array.isArray(child.material) ? child.material[0] : child.material;
-          if (src && src.isMeshStandardMaterial) {
-            if (src.map) src.map.colorSpace = THREE.SRGBColorSpace;
-            const hasMap = Boolean(src.map);
-            // Extract silent packed SSS map carried in emissiveTexture when emissiveFactor is [0,0,0]
-            let sssMap = null;
-            if (hasSssPack && src.emissiveMap) {
-              sssMap = src.emissiveMap;
-              sssMap.colorSpace = THREE.NoColorSpace;
-            }
-            const skinMat = new THREE.MeshPhysicalMaterial({
-              map: src.map || null,
-              roughnessMap: src.roughnessMap || null,
-              aoMap: src.aoMap || null,
-              aoMapIntensity: src.aoMap ? 0.85 : 0.0,
-              normalMap: src.normalMap || null,
-              normalScale: src.normalScale
-                ? src.normalScale.clone()
-                : new THREE.Vector2(hasMap ? 1 : 0.4, hasMap ? 1 : 0.4),
-              color: hasMap
-                ? new THREE.Color(0xffffff)
-                : new THREE.Color(0xffffff).lerp(SKIN_WARM, 0.16),
-              metalness: 0,
-              roughness: src.roughnessMap ? 1 : Math.max(0.42, src.roughness || 0.62),
-              ior: 1.40,
-              sheen: hasMap ? 0.18 : 0.42,
-              sheenColor: new THREE.Color(0xc87a5c),
-              sheenRoughness: hasMap ? 0.54 : 0.52,
-              clearcoat: src.clearcoatMap ? 1.0 : hasMap ? 0.08 : 0.08,
-              clearcoatMap: src.clearcoatMap || null,
-              clearcoatRoughness: src.clearcoatRoughnessMap ? 1.0 : 0.36,
-              clearcoatRoughnessMap: src.clearcoatRoughnessMap || null,
-              envMapIntensity: hasMap ? 0.42 : 0.48,
-              vertexColors: false,
-              side: isMirrored ? THREE.DoubleSide : THREE.FrontSide,
-            });
-            applyRealisticSkinSSS(skinMat, { sssMap, isBakedMpfb });
-            child.material = skinMat;
-            skinEntries.push({ mesh: child, opaqueMat: skinMat, xrayMat });
-          }
+          if (hasOverlayAncestor(child, obj)) return;
+          styleSkinMesh(child);
         }
       });
     }
@@ -461,13 +470,29 @@ export class FlemingHandRig {
 export const FlemingLeftHandRig = FlemingHandRig;
 
 /**
- * S1 Right-Hand Grip Rule GLB Rig (aligns thumb / arrow-I axis along wire current direction).
+ * S1 Right-Hand Grip Rule GLB Rig (Wire & Solenoid).
+ * Uses a 4-layer rigid non-mirrored hierarchy (axisGroup -> spinGroup -> pivotGroup -> alignGroup)
+ * so reversing current performs a true 180-degree rigid flip — never mirroring a right hand into a left hand.
  */
+const TRIPO_GRIP_ALIGN_FROM = new THREE.Vector3(0.6909440053946058, 0.7153718685265792, 0.10411278081988638);
+const UP_Y = new THREE.Vector3(0, 1, 0);
+
 export class RightGripHandRig {
   constructor(templateData) {
+    this.isTripoGrip = templateData.format === 'tripo-grip-v1';
     this.group = new THREE.Group();
-    this.pose = new THREE.Group();
-    this.group.add(this.pose);
+    this.axisGroup = new THREE.Group();
+    this.spinGroup = new THREE.Group();
+    this.pivotGroup = new THREE.Group();
+    this.alignGroup = new THREE.Group();
+
+    this.pivotGroup.add(this.alignGroup);
+    this.spinGroup.add(this.pivotGroup);
+    this.axisGroup.add(this.spinGroup);
+    this.group.add(this.axisGroup);
+
+    // Keep alias for external code checking rig.pose
+    this.pose = this.axisGroup;
 
     this.model = templateData.scene.clone(true);
     const styled = classifyAndStyleHand(this.model, {
@@ -475,24 +500,62 @@ export class RightGripHandRig {
       isMirrored: false,
       isBakedMpfb: Boolean(templateData.isBakedMpfb),
       hasSssPack: Boolean(templateData.hasSssPack),
+      isGripModel: this.isTripoGrip,
     });
     this.vectorGroups = styled.vectorGroups;
     this.skinEntries = styled.skinEntries;
 
-    const { mirrorWrap, normScale, handCenter } = measureAndNormalizeModel(this.model, false, { preferGripAxis: true });
-    this.mirrorWrap = mirrorWrap;
-    this.normScale = normScale;
-    this.handCenter = handCenter;
-    this.pose.add(this.mirrorWrap);
+    if (this.isTripoGrip) {
+      // Exact rigid alignment from Phy-B-field (thumb +Y, wrist right, palm/nails facing +Z)
+      this.model.position.set(0.0401, -0.5942, -0.0995);
+      this.alignGroup.quaternion.setFromUnitVectors(TRIPO_GRIP_ALIGN_FROM, UP_Y);
+      this.alignGroup.add(this.model);
+      this.mirrorWrap = this.alignGroup;
+      this.normScale = 1.0;
+      this.handCenter = new THREE.Vector3(-0.0401, 0.5942, 0.0995);
+      this.srcAxis = UP_Y.clone();
+    } else {
+      const { mirrorWrap, normScale, handCenter } = measureAndNormalizeModel(this.model, false, { preferGripAxis: true });
+      this.mirrorWrap = mirrorWrap;
+      this.normScale = normScale;
+      this.handCenter = handCenter;
+      this.srcAxis = (templateData.dirI || UP_Y).clone().normalize();
+      this.alignGroup.quaternion.setFromUnitVectors(this.srcAxis, UP_Y);
+      this.alignGroup.add(this.mirrorWrap);
+    }
 
-    this.srcAxis = (templateData.dirI || new THREE.Vector3(0, 1, 0)).clone().normalize();
     this.bonesGroup = null;
     this.xrayEnabled = false;
+    this.targetPivotX = 0;
+  }
+
+  setAxisDirection(axisDir) {
+    const target = axisDir.clone().normalize();
+    this.axisGroup.quaternion.setFromUnitVectors(UP_Y, target);
+  }
+
+  updateMotion(dtSec, { sign = 1, followB = false, reduceMotion = false } = {}) {
+    const s = sign >= 0 ? 1 : -1;
+    this.targetPivotX = s > 0 ? 0 : Math.PI;
+    if (reduceMotion) {
+      this.pivotGroup.rotation.x = this.targetPivotX;
+      return;
+    }
+    const dt = Math.min(0.05, Math.max(0, Number(dtSec) || 0));
+    const maxStep = (Math.PI / 0.65) * Math.max(0.008, dt);
+    const diff = this.targetPivotX - this.pivotGroup.rotation.x;
+    if (Math.abs(diff) <= maxStep) {
+      this.pivotGroup.rotation.x = this.targetPivotX;
+    } else {
+      this.pivotGroup.rotation.x += Math.sign(diff) * maxStep;
+    }
+    if (followB) {
+      this.spinGroup.rotation.y += dt * 0.75 * s;
+    }
   }
 
   orientTo(axisDir) {
-    const target = axisDir.clone().normalize();
-    this.pose.quaternion.setFromUnitVectors(this.srcAxis, target);
+    this.setAxisDirection(axisDir);
   }
 
   attachBones(bonesScene) {
@@ -547,6 +610,7 @@ async function loadHandGlbTemplate(url, meta = {}) {
           dirB,
           dirF,
           dirI,
+          format: meta.format || '',
           isBakedMpfb: meta.format === 'mpfb2-baked-pbr-v1',
           hasSssPack: Boolean(meta.hasSssPack),
         };

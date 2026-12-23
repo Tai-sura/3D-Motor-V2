@@ -11,6 +11,8 @@ export function createInitialState() {
       s1Radius: 0.05,
       s1Turns: 200,
       s1SoftIron: true,
+      s1ProbePhi: 0,
+      s1SolLength: 0.20,
       // S2
       s2Mode: 'parallel', // 'wire' | 'parallel' | 'charge'
       s2Current: 5.0,
@@ -18,6 +20,7 @@ export function createInitialState() {
       s2Sep: 0.04,
       s2SameDir: true,
       s2AngleDeg: 90,
+      s2ShowCatapult: true,
       // Shared S3/S4 machine
       fieldB: 0.25,
       thetaRad: 0.42, // ~24 deg attractive hero angle
@@ -52,6 +55,9 @@ export function createInitialState() {
       quizOpen: false,
       quizIndex: 0,
       quizAnswers: {},
+      quizHints: {},
+      quizNumericDrafts: {},
+      quizResults: {},
       quizFilter: 'all', // 'all' | 'wrong' | 'unanswered'
       teacherMode: false,
     },
@@ -66,6 +72,9 @@ export function createInitialState() {
       showHand: true,
       handMode: 'left', // 'none' | 'left' | 'right' | 'both'
       showEye: false,
+      s1HandFollowB: false,
+      viewingBack: false,
+      quizHideMask: null,
       animateCurrent: !(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
       ecoMode: false,
       _flowPhase: 0,
@@ -144,6 +153,9 @@ const VALID_RING = new Set(['commutator', 'slip', 'direct']);
 const VALID_BUILD = new Set(['simple', 'practical']);
 const VALID_VIEW = new Set(['exterior', 'cutaway', 'xray']);
 const VALID_HAND = new Set(['none', 'left', 'right', 'both']);
+const VALID_S1_MODE = new Set(['wire', 'coil', 'solenoid']);
+const VALID_S2_MODE = new Set(['wire', 'parallel', 'charge']);
+const VALID_CAM = new Set(['iso', 'front', 'comm', 'back', 'paper-front', 'paper-back']);
 
 /**
  * Explicit allowlist URL deep-link parser (internal QA / teacher use only).
@@ -168,6 +180,24 @@ export function applyAllowlistedDeepLinks(state, search = window.location.search
   if (s !== null) state.station = Math.round(s);
   const st = num('station', 0, 5);
   if (st !== null) state.station = Math.round(st);
+
+  if (q.has('s1mode')) {
+    const m = q.get('s1mode');
+    if (VALID_S1_MODE.has(m)) state.sci.s1Mode = m;
+  }
+  if (q.has('s2mode')) {
+    const m = q.get('s2mode');
+    if (VALID_S2_MODE.has(m)) state.sci.s2Mode = m;
+  }
+  if (q.get('catapult') === '1') state.sci.s2ShowCatapult = true;
+  if (q.get('catapult') === '0') state.sci.s2ShowCatapult = false;
+  if (q.has('cam')) {
+    const c = q.get('cam');
+    if (VALID_CAM.has(c)) {
+      state.pres.camPreset = c;
+      state.pres.viewingBack = c === 'paper-back';
+    }
+  }
 
   if (q.has('ring')) {
     const r = q.get('ring');

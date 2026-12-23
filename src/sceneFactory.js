@@ -29,6 +29,8 @@ import {
   computeMotorState,
   computeGeneratorState,
   computeTransformer,
+  computeCatapultNull,
+  computeCatapultField,
 } from './emPhysics.js';
 
 export const VEC_COLORS = Object.freeze({
@@ -318,7 +320,7 @@ export class EmSceneEngine {
     this.controls.dampingFactor = 0.07;
     this.controls.minDistance = 1.3;
     this.controls.maxDistance = 22;
-    this.controls.maxPolarAngle = Math.PI * 0.88;
+    this.controls.maxPolarAngle = Math.PI * 0.999;
 
     // Monotonic camera transition state (performance.now())
     this.camAnim = null;
@@ -424,10 +426,60 @@ export class EmSceneEngine {
     this.pulseTime = 0; // Decoupled directional flux/motion clock (pauses when paused)
     this.flowTime = 0; // Independent conventional-current flow clock (animates even while paused!)
     this.lastRenderMs = performance.now();
+    this._lastDt = 0.016;
     this.activeStation = 3;
     this.currentLang = 'zh';
     this.partLabelsMap = {};
     this._contextLost = false;
+    this._s1WireActive = false;
+    this._draggingProbe = false;
+    this.onS1ProbeDrag = null;
+    this.rightGripSolenoid = null;
+    this._catapultCacheKey = '';
+    this._probeRaycaster = new THREE.Raycaster();
+    this._probePointer = new THREE.Vector2();
+    this._probePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    const ndcFromEv = (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      this._probePointer.x = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      this._probePointer.y = -((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    };
+    this._onProbeDown = (ev) => {
+      if (this.activeStation !== 1 || !this._s1WireActive || !this.s1 || !this.s1.probeHit) return;
+      ndcFromEv(ev);
+      this._probeRaycaster.setFromCamera(this._probePointer, this.camera);
+      const hits = this._probeRaycaster.intersectObject(this.s1.probeHit, false);
+      if (hits.length > 0) {
+        this._draggingProbe = true;
+        this.controls.enabled = false;
+        canvas.style.cursor = 'grabbing';
+        ev.preventDefault();
+      }
+    };
+    this._onProbeMove = (ev) => {
+      if (!this._draggingProbe) return;
+      ndcFromEv(ev);
+      this._probeRaycaster.setFromCamera(this._probePointer, this.camera);
+      const hit = new THREE.Vector3();
+      if (this._probeRaycaster.ray.intersectPlane(this._probePlane, hit)) {
+        const rScene = THREE.MathUtils.clamp(Math.hypot(hit.x, hit.z), 0.25, 1.35);
+        const rMeters = THREE.MathUtils.clamp(rScene / 14, 0.01, 0.12);
+        const phi = Math.atan2(-hit.z, hit.x);
+        if (typeof this.onS1ProbeDrag === 'function') {
+          this.onS1ProbeDrag(rMeters, phi);
+        }
+      }
+    };
+    this._onProbeUp = () => {
+      if (!this._draggingProbe) return;
+      this._draggingProbe = false;
+      this.controls.enabled = true;
+      canvas.style.cursor = '';
+    };
+    canvas.addEventListener('pointerdown', this._onProbeDown);
+    window.addEventListener('pointermove', this._onProbeMove);
+    window.addEventListener('pointerup', this._onProbeUp);
 
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -455,9 +507,10 @@ export class EmSceneEngine {
     this.renderer.setSize(w, h, false);
   }
 
-  flyTo(pos, target, durationMs = 680) {
+  flyTo(pos, target, durationMs = 680, up = [0, 1, 0]) {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this.camera.position.set(pos[0], pos[1], pos[2]);
+      this.camera.up.set(up[0], up[1], up[2]).normalize();
       this.controls.target.set(target[0], target[1], target[2]);
       this.controls.update();
       this.camAnim = null;
@@ -470,11 +523,13 @@ export class EmSceneEngine {
       toPos: new THREE.Vector3(pos[0], pos[1], pos[2]),
       fromTarget: this.controls.target.clone(),
       toTarget: new THREE.Vector3(target[0], target[1], target[2]),
+      fromUp: this.camera.up.clone(),
+      toUp: new THREE.Vector3(up[0], up[1], up[2]).normalize(),
     };
   }
 
   ensureHandsLoaded() {
-    if ((this.flemingLeftGlb && this.flemingRightGlb) || this.flemingLoading) return;
+    if ((this.flemingLeftGlb && this.flemingRightGlb && this.rightGripGlb) || this.flemingLoading) return;
     this.flemingLoading = true;
     Promise.all([
       loadFlemingHandTemplate('left'),
@@ -518,17 +573,24 @@ export class EmSceneEngine {
               handedness: 'right',
               mirrorFromLeft: Boolean(rightTpl.mirrorFromLeft),
             });
-            this.flemingRightA.group.scale.setScalar(0.52);
+            this.flemingRightA.group.scale.setScalar(0.62);
             this.machine.flemingRightSlot.add(this.flemingRightA.group);
           }
         }
         if (gripTpl) {
           this.rightGripGlb = gripTpl;
           this.handBonesUrls.grip = gripTpl.bonesUrl || null;
+          const isTripo = gripTpl.format === 'tripo-grip-v1';
           if (this.s1.gripHandSlot && !this.rightGripHand) {
             this.rightGripHand = new RightGripHandRig(gripTpl);
-            this.rightGripHand.group.scale.setScalar(0.86);
+            this.rightGripHand.group.scale.setScalar(isTripo ? 1.12 : 0.86);
             this.s1.gripHandSlot.add(this.rightGripHand.group);
+          }
+          if (this.s1.solGripSlot && !this.rightGripSolenoid) {
+            this.rightGripSolenoid = new RightGripHandRig(gripTpl);
+            this.rightGripSolenoid.setAxisDirection(new THREE.Vector3(1, 0, 0));
+            this.rightGripSolenoid.group.scale.setScalar(isTripo ? 1.18 : 0.96);
+            this.s1.solGripSlot.add(this.rightGripSolenoid.group);
           }
         }
         this.flemingLoading = false;
@@ -589,6 +651,31 @@ export class EmSceneEngine {
       roughness: 0.25,
     });
 
+    const makePoleSprite = (label, bgHex) => {
+      const cv = document.createElement('canvas');
+      cv.width = 128;
+      cv.height = 128;
+      const c = cv.getContext('2d');
+      c.fillStyle = bgHex;
+      c.beginPath();
+      c.arc(64, 64, 52, 0, Math.PI * 2);
+      c.fill();
+      c.lineWidth = 6;
+      c.strokeStyle = 'rgba(255,255,255,0.85)';
+      c.stroke();
+      c.fillStyle = '#ffffff';
+      c.font = 'bold 64px system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(label, 64, 68);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false }));
+      spr.renderOrder = 12;
+      spr.scale.set(0.46, 0.46, 1);
+      return spr;
+    };
+
     // Straight wire sub-group
     const straight = new THREE.Group();
     const wire = makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 3.0, 24), copperMat);
@@ -625,25 +712,68 @@ export class EmSceneEngine {
       straightBeads.push(b);
     }
 
-    // Probe point P + ruler line
+    // Draggable Probe point P + invisible larger hit sphere + ruler line
     const probe = makeMesh(
-      new THREE.SphereGeometry(0.085, 18, 14),
-      new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 0.4 })
+      new THREE.SphereGeometry(0.088, 18, 14),
+      new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 0.45 })
     );
     probe.position.set(0.75, 0.11, 0);
+    const probeHit = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 12, 10),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    probe.add(probeHit);
     const probeVec = createVectorArrow(VEC_COLORS.B, 0.028, 0.075, 0.18);
     probeVec.setLength(0.58);
     const rulerGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0.045, 0),
       new THREE.Vector3(0.75, 0.045, 0),
     ]);
-    const ruler = new THREE.Line(rulerGeo, new THREE.LineBasicMaterial({ color: 0xf8fafc }));
+    const ruler = new THREE.Line(rulerGeo, new THREE.LineBasicMaterial({ color: 0xf59e0b }));
     straight.add(probe, probeVec, ruler);
+
+    // Near-cap 3D ⊙/⊗ + breathing halo + 4 outward-tilted end-view arrows for paper-front / paper-back views
+    const paperCueGroup = new THREE.Group();
+    const cueMat = new THREE.MeshStandardMaterial({
+      color: VEC_COLORS.I,
+      emissive: VEC_COLORS.I,
+      emissiveIntensity: 0.55,
+      roughness: 0.25,
+    });
+    const cueRing = makeMesh(new THREE.TorusGeometry(0.145, 0.02, 12, 36), cueMat, { cast: false });
+    cueRing.rotation.x = Math.PI / 2;
+    const cueDot = makeMesh(new THREE.SphereGeometry(0.044, 14, 12), cueMat, { cast: false });
+    const cueCross = new THREE.Group();
+    const barGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.21, 10);
+    const b1 = makeMesh(barGeo, cueMat, { cast: false });
+    const b2 = makeMesh(barGeo, cueMat, { cast: false });
+    b1.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 1).normalize());
+    b2.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, -1).normalize());
+    cueCross.add(b1, b2);
+    const paperHaloMat = new THREE.MeshBasicMaterial({
+      color: VEC_COLORS.I,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const paperHalo = makeMesh(new THREE.RingGeometry(0.84, 1.0, 40), paperHaloMat, { cast: false, recv: false });
+    paperHalo.rotation.x = -Math.PI / 2;
+    const paperFlowArrows = [];
+    for (let i = 0; i < 4; i++) {
+      const a = createVectorArrow(VEC_COLORS.I, 0.016, 0.044, 0.105);
+      a.setLength(0.24);
+      paperFlowArrows.push(a);
+      paperCueGroup.add(a);
+    }
+    paperCueGroup.add(cueRing, cueDot, cueCross, paperHalo);
+    paperCueGroup.visible = false;
+    straight.add(paperCueGroup);
 
     const gripCue = buildRightHandGripCue();
     gripCue.position.set(0, -0.58, 0);
     const gripHandSlot = new THREE.Group();
-    gripHandSlot.position.set(0, -0.58, 0);
+    gripHandSlot.position.set(0, 0.44, 0);
     gripHandSlot.visible = false;
     straight.add(gripCue, gripHandSlot);
 
@@ -673,8 +803,9 @@ export class EmSceneEngine {
       coilBeads.push(b);
     }
 
-    // Long Solenoid sub-group
+    // Long Solenoid sub-group (stretchable coils/core/field + unstretched grip hand & N/S badges)
     const solenoid = new THREE.Group();
+    const solStretchGroup = new THREE.Group();
     const helixPts = [];
     const turns = 12;
     const len = 2.6;
@@ -685,7 +816,7 @@ export class EmSceneEngine {
     }
     const solCurve = new THREE.CatmullRomCurve3(helixPts);
     const solMesh = makeMesh(new THREE.TubeGeometry(solCurve, 260, 0.036, 10, false), copperMat);
-    solenoid.add(solMesh);
+    solStretchGroup.add(solMesh);
 
     const ironCore = makeMesh(
       new THREE.CylinderGeometry(0.33, 0.33, 2.35, 32).rotateZ(Math.PI / 2),
@@ -702,7 +833,7 @@ export class EmSceneEngine {
       })
     );
     ironCore.position.x = 0;
-    solenoid.add(ironCore);
+    solStretchGroup.add(ironCore);
 
     const solFieldGroup = new THREE.Group();
     for (const yOff of [-0.22, 0, 0.22]) {
@@ -728,33 +859,54 @@ export class EmSceneEngine {
       ]);
       solFieldGroup.add(makeMesh(new THREE.TubeGeometry(curve, 56, 0.015, 8, false), cyanMat, { cast: false }));
     }
-    solenoid.add(solFieldGroup);
+    solStretchGroup.add(solFieldGroup);
 
     const solBeads = [];
     for (let i = 0; i < 14; i++) {
       const b = makeMesh(beadGeo, beadMat, { cast: false });
-      solenoid.add(b);
+      solStretchGroup.add(b);
       solBeads.push(b);
     }
+    solenoid.add(solStretchGroup);
+
+    const solPoleN = makePoleSprite('N', '#dc2626');
+    const solPoleS = makePoleSprite('S', '#2563eb');
+    solPoleN.position.set(1.45, 0.78, 0);
+    solPoleS.position.set(-1.45, 0.78, 0);
+    const solGripSlot = new THREE.Group();
+    solGripSlot.position.set(0, -0.04, 0.64);
+    solGripSlot.visible = false;
+    solenoid.add(solPoleN, solPoleS, solGripSlot);
 
     g.add(straight, coilGrp, solenoid);
     this.s1 = {
       straight,
+      paper,
       straightRings,
       straightBeads,
       probe,
+      probeHit,
       probeVec,
       ruler,
+      paperCueGroup,
+      cueDot,
+      cueCross,
+      paperHalo,
+      paperFlowArrows,
       gripCue,
       gripHandSlot,
       coilGrp,
       coilAxisArrow,
       coilBeads,
       solenoid,
+      solStretchGroup,
       solCurve,
       ironCore,
       solFieldGroup,
       solBeads,
+      solPoleN,
+      solPoleS,
+      solGripSlot,
     };
   }
 
@@ -827,6 +979,58 @@ export class EmSceneEngine {
     flemingLeftSlot.position.set(0, 0.92, 0.35);
     single.add(flemingLeftSlot);
 
+    // 3D Catapult Field overlay (uniform B_ext + wire field streamlines & null X marker in z=0 plane)
+    const catapultGroup = new THREE.Group();
+    const catapultLineMat = new THREE.MeshBasicMaterial({
+      color: VEC_COLORS.B,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const catapultTubes = [];
+    for (let i = 0; i < 9; i++) {
+      const m = new THREE.Mesh(new THREE.BufferGeometry(), catapultLineMat);
+      catapultGroup.add(m);
+      catapultTubes.push(m);
+    }
+    const nullMarker = new THREE.Group();
+    const nullMat = new THREE.MeshStandardMaterial({
+      color: 0xf43f5e,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
+    const nBarGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.21, 10);
+    const nb1 = makeMesh(nBarGeo, nullMat, { cast: false });
+    const nb2 = makeMesh(nBarGeo, nullMat, { cast: false });
+    nb1.rotation.z = Math.PI / 4;
+    nb2.rotation.z = -Math.PI / 4;
+    const nullCv = document.createElement('canvas');
+    nullCv.width = 160;
+    nullCv.height = 64;
+    const nctx = nullCv.getContext('2d');
+    nctx.fillStyle = 'rgba(9, 13, 22, 0.86)';
+    nctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
+    nctx.lineWidth = 4;
+    nctx.fillRect(6, 6, 148, 52);
+    nctx.strokeRect(6, 6, 148, 52);
+    nctx.fillStyle = '#fda4af';
+    nctx.font = 'bold 34px system-ui, sans-serif';
+    nctx.textAlign = 'center';
+    nctx.textBaseline = 'middle';
+    nctx.fillText('B = 0', 80, 34);
+    const nullTex = new THREE.CanvasTexture(nullCv);
+    nullTex.colorSpace = THREE.SRGBColorSpace;
+    const nullLbl = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: nullTex, transparent: true, depthWrite: false, depthTest: false })
+    );
+    nullLbl.renderOrder = 14;
+    nullLbl.scale.set(0.42, 0.17, 1);
+    nullLbl.position.set(0.32, 0.02, 0.04);
+    nullMarker.add(nb1, nb2, nullLbl);
+    catapultGroup.add(nullMarker);
+    catapultGroup.visible = false;
+    single.add(catapultGroup);
+
     // Sub-mode 2: Parallel Current-Carrying Wires
     const parallel = new THREE.Group();
     const w1 = makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 2.9, 20), copperMat);
@@ -884,6 +1088,9 @@ export class EmSceneEngine {
     this.s2 = {
       single,
       singleBArrows,
+      catapultGroup,
+      catapultTubes,
+      nullMarker,
       wirePivot,
       sBeads,
       forceArrow,
@@ -1753,6 +1960,7 @@ export class EmSceneEngine {
 
     // Decoupled directional motion clock vs always-alive conventional-current flow clock
     const clampedDt = Math.min(dtSec, 0.05);
+    this._lastDt = clampedDt;
     if (!p.paused) {
       this.pulseTime += clampedDt * (p.speed || 1);
     }
@@ -1766,6 +1974,7 @@ export class EmSceneEngine {
     this.stageS2.visible = state.station === 2;
     this.stageMachine.visible = showMachine;
     this.stageS5.visible = state.station === 5;
+    this._s1WireActive = state.station === 1 && s.s1Mode === 'wire';
 
     if (showMachine) {
       this.picker.setParts(this.machine.parts);
@@ -1787,13 +1996,16 @@ export class EmSceneEngine {
       this._syncS5(s, p);
     }
 
-    // Monotonic camera preset transition
+    // Monotonic camera preset transition (including smooth camera.up for paper-front / paper-back views)
     if (this.camAnim) {
       const elapsed = performance.now() - this.camAnim.startMs;
       const u = Math.min(1, elapsed / this.camAnim.durationMs);
       const e = 1 - Math.pow(1 - u, 3);
       this.camera.position.lerpVectors(this.camAnim.fromPos, this.camAnim.toPos, e);
       this.controls.target.lerpVectors(this.camAnim.fromTarget, this.camAnim.toTarget, e);
+      if (this.camAnim.fromUp && this.camAnim.toUp) {
+        this.camera.up.copy(this.camAnim.fromUp).lerp(this.camAnim.toUp, e).normalize();
+      }
       if (u >= 1) this.camAnim = null;
     }
 
@@ -1802,30 +2014,86 @@ export class EmSceneEngine {
     this.labels.update();
   }
 
+  _updateS2Catapult3D(o, s, sign, sinT) {
+    const kMag = THREE.MathUtils.clamp(0.18 + (Math.abs(s.s2Current) / 8) * 0.44 * sinT, 0.18, 0.62);
+    const bVis = THREE.MathUtils.clamp(0.7 + (s.fieldB / 0.8) * 0.5, 0.7, 1.2);
+    const kVis = sign * kMag;
+    const key = `${sign}|${bVis.toFixed(2)}|${kMag.toFixed(2)}`;
+    if (this._catapultCacheKey === key) return;
+    this._catapultCacheKey = key;
+
+    // Null point sits at (0, kVis / bVis), clamped cleanly inside horseshoe gap (between yoke -0.42 & top 0.56)
+    const yNull = THREE.MathUtils.clamp(kVis / bVis, -0.34, 0.46);
+    o.nullMarker.position.set(0, yNull, 0.30);
+
+    // Integrate 9 streamlines in z=0 plane inside x ∈ [-0.85, +0.85], y ∈ [-0.38, +0.58]
+    const ySeeds = [-0.35, -0.26, -0.17, -0.09, -0.02, 0.06, 0.16, 0.28, 0.42];
+    const xMin = -0.85;
+    const xMax = 0.85;
+    const ds = 0.055;
+    o.catapultTubes.forEach((mesh, idx) => {
+      const sy = ySeeds[idx];
+      let x = xMin;
+      let y = sy;
+      const pts = [new THREE.Vector3(x, y, 0)];
+      for (let step = 0; step < 64; step++) {
+        const f1 = computeCatapultField({ B_vis: bVis, k_vis: kVis, x, y, minR: 0.07 });
+        if (f1.Bmag < 0.015) break;
+        const dx1 = f1.Bx / f1.Bmag;
+        const dy1 = f1.By / f1.Bmag;
+        const mx = x + dx1 * ds * 0.5;
+        const my = y + dy1 * ds * 0.5;
+        const f2 = computeCatapultField({ B_vis: bVis, k_vis: kVis, x: mx, y: my, minR: 0.07 });
+        if (f2.Bmag < 0.015) break;
+        x += (f2.Bx / f2.Bmag) * ds;
+        y += (f2.By / f2.Bmag) * ds;
+        if (y < -0.40 || y > 0.62 || x < xMin - 0.02) break;
+        if (Math.hypot(x, y) < 0.08) break;
+        pts.push(new THREE.Vector3(Math.min(xMax, x), y, 0));
+        if (x >= xMax) break;
+      }
+      if (mesh.geometry) mesh.geometry.dispose();
+      if (pts.length >= 3) {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        mesh.geometry = new THREE.TubeGeometry(curve, Math.min(44, pts.length * 2), 0.011, 6, false);
+        mesh.visible = true;
+      } else {
+        mesh.geometry = new THREE.BufferGeometry();
+        mesh.visible = false;
+      }
+    });
+  }
+
   _syncS1(s, p) {
     const o = this.s1;
     o.straight.visible = s.s1Mode === 'wire';
     o.coilGrp.visible = s.s1Mode === 'coil';
     o.solenoid.visible = s.s1Mode === 'solenoid';
 
+    const mask = (p && p.quizHideMask) || {};
     const I = s.s1Current;
     const sign = I >= 0 ? 1 : -1;
     const spd = Math.min(2.2, Math.abs(I) * 0.18 + 0.25);
     const animFlow = !p || p.animateCurrent !== false;
-    const showB = !p || p.showBField !== false;
-    const showV = !p || p.showVectors !== false;
-    const showH = !p || p.showHand !== false;
+    const showB = (!p || p.showBField !== false) && !mask.B;
+    const showV = (!p || p.showVectors !== false) && !mask.B;
+    const showH = (!p || p.showHand !== false) && !mask.hand;
+    const hideI = Boolean(mask.I);
 
     if (s.s1Mode === 'wire') {
       const res = computeStraightWireB({ I, r: s.s1Radius });
       const rScene = THREE.MathUtils.clamp(s.s1Radius * 14, 0.25, 1.35);
-      o.probe.position.set(rScene, 0.11, 0);
+      const phi = Number(s.s1ProbePhi) || 0;
+      const px = rScene * Math.cos(phi);
+      const pz = -rScene * Math.sin(phi);
+      o.probe.position.set(px, 0.11, pz);
       const posAttr = o.ruler.geometry.getAttribute('position');
       posAttr.setXYZ(0, 0, 0.045, 0);
-      posAttr.setXYZ(1, rScene, 0.045, 0);
+      posAttr.setXYZ(1, px, 0.045, pz);
       posAttr.needsUpdate = true;
-      o.probeVec.position.set(rScene, 0.12, 0);
-      o.probeVec.rotation.set((-Math.PI / 2) * sign, 0, 0); // -Z at +X for +Y current (CCW!)
+      o.probeVec.position.set(px, 0.12, pz);
+      const tan = new THREE.Vector3(-sign * Math.sin(phi), 0, -sign * Math.cos(phi)).normalize();
+      o.probeVec.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan);
       o.probeVec.setLength(THREE.MathUtils.clamp(0.28 + res.B_mT * 6, 0.25, 0.95));
       o.probeVec.visible = showV && res.direction !== 'none';
       o.straightRings.forEach((rg) => {
@@ -1833,18 +2101,58 @@ export class EmSceneEngine {
         rg.scale.set(1, 1, sign);
       });
       o.straightBeads.forEach((b, i) => {
-        b.visible = Math.abs(I) > 0.05 && animFlow;
+        b.visible = !hideI && Math.abs(I) > 0.05 && animFlow;
         const u = ((this.pulseTime * spd * 0.35 + i / o.straightBeads.length) % 1 + 1) % 1;
         b.position.set(0, sign * (u * 2.8 - 1.4), 0);
       });
-      const wantGrip = showH && Math.abs(I) > 0.05;
+
+      // Near-cap 3D ⊙/⊗ cue strictly in paper-front / paper-back views
+      const camPreset = (p && p.camPreset) || 'iso';
+      const isPaperCam = camPreset === 'paper-front' || camPreset === 'paper-back';
+      const isPaperBack = camPreset === 'paper-back';
+      if (o.paper && o.paper.material) {
+        o.paper.material.opacity = isPaperBack ? 0.14 : 0.78;
+      }
+      const showPaperCue = isPaperCam && !hideI && Math.abs(I) > 0.05;
+      o.paperCueGroup.visible = showPaperCue;
+      if (showPaperCue) {
+        const back = isPaperBack;
+        const toward = back ? -1 : 1;
+        const baseY = back ? -1.52 : 1.52;
+        o.paperCueGroup.position.set(0, baseY + toward * 0.18, 0);
+        const outToward = back ? I < 0 : I > 0;
+        o.cueDot.visible = outToward;
+        o.cueCross.visible = !outToward;
+        const phase = ((this.flowTime * 0.72) % 1 + 1) % 1;
+        const hr = outToward ? 0.09 + 0.19 * phase : 0.28 - 0.19 * phase;
+        o.paperHalo.scale.setScalar(hr);
+        o.paperHalo.material.opacity = 0.48 * (1 - phase);
+        const tilt = 0.48; // ~27.5 deg outward so cones read clearly end-on
+        o.paperFlowArrows.forEach((arr, i) => {
+          const a = (i / o.paperFlowArrows.length) * Math.PI * 2 + (animFlow ? this.flowTime * 0.65 * sign : 0);
+          arr.position.set(Math.cos(a) * 0.20, -toward * 0.12, Math.sin(a) * 0.20);
+          const dir = new THREE.Vector3(
+            Math.sin(tilt) * Math.cos(a),
+            sign * Math.cos(tilt),
+            Math.sin(tilt) * Math.sin(a)
+          ).normalize();
+          arr.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        });
+      }
+
+      const wantGrip = showH && !hideI && !isPaperBack && Math.abs(I) > 0.05;
       if (wantGrip) {
         this.ensureHandsLoaded();
       }
       if (wantGrip && this.rightGripHand) {
         o.gripCue.visible = false;
         o.gripHandSlot.visible = true;
-        this.rightGripHand.orientTo(new THREE.Vector3(0, sign, 0));
+        this.rightGripHand.setAxisDirection(new THREE.Vector3(0, 1, 0));
+        this.rightGripHand.updateMotion(this._lastDt, {
+          sign,
+          followB: Boolean(p && p.s1HandFollowB),
+          reduceMotion: !animFlow,
+        });
         if (p && p.viewMode === 'xray' && this.handBonesUrls.grip) {
           this.ensureHandBonesLoaded('grip', [this.rightGripHand]);
         }
@@ -1854,19 +2162,27 @@ export class EmSceneEngine {
         o.gripCue.rotation.z = sign > 0 ? 0 : Math.PI;
         o.gripCue.visible = wantGrip;
       }
+      o.solGripSlot.visible = false;
     } else if (s.s1Mode === 'coil') {
+      o.paperCueGroup.visible = false;
+      o.solGripSlot.visible = false;
       o.coilAxisArrow.rotation.x = sign > 0 ? Math.PI / 2 : -Math.PI / 2;
       o.coilAxisArrow.visible = showB && Math.abs(I) > 0.05;
       o.coilBeads.forEach((b, i) => {
-        b.visible = Math.abs(I) > 0.05 && animFlow;
-        const a = (this.pulseTime * spd * sign + (i / o.coilBeads.length) * Math.PI * 2);
+        b.visible = !hideI && Math.abs(I) > 0.05 && animFlow;
+        const a = this.pulseTime * spd * sign + (i / o.coilBeads.length) * Math.PI * 2;
         b.position.set(Math.cos(a) * 0.85, Math.sin(a) * 0.85, 0);
       });
     } else {
+      o.paperCueGroup.visible = false;
+      const solLen = THREE.MathUtils.clamp(Number(s.s1SolLength) || 0.2, 0.08, 0.4);
+      const lenScale = THREE.MathUtils.clamp(solLen / 0.2, 0.65, 1.35);
+      o.solStretchGroup.scale.set(lenScale, 1, 1);
+
       const res = computeSolenoidB({
         I,
         N: s.s1Turns,
-        length: 0.2,
+        length: solLen,
         softIronCore: s.s1SoftIron,
       });
       o.ironCore.position.x = THREE.MathUtils.lerp(o.ironCore.position.x, s.s1SoftIron ? 0 : 2.15, 0.16);
@@ -1874,34 +2190,69 @@ export class EmSceneEngine {
       o.solFieldGroup.visible = showB && res.polarity !== 'none';
       o.solFieldGroup.rotation.y = sign > 0 ? 0 : Math.PI;
       o.solBeads.forEach((b, i) => {
-        b.visible = Math.abs(I) > 0.05 && animFlow;
+        b.visible = !hideI && Math.abs(I) > 0.05 && animFlow;
         const t = ((this.pulseTime * spd * 0.18 * sign + i / o.solBeads.length) % 1 + 1) % 1;
         b.position.copy(o.solCurve.getPoint(t));
       });
+
+      // 3D floating N / S polarity sprites (swap cleanly with current sign, hidden under mask.B)
+      const showPoles = showB && res.polarity !== 'none';
+      o.solPoleN.visible = showPoles;
+      o.solPoleS.visible = showPoles;
+      const poleX = 1.38 * lenScale;
+      o.solPoleN.position.set(sign > 0 ? poleX : -poleX, 0.78, 0);
+      o.solPoleS.position.set(sign > 0 ? -poleX : poleX, 0.78, 0);
+
+      // Right-Hand Grip Rule gripping the solenoid (thumb +X when I > 0 -> N pole on right)
+      const wantSolHand = showH && !hideI && Math.abs(I) > 0.05;
+      if (wantSolHand) {
+        this.ensureHandsLoaded();
+      }
+      if (wantSolHand && this.rightGripSolenoid) {
+        o.solGripSlot.visible = true;
+        this.rightGripSolenoid.setAxisDirection(new THREE.Vector3(1, 0, 0));
+        this.rightGripSolenoid.updateMotion(this._lastDt, {
+          sign,
+          followB: false,
+          reduceMotion: !animFlow,
+        });
+      } else {
+        o.solGripSlot.visible = false;
+      }
     }
   }
 
   _syncS2(s, p) {
     const o = this.s2;
+    const mask = (p && p.quizHideMask) || {};
     const animFlow = !p || p.animateCurrent !== false;
-    const showB = !p || p.showBField !== false;
-    const showV = !p || p.showVectors !== false;
-    const showH = !p || p.showHand !== false;
+    const showB = (!p || p.showBField !== false) && !mask.B;
+    const showV = (!p || p.showVectors !== false) && !mask.F;
+    const showH = (!p || p.showHand !== false) && !mask.hand;
+    const hideI = Boolean(mask.I);
     o.single.visible = s.s2Mode === 'wire';
     o.parallel.visible = s.s2Mode === 'parallel';
     o.charge.visible = s.s2Mode === 'charge';
 
     if (s.s2Mode === 'wire') {
       this.ensureFlemingLeftLoaded();
-      o.singleBArrows.forEach((a) => { a.visible = showB; });
       o.wirePivot.rotation.y = ((90 - s.s2AngleDeg) * Math.PI) / 180;
       const sinT = Math.abs(Math.sin((s.s2AngleDeg * Math.PI) / 180));
+      const sign = s.s2Current >= 0 ? 1 : -1;
+      const catapultOn = showB && Boolean(s.s2ShowCatapult) && sinT > 0.05 && Math.abs(s.s2Current) > 0.05;
+      o.catapultGroup.visible = catapultOn;
+      if (catapultOn) {
+        this._updateS2Catapult3D(o, s, sign, sinT);
+      }
+      // Keep uniform center arrow off when catapult streamlines occupy z=0 to prevent clutter
+      o.singleBArrows.forEach((a, idx) => {
+        a.visible = showB && (!catapultOn || idx !== 1);
+      });
       o.forceArrow.visible = showV && sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
       o.forceArrow.rotation.z = s.s2Current >= 0 ? 0 : Math.PI;
       o.forceArrow.setLength(0.28 + 0.72 * sinT * (Math.abs(s.s2Current) / 8));
-      const sign = s.s2Current >= 0 ? 1 : -1;
       if (this.flemingLeftS2) {
-        const showHand = showH && sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
+        const showHand = showH && !hideI && sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
         this.flemingLeftS2.group.visible = showHand;
         if (showHand) {
           this.flemingLeftS2.orientTo(
@@ -1909,11 +2260,11 @@ export class EmSceneEngine {
             new THREE.Vector3(0, 0, sign),
             new THREE.Vector3(0, sign, 0)
           );
-          this.flemingLeftS2.setVectorsVisible({ B: showB, F: showV, I: true });
+          this.flemingLeftS2.setVectorsVisible({ B: showB, F: showV, I: !hideI });
         }
       }
       o.sBeads.forEach((b, i) => {
-        b.visible = Math.abs(s.s2Current) > 0.05 && animFlow;
+        b.visible = !hideI && Math.abs(s.s2Current) > 0.05 && animFlow;
         const u = ((this.pulseTime * 0.45 * sign + i / o.sBeads.length) % 1 + 1) % 1;
         b.position.set(0, 0, u * 1.9 - 0.95);
       });
@@ -1944,12 +2295,12 @@ export class EmSceneEngine {
       const s1Sign = s.s2Current >= 0 ? 1 : -1;
       const s2Sign = s.s2SameDir ? s1Sign : -s1Sign;
       o.pBeads1.forEach((b, i) => {
-        b.visible = Math.abs(s.s2Current) > 0.05 && animFlow;
+        b.visible = !hideI && Math.abs(s.s2Current) > 0.05 && animFlow;
         const u = ((this.pulseTime * 0.4 * s1Sign + i / o.pBeads1.length) % 1 + 1) % 1;
         b.position.set(-half, u * 2.6 - 1.3, 0);
       });
       o.pBeads2.forEach((b, i) => {
-        b.visible = Math.abs(s.s2Current2) > 0.05 && animFlow;
+        b.visible = !hideI && Math.abs(s.s2Current2) > 0.05 && animFlow;
         const u = ((this.pulseTime * 0.4 * s2Sign + i / o.pBeads2.length) % 1 + 1) % 1;
         b.position.set(half, u * 2.6 - 1.3, 0);
       });
@@ -1962,7 +2313,7 @@ export class EmSceneEngine {
         o.track.visible = false;
         const yPos = -(((this.pulseTime * 1.1) % 2.0 + 2.0) % 2.0) + 1.0;
         o.particle.position.set(0, yPos, 0);
-        o.vArr.visible = showV;
+        o.vArr.visible = !mask.F && (!p || p.showVectors !== false);
         o.vArr.position.copy(o.particle.position);
         o.vArr.quaternion.setFromUnitVectors(up, new THREE.Vector3(0, -1, 0));
         o.vArr.setLength(0.65);
@@ -1980,7 +2331,7 @@ export class EmSceneEngine {
         const vDir = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).normalize();
         // Force inward for electron (q<0) in B=-Y: q(v x B) = (-cos a, 0, -sin a)
         const fDir = new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a)).normalize();
-        o.vArr.visible = showV;
+        o.vArr.visible = !mask.F && (!p || p.showVectors !== false);
         o.vArr.position.copy(o.particle.position);
         o.vArr.quaternion.setFromUnitVectors(up, vDir);
         o.vArr.setLength(0.65);
@@ -1998,6 +2349,7 @@ export class EmSceneEngine {
     const p = state.pres;
     const isGen = state.station === 4;
     const isPractical = s.machineBuild === 'practical';
+    const mask = p.quizHideMask || {};
 
     // View mode: Exterior / Cutaway / X-Ray + Explode slider (works on S0, S3, and S4!)
     const viewMode = p.viewMode;
@@ -2014,7 +2366,7 @@ export class EmSceneEngine {
     m.curvedRight.visible = isPractical;
     m.uniformField.visible = !isPractical && (isGen || s.magnetEnabled);
     m.radialField.visible = isPractical && (isGen || s.magnetEnabled);
-    m.fieldGroup.visible = p.showBField && (isGen || s.magnetEnabled) && showOverlays;
+    m.fieldGroup.visible = p.showBField && !mask.B && (isGen || s.magnetEnabled) && showOverlays;
     m.lamCoreMesh.visible = s.softIronCore;
     m.simpleCoil1.visible = !isPractical && s.simpleTurns !== 4;
     m.simpleCoil4.visible = !isPractical && s.simpleTurns === 4;
@@ -2100,12 +2452,12 @@ export class EmSceneEngine {
 
       // Badges (open dashed when open-circuit!) & always-alive current beads
       const iDir = s.genLoadConnected ? gs.iA_sign : 0;
-      m.badgeA.visible = showOverlays && p.showVectors && !isPractical;
-      m.badgeB.visible = showOverlays && p.showVectors && !isPractical;
+      m.badgeA.visible = showOverlays && p.showVectors && !mask.I && !isPractical;
+      m.badgeB.visible = showOverlays && p.showVectors && !mask.I && !isPractical;
       m.badgeA.material.map = iDir > 0 ? this.tex.odot : iDir < 0 ? this.tex.otimes : this.tex.open;
       m.badgeB.material.map = iDir > 0 ? this.tex.otimes : iDir < 0 ? this.tex.odot : this.tex.open;
       m.currentBeads.forEach((b, idx) => {
-        b.visible = showOverlays && iDir !== 0 && p.animateCurrent !== false;
+        b.visible = showOverlays && !mask.I && iDir !== 0 && p.animateCurrent !== false;
         const t = ((this.flowTime * 0.8 * Math.sign(iDir) + idx / m.currentBeads.length) % 1 + 1) % 1;
         const side = idx < 4 ? -1 : 1;
         b.position.set(side * 0.45, 0, side < 0 ? -0.58 + t * 0.88 : 0.3 - t * 0.88);
@@ -2131,12 +2483,12 @@ export class EmSceneEngine {
       const fLen = THREE.MathUtils.clamp(0.2 + gs.lenzTorque * 4.5, 0.22, 0.72);
       m.fArrowA.setLength(fLen);
       m.fArrowB.setLength(fLen);
-      m.fArrowA.visible = showOverlays && p.showVectors && s.genLoadConnected && gs.fLenzA_sign !== 0;
+      m.fArrowA.visible = showOverlays && p.showVectors && !mask.F && s.genLoadConnected && gs.fLenzA_sign !== 0;
       m.fArrowB.visible = m.fArrowA.visible;
 
       m.flemingLeftSlotA.visible = false;
       m.flemingLeftSlotB.visible = false;
-      const wantRightHand = showOverlays && p.showHand;
+      const wantRightHand = showOverlays && p.showHand && !mask.hand;
       if (wantRightHand) {
         this.ensureHandsLoaded();
       }
@@ -2193,13 +2545,13 @@ export class EmSceneEngine {
       m.leadLeft.material = leadsOpen ? m.leadMatOpen : (s.batteryReversed ? m.leadMatPos : m.leadMatNeg);
 
       const iDir = ms.iA;
-      m.badgeA.visible = showOverlays && p.showVectors && !isPractical && state.station !== 0;
-      m.badgeB.visible = showOverlays && p.showVectors && !isPractical && state.station !== 0;
+      m.badgeA.visible = showOverlays && p.showVectors && !mask.I && !isPractical && state.station !== 0;
+      m.badgeB.visible = showOverlays && p.showVectors && !mask.I && !isPractical && state.station !== 0;
       m.badgeA.material.map = iDir > 0 ? this.tex.odot : iDir < 0 ? this.tex.otimes : this.tex.open;
       m.badgeB.material.map = iDir > 0 ? this.tex.otimes : iDir < 0 ? this.tex.odot : this.tex.open;
       const spd = Math.min(2.0, 0.25 + s.motorCurrent * 0.28);
       m.currentBeads.forEach((b, idx) => {
-        b.visible = showOverlays && iDir !== 0 && p.animateCurrent !== false;
+        b.visible = showOverlays && !mask.I && iDir !== 0 && p.animateCurrent !== false;
         const t = ((this.flowTime * spd * Math.sign(iDir) + idx / m.currentBeads.length) % 1 + 1) % 1;
         const side = idx < 4 ? -1 : 1;
         b.position.set(side * 0.45, 0, side < 0 ? -0.58 + t * 0.88 : 0.3 - t * 0.88);
@@ -2220,7 +2572,7 @@ export class EmSceneEngine {
       const fLen = THREE.MathUtils.clamp(0.26 + Math.abs(ms.torque) * 32.0, 0.24, 0.82);
       m.fArrowA.setLength(fLen);
       m.fArrowB.setLength(fLen);
-      m.fArrowA.visible = showOverlays && p.showVectors && ms.fA_sign !== 0 && state.station !== 0;
+      m.fArrowA.visible = showOverlays && p.showVectors && !mask.F && ms.fA_sign !== 0 && state.station !== 0;
       m.fArrowB.visible = m.fArrowA.visible;
 
       m.vArrowA.visible = false;
@@ -2235,6 +2587,7 @@ export class EmSceneEngine {
       const canShowHand =
         showOverlays &&
         p.showHand &&
+        !mask.hand &&
         state.station !== 0 &&
         handMode !== 'none' &&
         s.magnetEnabled &&
@@ -2425,8 +2778,11 @@ export class EmSceneEngine {
       ),
       s1VectorsVisible: Boolean(s1.probeVec && s1.probeVec.visible),
       s1HandVisible: Boolean((s1.gripCue && s1.gripCue.visible) || (s1.gripHandSlot && s1.gripHandSlot.visible)),
+      s1SolenoidHandVisible: Boolean(s1.solGripSlot && s1.solGripSlot.visible),
+      s2CatapultVisible: Boolean(s2.catapultGroup && s2.catapultGroup.visible),
       s2BFieldVisible: Boolean(
         (s2.single && s2.single.visible && s2.singleBArrows && s2.singleBArrows.some((a) => a.visible)) ||
+        (s2.single && s2.single.visible && s2.catapultGroup && s2.catapultGroup.visible) ||
         (s2.parallel && s2.parallel.visible && s2.pRing && s2.pRing.visible) ||
         (s2.charge && s2.charge.visible && s2.chargeBArrows && s2.chargeBArrows.some((a) => a.visible))
       ),

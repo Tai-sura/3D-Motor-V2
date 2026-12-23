@@ -763,3 +763,91 @@ export function computeGridTransmission({
     overloaded,
   };
 }
+
+// ---------------------------------------------------------------------------
+// S2 Catapult Field (Uniform B_ext along +X + Wire I along +Z) & Quiz Grader
+// ---------------------------------------------------------------------------
+
+/**
+ * Exact SI neutral/null point where wire B(r) cancels uniform B_ext.
+ * Convention: B_ext along +X (N left, S right); wire axis +Z (I > 0 out of page ⊙).
+ * For I_perp * B_ext > 0: wire field opposes B_ext ABOVE (+Y, sparse/null) and reinforces BELOW (-Y, dense),
+ * producing upward force F = I × B along +Y.
+ */
+export function computeCatapultNull({ B_ext = 0.25, I = 5, angleDeg = 90 } = {}) {
+  const b = Number(B_ext);
+  const curr = Number(I);
+  const ang = Number(angleDeg);
+  if (!Number.isFinite(b) || !Number.isFinite(curr) || !Number.isFinite(ang)) {
+    return { hasNull: false, rNullSI: Infinity, nullSide: 'none', denseSide: 'none', forceDirY: 0, I_perp: 0 };
+  }
+  const I_perp = cleanZero(curr * Math.sin((ang * Math.PI) / 180));
+  if (Math.abs(I_perp) < 1e-12 || Math.abs(b) < 1e-12) {
+    return { hasNull: false, rNullSI: Infinity, nullSide: 'none', denseSide: 'none', forceDirY: 0, I_perp: 0 };
+  }
+  const rNullSI = (MU_0 * Math.abs(I_perp)) / (TWO_PI * Math.abs(b));
+  const sign = Math.sign(I_perp) * Math.sign(b);
+  return {
+    hasNull: true,
+    rNullSI: cleanZero(rNullSI),
+    nullSide: sign > 0 ? 'above' : 'below',
+    denseSide: sign > 0 ? 'below' : 'above',
+    forceDirY: sign,
+    I_perp,
+  };
+}
+
+/**
+ * 2D stream-function catapult field in XY plane (wire at origin along +Z, B_ext along +X).
+ *   psi = B_vis * y - 0.5 * k_vis * ln(r^2)
+ *   Bx = dpsi/dy = B_vis - k_vis * y / r^2
+ *   By = -dpsi/dx = +k_vis * x / r^2
+ * Null point lies identically at (0, k_vis / B_vis).
+ */
+export function computeCatapultField({ B_vis = 1, k_vis = 0.45, x = 0, y = 0, minR = 0.04 } = {}) {
+  const r2 = Math.max(x * x + y * y, minR * minR);
+  const Bx = B_vis - (k_vis * y) / r2;
+  const By = (k_vis * x) / r2;
+  const psi = B_vis * y - 0.5 * k_vis * Math.log(r2);
+  return {
+    Bx: cleanZero(Bx),
+    By: cleanZero(By),
+    Bmag: cleanZero(Math.hypot(Bx, By)),
+    psi: cleanZero(psi),
+  };
+}
+
+const UNIT_FACTORS = Object.freeze({
+  B: { T: 1, mT: 1e-3, 'μT': 1e-6, uT: 1e-6, microT: 1e-6 },
+  F: { N: 1, mN: 1e-3 },
+  V: { V: 1, mV: 1e-3 },
+  torque: { 'N m': 1, 'N·m': 1, 'mN m': 1e-3, 'mN·m': 1e-3 },
+});
+
+/**
+ * Validate a student numeric answer + unit against expectedSI within relative tolerance.
+ */
+export function checkNumericAnswer(expectedSI, value, unit, quantity = 'B', relTol = 0.015) {
+  const raw = typeof value === 'string' ? value.trim() : value;
+  const v = raw === '' || raw === null || raw === undefined ? NaN : Number(raw);
+  if (!Number.isFinite(v)) {
+    return { ok: false, reason: 'nan', rel: Infinity, valueSI: NaN, expectedSI };
+  }
+  const table = UNIT_FACTORS[quantity] || UNIT_FACTORS.B;
+  const uKey = String(unit || '').trim();
+  const factor = table[uKey];
+  if (!factor) {
+    return { ok: false, reason: 'unit', rel: Infinity, valueSI: NaN, expectedSI };
+  }
+  const valueSI = v * factor;
+  const denom = Math.max(Math.abs(expectedSI), 1e-12);
+  const rel = Math.abs(valueSI - expectedSI) / denom;
+  return {
+    ok: rel <= relTol,
+    reason: rel <= relTol ? 'ok' : 'tolerance',
+    rel,
+    valueSI,
+    expectedSI,
+  };
+}
+

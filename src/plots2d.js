@@ -12,6 +12,8 @@ import {
   sampleGeneratorWaveforms,
   computeEddyComparison,
   computeGridTransmission,
+  computeCatapultNull,
+  computeCatapultField,
   formatSigFigs,
   formatAutoPrefix,
 } from './emPhysics.js';
@@ -132,33 +134,91 @@ export function renderCrossSection2D(canvas, state) {
   const cy = h / 2 + 8;
   const unit = Math.min(w, h - 22) * 0.36; // sx === sy === unit
 
+  const mask = state.pres.quizHideMask || {};
+  const back = Boolean(state.pres.viewingBack);
+
   if (state.station === 1) {
-    drawTitle(ctx, zh ? '1:1 橫截面 · 磁場方向' : '1:1 Cross-Section · B Direction');
     if (s.s1Mode === 'wire') {
+      drawTitle(
+        ctx,
+        back
+          ? (zh ? '1:1 紙背截面 (−Y 觀察)' : '1:1 Paper-Back (−Y View)')
+          : (zh ? '1:1 橫截面 · 磁場方向' : '1:1 Cross-Section · B Direction'),
+        10,
+        14,
+        back ? C.gold : C.text
+      );
       const res = computeStraightWireB({ I: s.s1Current, r: s.s1Radius });
-      for (const f of [0.45, 0.78, 1.08]) {
-        ctx.strokeStyle = res.direction === 'none' ? 'rgba(100,116,139,0.28)' : 'rgba(34,211,238,0.48)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(cx, cy, unit * f, 0, Math.PI * 2);
-        ctx.stroke();
+      const visDir = back
+        ? res.direction === 'ccw'
+          ? 'cw'
+          : res.direction === 'cw'
+            ? 'ccw'
+            : 'none'
+        : res.direction;
+      const visSign = Math.abs(s.s1Current) < 1e-6 ? 0 : (back ? -Math.sign(s.s1Current) : Math.sign(s.s1Current));
+
+      if (!mask.B) {
+        for (const f of [0.45, 0.78, 1.08]) {
+          ctx.strokeStyle = visDir === 'none' ? 'rgba(100,116,139,0.28)' : 'rgba(34,211,238,0.48)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, unit * f, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (visDir !== 'none') {
+          const sgn = visDir === 'ccw' ? -1 : 1;
+          drawArrow2D(ctx, cx, cy - unit * 0.78, cx + sgn * 14, cy - unit * 0.78, C.cyan, 2);
+          drawArrow2D(ctx, cx, cy + unit * 0.78, cx - sgn * 14, cy + unit * 0.78, C.cyan, 2);
+        }
       }
-      if (res.direction !== 'none') {
-        const sgn = res.direction === 'ccw' ? -1 : 1;
-        drawArrow2D(ctx, cx, cy - unit * 0.78, cx + sgn * 14, cy - unit * 0.78, C.cyan, 2);
-        drawArrow2D(ctx, cx, cy + unit * 0.78, cx - sgn * 14, cy + unit * 0.78, C.cyan, 2);
+      if (!mask.I) {
+        drawBadge(ctx, cx, cy, 13, visSign, C.gold);
+      } else {
+        drawBadge(ctx, cx, cy, 13, 0, C.muted);
       }
-      drawBadge(ctx, cx, cy, 13, Math.abs(s.s1Current) < 1e-6 ? 0 : s.s1Current > 0 ? 1 : -1, C.gold);
+
       const pr = Math.min(1.05, Math.max(0.22, (s.s1Radius / 0.12) * 0.95)) * unit;
+      const phi = Number(s.s1ProbePhi) || 0;
+      const px = back ? cx - pr * Math.cos(phi) : cx + pr * Math.cos(phi);
+      const py = cy - pr * Math.sin(phi);
+      ctx.strokeStyle = 'rgba(245,158,11,0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (!mask.B && visDir !== 'none') {
+        // Tangent at probe matching observer-relative sense
+        const sgn = visDir === 'ccw' ? -1 : 1;
+        const rx = (px - cx) / Math.max(1, pr);
+        const ry = (py - cy) / Math.max(1, pr);
+        const tx = -sgn * ry;
+        const ty = sgn * rx;
+        drawArrow2D(ctx, px, py, px + tx * 24, py + ty * 24, C.cyan, 2.2);
+      }
       ctx.fillStyle = '#f43f5e';
       ctx.beginPath();
-      ctx.arc(cx + pr, cy, 5, 0, Math.PI * 2);
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = C.muted;
+      ctx.fillStyle = back ? C.gold : C.muted;
       ctx.font = '10px system-ui';
       ctx.textAlign = 'center';
-      ctx.fillText(res.direction === 'ccw' ? 'CCW (⊙)' : res.direction === 'cw' ? 'CW (⊗)' : 'I = 0', cx, h - 8);
+      ctx.fillText(
+        mask.B || mask.I
+          ? (zh ? '已遮罩（作答後揭示）' : 'Hidden until submit')
+          : visDir === 'ccw'
+            ? (back ? (zh ? '紙背視：CCW (⊙)' : 'Back: CCW (⊙)') : 'CCW (⊙)')
+            : visDir === 'cw'
+              ? (back ? (zh ? '紙背視：CW (⊗)' : 'Back: CW (⊗)') : 'CW (⊗)')
+              : 'I = 0',
+        cx,
+        h - 8
+      );
     } else if (s.s1Mode === 'solenoid') {
+      drawTitle(ctx, zh ? '1:1 截面 · 長螺線管磁極' : '1:1 Section · Solenoid Poles');
       const bw = unit * 1.45;
       const bh = unit * 0.72;
       ctx.strokeStyle = C.gold;
@@ -170,13 +230,12 @@ export function renderCrossSection2D(canvas, state) {
       }
       const hasI = Math.abs(s.s1Current) >= 1e-6;
       const dir = s.s1Current > 0 ? 1 : -1;
-      // Winding cross-section dots matching Right-Hand Grip Rule (top=⊙, bottom=⊗ for +B right)
       for (let i = 0; i < 5; i++) {
         const wx = cx - bw * 0.38 + (bw * 0.76 * i) / 4;
-        drawBadge(ctx, wx, cy - bh / 2, 5.5, hasI ? dir : 0, C.gold);
-        drawBadge(ctx, wx, cy + bh / 2, 5.5, hasI ? -dir : 0, C.gold);
+        drawBadge(ctx, wx, cy - bh / 2, 5.5, !mask.I && hasI ? dir : 0, C.gold);
+        drawBadge(ctx, wx, cy + bh / 2, 5.5, !mask.I && hasI ? -dir : 0, C.gold);
       }
-      if (hasI) {
+      if (!mask.B && hasI) {
         for (const dy of [-0.14, 0, 0.14]) {
           drawArrow2D(ctx, cx - bw * 0.4 * dir, cy + dy * unit, cx + bw * 0.4 * dir, cy + dy * unit, C.cyan, 1.8);
         }
@@ -185,13 +244,14 @@ export function renderCrossSection2D(canvas, state) {
         ctx.textAlign = 'center';
         ctx.fillText(dir > 0 ? 'S' : 'N', cx - bw / 2 - 14, cy + 4);
         ctx.fillText(dir > 0 ? 'N' : 'S', cx + bw / 2 + 14, cy + 4);
-      } else {
+      } else if (!hasI) {
         ctx.fillStyle = C.muted;
         ctx.font = '10px system-ui';
         ctx.textAlign = 'center';
         ctx.fillText('I = 0 · B = 0', cx, h - 8);
       }
     } else {
+      drawTitle(ctx, zh ? '1:1 橫截面 · 磁場方向' : '1:1 Cross-Section · B Direction');
       const hasI = Math.abs(s.s1Current) >= 1e-6;
       const dir = s.s1Current > 0 ? 1 : -1;
       const rLoop = unit * 0.75;
@@ -200,30 +260,34 @@ export function renderCrossSection2D(canvas, state) {
       ctx.beginPath();
       ctx.arc(cx, cy, rLoop, 0, Math.PI * 2);
       ctx.stroke();
-      if (hasI) {
-        // CCW loop (+I) => N facing viewer (odot)
+      if (!mask.I && hasI) {
         drawArrow2D(ctx, cx, cy - rLoop, cx - dir * 16, cy - rLoop, C.gold, 2.2);
         drawArrow2D(ctx, cx, cy + rLoop, cx + dir * 16, cy + rLoop, C.gold, 2.2);
       }
-      drawBadge(ctx, cx, cy, 12, hasI ? dir : 0, C.cyan);
+      drawBadge(ctx, cx, cy, 12, !mask.B && hasI ? dir : 0, C.cyan);
       ctx.fillStyle = C.muted;
       ctx.font = '10px system-ui';
       ctx.textAlign = 'center';
-      ctx.fillText(hasI ? (dir > 0 ? (zh ? '前端 N 極 (⊙)' : 'Front: N (⊙)') : (zh ? '前端 S 極 (⊗)' : 'Front: S (⊗)')) : 'I = 0', cx, h - 8);
+      ctx.fillText(hasI && !mask.B ? (dir > 0 ? (zh ? '前端 N 極 (⊙)' : 'Front: N (⊙)') : (zh ? '前端 S 極 (⊗)' : 'Front: S (⊗)')) : 'I = 0', cx, h - 8);
     }
     return;
   }
 
   if (state.station === 2) {
-    drawTitle(ctx, zh ? '1:1 截面 · 磁力方向' : '1:1 Section · Force Vector');
+    drawTitle(
+      ctx,
+      s.s2Mode === 'wire' && s.s2ShowCatapult
+        ? (zh ? '1:1 截面 · 彈弓場與中性點' : '1:1 Section · Catapult Field')
+        : (zh ? '1:1 截面 · 磁力方向' : '1:1 Section · Force Vector')
+    );
     if (s.s2Mode === 'parallel') {
       const res = computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d: s.s2Sep, sameDirection: s.s2SameDir });
       const off = unit * 0.65;
       const s1 = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
       const s2 = Math.abs(s.s2Current2) < 1e-6 ? 0 : s.s2SameDir ? s1 : -s1;
-      drawBadge(ctx, cx - off, cy, 12, s1, C.gold);
-      drawBadge(ctx, cx + off, cy, 12, s2, C.gold);
-      if (res.interaction !== 'zero') {
+      drawBadge(ctx, cx - off, cy, 12, mask.I ? 0 : s1, C.gold);
+      drawBadge(ctx, cx + off, cy, 12, mask.I ? 0 : s2, C.gold);
+      if (!mask.F && res.interaction !== 'zero') {
         const sgn = res.interaction === 'attract' ? 1 : -1;
         drawArrow2D(ctx, cx - off + sgn * 14, cy, cx - off + sgn * 44, cy, C.violet, 2.6);
         drawArrow2D(ctx, cx + off - sgn * 14, cy, cx + off - sgn * 44, cy, C.violet, 2.6);
@@ -232,32 +296,121 @@ export function renderCrossSection2D(canvas, state) {
       ctx.font = '10px system-ui';
       ctx.textAlign = 'center';
       ctx.fillText(
-        res.interaction === 'attract' ? (zh ? '同向相吸' : 'Attract') : res.interaction === 'repel' ? (zh ? '反向相斥' : 'Repel') : 'F = 0',
+        mask.F
+          ? (zh ? '磁力已遮罩' : 'Force hidden')
+          : res.interaction === 'attract'
+            ? (zh ? '同向相吸' : 'Attract')
+            : res.interaction === 'repel'
+              ? (zh ? '反向相斥' : 'Repel')
+              : 'F = 0',
         cx,
         h - 8
       );
     } else if (s.s2Mode === 'wire') {
-      ctx.fillStyle = 'rgba(220,38,38,0.85)';
-      ctx.fillRect(cx - unit * 1.15, cy - unit * 0.62, 18, unit * 1.24);
-      ctx.fillStyle = 'rgba(37,99,235,0.85)';
-      ctx.fillRect(cx + unit * 1.15 - 18, cy - unit * 0.62, 18, unit * 1.24);
+      const poleX = unit * 1.15;
+      const poleW = 16;
+      ctx.fillStyle = 'rgba(220,38,38,0.88)';
+      ctx.fillRect(cx - poleX, cy - unit * 0.85, poleW, unit * 1.7);
+      ctx.fillStyle = 'rgba(37,99,235,0.88)';
+      ctx.fillRect(cx + poleX - poleW, cy - unit * 0.85, poleW, unit * 1.7);
       ctx.fillStyle = '#fff';
       ctx.font = '700 11px system-ui';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('N', cx - unit * 1.15 + 9, cy);
-      ctx.fillText('S', cx + unit * 1.15 - 9, cy);
-      drawArrow2D(ctx, cx - unit * 0.85, cy, cx + unit * 0.85, cy, C.cyan, 1.8);
-      const iSign = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
-      drawBadge(ctx, cx, cy, 12, iSign, C.gold);
+      ctx.fillText('N', cx - poleX + poleW / 2, cy);
+      ctx.fillText('S', cx + poleX - poleW / 2, cy);
+
       const res = computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg });
-      if (!res.isParallel && iSign !== 0) {
+      const iSign = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
+      const nullInfo = computeCatapultNull({ B_ext: s.fieldB, I: s.s2Current, angleDeg: s.s2AngleDeg });
+      const showCatapult = Boolean(s.s2ShowCatapult) && !res.isParallel && iSign !== 0 && !mask.B;
+
+      if (showCatapult) {
+        const kMag = Math.min(0.62, Math.max(0.22, 0.22 + (Math.abs(s.s2Current) / 8) * 0.36 * Math.abs(res.sinTheta)));
+        const bVis = Math.min(1.2, Math.max(0.7, 0.7 + (s.fieldB / 0.8) * 0.5));
+        const kVis = iSign * kMag;
+        const xSpan = poleX - poleW - 3;
+        const ySpan = unit * 0.84;
+        const ySeeds = [-0.72, -0.54, -0.37, -0.21, -0.07, 0.09, 0.27, 0.48, 0.68];
+        ctx.save();
+        ctx.strokeStyle = 'rgba(34,211,238,0.78)';
+        ctx.lineWidth = 1.45;
+        const ds = 0.045;
+        for (const sy of ySeeds) {
+          let x = -0.95;
+          let y = sy;
+          ctx.beginPath();
+          ctx.moveTo(cx + (x / 0.95) * xSpan, cy - (y / 0.85) * ySpan);
+          for (let step = 0; step < 72; step++) {
+            const f1 = computeCatapultField({ B_vis: bVis, k_vis: kVis, x, y, minR: 0.06 });
+            if (f1.Bmag < 0.015) break;
+            const mx = x + (f1.Bx / f1.Bmag) * ds * 0.5;
+            const my = y + (f1.By / f1.Bmag) * ds * 0.5;
+            const f2 = computeCatapultField({ B_vis: bVis, k_vis: kVis, x: mx, y: my, minR: 0.06 });
+            if (f2.Bmag < 0.015) break;
+            x += (f2.Bx / f2.Bmag) * ds;
+            y += (f2.By / f2.Bmag) * ds;
+            if (Math.abs(y) > 0.88 || x < -0.98 || Math.hypot(x, y) < 0.08) break;
+            ctx.lineTo(cx + (Math.min(0.95, x) / 0.95) * xSpan, cy - (y / 0.85) * ySpan);
+            if (x >= 0.95) break;
+          }
+          ctx.stroke();
+        }
+        // Rose-amber × Neutral / Null Point marker (B_net = 0)
+        const yNullNorm = Math.max(-0.74, Math.min(0.74, kVis / bVis));
+        const nx = cx;
+        const ny = cy - (yNullNorm / 0.85) * ySpan;
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(nx - 5.5, ny - 5.5);
+        ctx.lineTo(nx + 5.5, ny + 5.5);
+        ctx.moveTo(nx + 5.5, ny - 5.5);
+        ctx.lineTo(nx - 5.5, ny + 5.5);
+        ctx.stroke();
+        ctx.fillStyle = '#fda4af';
+        ctx.font = '700 9px system-ui';
+        ctx.textAlign = 'left';
+        ctx.fillText('B=0', nx + 8, ny + 1);
+
+        // Dense / Sparse visual badges with dark pill backing
+        const sparseY = iSign > 0 ? cy - ySpan * 0.78 : cy + ySpan * 0.78;
+        const denseY = iSign > 0 ? cy + ySpan * 0.78 : cy - ySpan * 0.78;
+        const drawPill = (label, py, color) => {
+          ctx.font = '700 9px system-ui';
+          const tw = ctx.measureText(label).width + 8;
+          const rx = cx + xSpan - 4 - tw;
+          ctx.fillStyle = 'rgba(9,13,22,0.82)';
+          ctx.fillRect(rx, py - 7, tw, 13);
+          ctx.fillStyle = color;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, cx + xSpan - 8, py);
+        };
+        drawPill(zh ? '疏 · 抵消' : 'Sparse', sparseY, 'rgba(253,164,175,0.96)');
+        drawPill(zh ? '密 · 疊加' : 'Dense', denseY, 'rgba(103,232,249,0.98)');
+        ctx.restore();
+      } else if (!mask.B) {
+        drawArrow2D(ctx, cx - unit * 0.85, cy, cx + unit * 0.85, cy, C.cyan, 1.8);
+      }
+
+      drawBadge(ctx, cx, cy, 11.5, mask.I ? 0 : iSign, C.gold);
+      if (!mask.F && !res.isParallel && iSign !== 0) {
         const dir = iSign > 0 ? -1 : 1; // +Z x +X = +Y (canvas -Y is up)
-        drawArrow2D(ctx, cx, cy + dir * 14, cx, cy + dir * (22 + 38 * Math.abs(res.sinTheta)), C.violet, 2.8);
+        drawArrow2D(ctx, cx, cy + dir * 13, cx, cy + dir * (22 + 34 * Math.abs(res.sinTheta)), C.violet, 2.8);
       }
       ctx.fillStyle = C.muted;
       ctx.font = '10px system-ui';
-      ctx.fillText(res.isParallel ? (zh ? '平行 B ⇒ F = 0' : 'Parallel ⇒ F = 0') : `θ = ${s.s2AngleDeg}°`, cx, h - 8);
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        res.isParallel
+          ? (zh ? '平行 B ⇒ F = 0' : 'Parallel ⇒ F = 0')
+          : nullInfo.hasNull
+            ? `θ=${s.s2AngleDeg}° · r₀=${formatAutoPrefix(nullInfo.rNullSI, 'm')}`
+            : `θ = ${s.s2AngleDeg}°`,
+        cx,
+        h - 8
+      );
     } else {
       // Moving electron (chargeSign = -1) in B = ⊗ (-Z, into page)
       // At top: v = +X, B = -Z => v × B = +Y; since q < 0, F = q(v × B) = -Y (downward toward center, CW circle!)
@@ -690,6 +843,25 @@ export function renderGraph2D(canvas, state) {
   const { ctx, w, h } = prepCanvas(canvas);
   const zh = state.prefs.lang === 'zh';
   const s = state.sci;
+  const mask = (state.pres && state.pres.quizHideMask) || {};
+  if ((state.station === 1 && mask.B) || (state.station === 2 && mask.F)) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(9,13,22,0.88)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(245,158,11,0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(12, 12, Math.max(10, w - 24), Math.max(10, h - 24));
+    ctx.fillStyle = C.gold;
+    ctx.font = '600 11.5px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const msg = zh
+      ? '防劇透遮罩啟用中 · 作答或按「揭示 3D 答案」顯示曲線'
+      : 'Anti-spoiler active · Submit or click "Reveal 3D Answer"';
+    ctx.fillText(msg, w / 2, h / 2, Math.max(80, w - 40));
+    ctx.restore();
+    return;
+  }
   const padL = 62;
   const padR = 14;
   const padT = 26;
@@ -718,16 +890,54 @@ export function renderGraph2D(canvas, state) {
 
   if (state.station === 1) {
     if (s.s1Mode === 'solenoid') {
-      drawTitle(ctx, zh ? '螺線管軸向 B(x)（管口 ≈ B/2）' : 'Solenoid Axial B(x) (ends ≈ B/2)');
-      const res = computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: 0.2, softIronCore: s.s1SoftIron });
+      const solLen = Math.max(0.08, Math.min(0.4, Number(s.s1SolLength) || 0.2));
+      drawTitle(
+        ctx,
+        zh
+          ? `螺線管軸向 B(x) · ℓ=${formatSigFigs(solLen * 100, 3)} cm (管口 ≈ B/2)`
+          : `Solenoid B(x) · ℓ=${formatSigFigs(solLen * 100, 3)} cm (ends ≈ B/2)`
+      );
+      const res = computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: solLen, softIronCore: s.s1SoftIron });
       const bMax = Math.max(res.B_center, 1e-9);
+      const span = 0.56;
       drawAxes(padT + gh);
+
+      // Dashed B/2 horizontal reference & ±ℓ/2 coil mouth markers
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = 'rgba(245,158,11,0.55)';
+      ctx.lineWidth = 1.1;
+      const yHalf = padT + gh - 0.46 * gh;
+      ctx.beginPath();
+      ctx.moveTo(padL, yHalf);
+      ctx.lineTo(padL + gw, yHalf);
+      ctx.stroke();
+      const xL = padL + ((-solLen / 2 + span / 2) / span) * gw;
+      const xR = padL + ((solLen / 2 + span / 2) / span) * gw;
+      ctx.strokeStyle = 'rgba(148,163,184,0.45)';
+      ctx.beginPath();
+      ctx.moveTo(xL, padT);
+      ctx.lineTo(xL, padT + gh);
+      ctx.moveTo(xR, padT);
+      ctx.lineTo(xR, padT + gh);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = C.gold;
+      ctx.font = '9px system-ui';
+      ctx.textAlign = 'left';
+      ctx.fillText('B/2', padL + 4, yHalf - 5);
+      ctx.fillStyle = C.muted;
+      ctx.textAlign = 'center';
+      ctx.fillText('−ℓ/2', xL, h - 6);
+      ctx.fillText('+ℓ/2', xR, h - 6);
+      ctx.restore();
+
       ctx.strokeStyle = C.cyan;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
-      for (let i = 0; i <= 100; i++) {
-        const u = i / 100;
-        const xM = (u - 0.5) * 0.4;
+      for (let i = 0; i <= 120; i++) {
+        const u = i / 120;
+        const xM = (u - 0.5) * span;
         const y = res.B_center < 1e-9 ? padT + gh : padT + gh - (res.sampleAxialB(xM) / bMax) * gh * 0.92;
         const x = padL + u * gw;
         if (i === 0) ctx.moveTo(x, y);
@@ -766,34 +976,101 @@ export function renderGraph2D(canvas, state) {
       ctx.fillText('4 A', padL + gw * 0.5, h - 6);
       ctx.fillText('8 A', padL + gw, h - 6);
     } else {
-      drawTitle(ctx, zh ? '磁場強度 B(r) ∝ 1/r' : 'Field Strength B(r) ∝ 1/r');
-      const rMax = 0.12;
-      const rawRef = computeStraightWireB({ I: s.s1Current, r: 0.01 }).B;
-      const bRef = Math.max(rawRef, 1e-9);
-      drawAxes(padT + gh);
-      ctx.strokeStyle = C.cyan;
-      ctx.lineWidth = 2.2;
+      // Side-by-side dual plots: B–I (linear through origin) & B–r (inverse 1/r curve)
+      const gap = 16;
+      const leftPad = 50;
+      const subW = Math.max(44, (w - leftPad - 12 - gap - 44) / 2);
+      const lX0 = leftPad;
+      const rX0 = leftPad + subW + gap + 44;
+
+      // Left: B–I (fixed r)
+      const iMax = 8;
+      const bMaxI = computeStraightWireB({ I: iMax, r: s.s1Radius }).B;
+      drawTitle(ctx, zh ? 'B–I (固定 r)' : 'B–I (fixed r)', lX0 - 4, 14, C.gold);
+      ctx.strokeStyle = C.grid;
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 2; i++) {
+        const y = padT + (gh * i) / 2;
+        ctx.beginPath();
+        ctx.moveTo(lX0, y);
+        ctx.lineTo(lX0 + subW, y);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = C.axis;
       ctx.beginPath();
-      for (let i = 0; i <= 80; i++) {
-        const r = 0.01 + (i / 80) * (rMax - 0.01);
+      ctx.moveTo(lX0, padT);
+      ctx.lineTo(lX0, padT + gh);
+      ctx.lineTo(lX0 + subW, padT + gh);
+      ctx.stroke();
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(lX0, padT + gh);
+      ctx.lineTo(lX0 + subW, padT + gh * 0.08);
+      ctx.stroke();
+      const absI = Math.min(iMax, Math.abs(s.s1Current));
+      const bNowI = computeStraightWireB({ I: absI, r: s.s1Radius }).B;
+      ctx.fillStyle = C.gold;
+      ctx.beginPath();
+      ctx.arc(lX0 + (absI / iMax) * subW, padT + gh - (bNowI / Math.max(bMaxI, 1e-9)) * gh * 0.92, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.muted;
+      ctx.font = '9px system-ui';
+      ctx.textAlign = 'right';
+      ctx.fillText(formatAutoPrefix(bMaxI, 'T'), lX0 - 4, padT + 6);
+      ctx.textAlign = 'left';
+      ctx.fillText('0', lX0, h - 6);
+      ctx.textAlign = 'right';
+      ctx.fillText(`${iMax} A`, lX0 + subW, h - 6);
+
+      // Right: B–r (fixed I, B ∝ 1/r)
+      const rMin = 0.01;
+      const rMax = 0.12;
+      const rawRef = computeStraightWireB({ I: s.s1Current, r: rMin }).B;
+      const bRef = Math.max(rawRef, 1e-9);
+      drawTitle(ctx, zh ? 'B–r ∝ 1/r' : 'B–r ∝ 1/r', rX0 - 4, 14, C.cyan);
+      ctx.strokeStyle = C.grid;
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 2; i++) {
+        const y = padT + (gh * i) / 2;
+        ctx.beginPath();
+        ctx.moveTo(rX0, y);
+        ctx.lineTo(rX0 + subW, y);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = C.axis;
+      ctx.beginPath();
+      ctx.moveTo(rX0, padT);
+      ctx.lineTo(rX0, padT + gh);
+      ctx.lineTo(rX0 + subW, padT + gh);
+      ctx.stroke();
+      ctx.strokeStyle = C.cyan;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i <= 60; i++) {
+        const r = rMin + (i / 60) * (rMax - rMin);
         const b = computeStraightWireB({ I: s.s1Current, r }).B;
-        const x = padL + ((r - 0.01) / (rMax - 0.01)) * gw;
-        const y = rawRef < 1e-9 ? padT + gh : padT + gh - Math.min(1, b / bRef) * gh * 0.94;
+        const x = rX0 + ((r - rMin) / (rMax - rMin)) * subW;
+        const y = rawRef < 1e-9 ? padT + gh : padT + gh - Math.min(1, b / bRef) * gh * 0.92;
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
       ctx.stroke();
-      const cur = computeStraightWireB({ I: s.s1Current, r: s.s1Radius });
-      const px = padL + ((Math.min(Math.max(cur.r, 0.01), rMax) - 0.01) / (rMax - 0.01)) * gw;
-      const py = rawRef < 1e-9 ? padT + gh : padT + gh - Math.min(1, cur.B / bRef) * gh * 0.94;
+      const curR = computeStraightWireB({ I: s.s1Current, r: s.s1Radius });
+      const px = rX0 + ((Math.min(Math.max(curR.r, rMin), rMax) - rMin) / (rMax - rMin)) * subW;
+      const py = rawRef < 1e-9 ? padT + gh : padT + gh - Math.min(1, curR.B / bRef) * gh * 0.92;
       ctx.fillStyle = '#f43f5e';
       ctx.beginPath();
-      ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = C.muted;
-      ctx.font = '9.5px system-ui';
+      ctx.font = '9px system-ui';
       ctx.textAlign = 'right';
-      ctx.fillText(rawRef < 1e-9 ? '0.00 T' : formatAutoPrefix(rawRef, 'T'), padL - 5, padT + 7);
+      ctx.fillText(rawRef < 1e-9 ? '0 T' : formatAutoPrefix(rawRef, 'T'), rX0 - 7, padT + 6);
+      ctx.textAlign = 'left';
+      ctx.fillText('1 cm', rX0, h - 6);
+      ctx.textAlign = 'right';
+      ctx.fillText('12 cm', rX0 + subW, h - 6);
     }
     return;
   }

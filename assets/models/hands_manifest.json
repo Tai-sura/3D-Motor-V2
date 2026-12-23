@@ -18,9 +18,9 @@
       "hasSssPack": false
     },
     "grip": {
-      "url": null,
+      "url": "./assets/models/righthandgrip-web.glb",
       "bonesUrl": null,
-      "format": "procedural-fallback",
+      "format": "tripo-grip-v1",
       "hasSssPack": false
     }
   }
