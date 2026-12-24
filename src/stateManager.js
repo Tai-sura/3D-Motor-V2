@@ -72,7 +72,6 @@ export function createInitialState() {
       showVectors: true,
       showHand: true,
       handMode: 'left', // 'none' | 'left' | 'right' | 'both'
-      showEye: false,
       s1HandFollowB: false,
       viewingBack: false,
       quizHideMask: null,
@@ -228,8 +227,6 @@ export function applyAllowlistedDeepLinks(state, search = window.location.search
     const h = q.get('hand');
     if (VALID_HAND.has(h)) state.pres.handMode = h;
   }
-  if (q.get('eye') === '1') state.pres.showEye = true;
-  if (q.get('eye') === '0') state.pres.showEye = false;
   if (q.get('eco') === '1') state.pres.ecoMode = true;
   if (q.get('eco') === '0') state.pres.ecoMode = false;
   if (q.has('view')) {

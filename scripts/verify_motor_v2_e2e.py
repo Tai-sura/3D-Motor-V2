@@ -152,11 +152,11 @@ def run_functional_flows(browser, errors, report):
     page.screenshot(path=str(OUT_DIR / "motor_xray.png"))
 
     # 3b. Option A (8-item V1 pedagogical highlights) + Meshopt GLB check
-    page.evaluate("() => { window.__sim.setPaused(true); window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.setViewMode('cutaway'); window.__sim.setExplode(0); window.__sim.setSimpleTurns(4); window.__sim.setHandMode('both'); window.__sim.setShowEye(true); window.__sim.jumpToAngle(0); }")
+    page.evaluate("() => { window.__sim.setPaused(true); window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.setViewMode('cutaway'); window.__sim.setExplode(0); window.__sim.setSimpleTurns(4); window.__sim.setHandMode('both'); window.__sim.jumpToAngle(0); }")
     page.wait_for_function("() => window.__sim.getSceneMetrics().hasFlemingLeftGlb === true", timeout=20000)
     page.wait_for_timeout(350)
     snap_t4 = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
-    page.screenshot(path=str(OUT_DIR / "v1_dual_hands_4turn_eye.png"))
+    page.screenshot(path=str(OUT_DIR / "v1_dual_hands_4turn.png"))
 
     page.evaluate("() => window.__sim.setSimpleTurns(1)")
     page.wait_for_timeout(120)
@@ -166,7 +166,7 @@ def run_functional_flows(browser, errors, report):
     page.evaluate("() => window.__sim.setSimpleTurns(4)")
 
     # 90° insulating gap pink arc + 2D inertia pill + Play dead-spot inertia nudge
-    page.evaluate("() => { window.__sim.setHandMode('left'); window.__sim.setShowEye(false); window.__sim.jumpToAngle(90); }")
+    page.evaluate("() => { window.__sim.setHandMode('left'); window.__sim.jumpToAngle(90); }")
     page.wait_for_timeout(300)
     banner_90 = page.evaluate("() => document.getElementById('modeBanner').className")
     assert "status-gap" in banner_90, f"Expected status-gap banner at 90 deg, got: {banner_90}"
@@ -217,7 +217,7 @@ def run_functional_flows(browser, errors, report):
     assert page.evaluate("() => window.__sim.getState().pres.ecoMode") is False
 
     # Restore S3 defaults before explode audits
-    page.evaluate("() => { window.__sim.setRingType('commutator'); window.__sim.setShowEye(false); window.__sim.setHandMode('left'); window.__sim.setSimpleTurns(4); }")
+    page.evaluate("() => { window.__sim.setRingType('commutator'); window.__sim.setHandMode('left'); window.__sim.setSimpleTurns(4); }")
 
     # 3c. Exploded-View Zero-Overlap 3D Box3 Audit (6 configurations)
     explode_configs = [
@@ -501,7 +501,6 @@ def verify_all_controls(browser, errors, report):
     m_s2w = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m_s2w["s2ThetaProtractorVisible"] is True, f"S2 wire protractor not visible at 45 deg: {m_s2w}"
     assert m_s2w["s2WireBadgeVisible"] is True, f"S2 wire front ⊙/⊗ badge not visible: {m_s2w}"
-    assert m_s2w["eyeVisible"] is False, "Eye rig must never be visible on S2"
 
     page.evaluate("() => { window.__sim.setS2Angle(90); window.__sim.setS2Current(4); window.__sim.setS2FieldB(-0.5); }")
     page.wait_for_function("() => window.__sim.getSceneMetrics().s2FieldBSign === -1", timeout=10000)
@@ -530,16 +529,30 @@ def verify_all_controls(browser, errors, report):
     assert m_s2c["s2ChargeHelixVisible"] is True, f"S2 charge 3D helix not visible at 30 deg: {m_s2c}"
     assert m_s2c["s2ThetaProtractorVisible"] is True, f"S2 charge theta protractor not visible at 30 deg: {m_s2c}"
     assert len(fa_s2c["overlaps"]) == 0, f"S2 charge force overlaps at 30 deg: {fa_s2c}"
-    assert m_s2c["eyeVisible"] is False, "Eye rig must never be visible on S2 charge"
 
-    # ---- S3 Bidirectional handMode <-> btnTogHand + live #ctrlAngleSlider + realistic eye + coil θ arc + btnReset ----
-    page.evaluate("() => { window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.setShowEye(true); window.__sim.jumpToAngle(35); }")
-    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.activeStation === 3 && m.eyeVisible === true && m.machineThetaVisible === true; }", timeout=10000)
+    # ---- S3 Bidirectional handMode <-> btnTogHand + live #ctrlAngleSlider + coil θ arc + no-eye + balanced toggle-grid + btnReset ----
+    page.evaluate("() => { window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.jumpToAngle(35); }")
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.activeStation === 3 && m.machineThetaVisible === true; }", timeout=10000)
     m_s3 = page.evaluate("() => window.__sim.getSceneMetrics()")
-    assert m_s3["realisticHumanEyeActive"] is True, f"Realistic human eye not active: {m_s3}"
-    assert m_s3["eyeVisible"] is True, f"Realistic human eye not visible on S3 when showEye=true: {m_s3}"
+    assert "eyeVisible" not in m_s3 and "realisticHumanEyeActive" not in m_s3, f"Eye metrics must be removed: {m_s3}"
     assert m_s3["machineThetaVisible"] is True, f"Machine coil theta arc not visible on S3 simple build: {m_s3}"
-    page.evaluate("() => { window.__sim.setShowEye(false); window.__sim.jumpToAngle(15); }")
+    cam_front_txt = (page.inner_text(".cam-hud button[data-cam='front']") or "").strip()
+    assert "眼睛" not in cam_front_txt and "Eye" not in cam_front_txt, f"camFront should not mention Eye: {cam_front_txt}"
+    s3_grid = page.evaluate("""() => {
+      const g = document.querySelector('#stationControls .toggle-grid');
+      const btns = Array.from(g.querySelectorAll('.ctrl-switch'));
+      const gr = g.getBoundingClientRect();
+      return {
+        count: btns.length,
+        texts: btns.map(b => b.textContent.trim()),
+        gridW: gr.width,
+        widths: btns.map(b => b.getBoundingClientRect().width),
+      };
+    }""")
+    assert s3_grid["count"] == 7, f"Expected 7 S3 toggle switches, got {s3_grid}"
+    assert not any(("3D 眼睛" in tx or "3D Eye" in tx) for tx in s3_grid["texts"]), f"Eye switch leaked in S3: {s3_grid}"
+    assert s3_grid["widths"][-1] >= s3_grid["gridW"] - 2, f"Expected 7th S3 switch to span full width: {s3_grid}"
+    page.evaluate("() => window.__sim.jumpToAngle(15)")
     page.wait_for_timeout(120)
     # Cam HUD comm/back MUST be visible on S3
     assert "hidden" not in (page.get_attribute(".cam-hud button[data-cam='comm']", "class") or "")
@@ -570,9 +583,23 @@ def verify_all_controls(browser, errors, report):
     assert page.evaluate("() => window.__sim.getState().pres.speed") == 0.25, "btnReset did not restore speed to 0.25"
     assert page.input_value("#speedSelect") == "0.25", "btnReset did not restore #speedSelect to 0.25"
 
-    # ---- S4 Keyframes, poleSwap, load, slip/commutator ----
+    # ---- S4 Keyframes, poleSwap, load, slip/commutator, balanced 2x2 toggle-grid ----
     page.evaluate("() => window.__sim.setStation(4)")
     page.wait_for_timeout(200)
+    s4_grid = page.evaluate("""() => {
+      const g = document.querySelector('#stationControls .toggle-grid');
+      const btns = Array.from(g.querySelectorAll('.ctrl-switch'));
+      const gr = g.getBoundingClientRect();
+      return {
+        count: btns.length,
+        texts: btns.map(b => b.textContent.trim()),
+        gridW: gr.width,
+        widths: btns.map(b => b.getBoundingClientRect().width),
+      };
+    }""")
+    assert s4_grid["count"] == 4, f"Expected 4 S4 toggle switches, got {s4_grid}"
+    assert not any(("3D 眼睛" in tx or "3D Eye" in tx) for tx in s4_grid["texts"]), f"Eye switch leaked in S4: {s4_grid}"
+    assert all(w <= s4_grid["gridW"] * 0.52 for w in s4_grid["widths"]), f"Expected balanced 2x2 S4 toggle-grid: {s4_grid}"
     for deg in (0, 45, 90, 180):
         page.click(f".kf-btn[data-kf-deg='{deg}']")
         page.wait_for_timeout(80)

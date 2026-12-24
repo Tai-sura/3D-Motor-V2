@@ -1261,7 +1261,6 @@ function renderStationControls() {
         mkSwitch(t('poleSwap'), s.polesSwapped, (v) => { s.polesSwapped = v; renderStationControls(); updateTelemetry(); }),
         mkSwitch(t('ironCore'), s.softIronCore, (v) => { s.softIronCore = v; renderStationControls(); updateTelemetry(); }),
         mkSwitch(t('backEmf'), s.backEmfEnabled, (v) => { s.backEmfEnabled = v; renderStationControls(); updateTelemetry(); }),
-        mkSwitch(t('showEye'), Boolean(p.showEye), (v) => { p.showEye = v; renderStationControls(); }),
         mkSwitch(t('flowAnim'), p.animateCurrent !== false, (v) => { p.animateCurrent = v; renderStationControls(); })
       );
       grp.appendChild(tg);
@@ -1279,7 +1278,6 @@ function renderStationControls() {
         mkSwitch(s.genLoadConnected ? t('loadOn') : t('loadOff'), s.genLoadConnected, (v) => { s.genLoadConnected = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }),
         mkSwitch(t('poleSwap'), s.polesSwapped, (v) => { s.polesSwapped = v; renderStationControls(); updateTelemetry(); }),
         mkSwitch(t('ironCore'), s.softIronCore, (v) => { s.softIronCore = v; renderStationControls(); updateTelemetry(); }),
-        mkSwitch(t('showEye'), Boolean(p.showEye), (v) => { p.showEye = v; renderStationControls(); }),
         mkSwitch(t('flowAnim'), p.animateCurrent !== false, (v) => { p.animateCurrent = v; renderStationControls(); })
       );
       grp.appendChild(tg);
@@ -2519,7 +2517,6 @@ window.__sim = {
   setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; state.sci.softIronCore = b === 'practical'; renderStationControls(); renderStudyDrawer(); updateTelemetry(); } },
   setSimpleTurns: (n) => { state.sci.simpleTurns = Number(n) === 4 ? 4 : 1; renderStationControls(); updateTelemetry(); },
   setHandMode: (m) => { if (['none', 'left', 'right', 'both'].includes(m)) { state.pres.handMode = m; state.pres.showHand = m !== 'none'; renderStationControls(); updateTransportUI(); } },
-  setShowEye: (v) => { state.pres.showEye = Boolean(v); renderStationControls(); },
   setAnimateCurrent: (v) => { state.pres.animateCurrent = Boolean(v); renderStationControls(); },
   setEcoMode: (v) => { state.pres.ecoMode = Boolean(v); engine.setEcoMode(state.pres.ecoMode); resizeAll(); updateTransportUI(); },
   setS1Mode: (m) => { if (['wire', 'coil', 'solenoid'].includes(m)) { state.sci.s1Mode = m; syncCamHudUI(); renderStationControls(); updateTelemetry(); } },

@@ -25,7 +25,6 @@ import {
   createPolarDiscMap,
   createBadgeTexture,
   createStudioEnvironment,
-  createHumanEyeMaps,
 } from './texturesPbr.js';
 import {
   createStraightWireField,
@@ -300,144 +299,6 @@ function createAngleProtractor3D({
   };
 
   return { group, update, sectorMesh, arcLine, badge };
-}
-
-/**
- * Procedural PBR anatomical human eye rig (STRICTLY mounted on S3 Motor / S4 Generator only).
- * Faces -Z (gazing into the front of the rotating coil/commutator) with iris, pupil,
- * glossy cornea dome, sculpted skin eyelids, pink lid margin, medial caruncle, upper lashes,
- * and delicate sight-line rays so it reads unmistakably from both front and 3/4 views.
- */
-function createRealisticHumanEyeRig(eyeMaps) {
-  const g = new THREE.Group();
-  g.name = 'realisticHumanEyeRig';
-  g.userData.isRealisticHumanEye = true;
-
-  const eyeR = 0.155;
-  const eyeballMat = new THREE.MeshPhysicalMaterial({
-    map: eyeMaps.map,
-    normalMap: eyeMaps.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughnessMap: eyeMaps.roughnessMap,
-    roughness: 0.85,
-    metalness: 0.0,
-    clearcoat: 0.78,
-    clearcoatRoughness: 0.10,
-    envMapIntensity: 1.45,
-  });
-  // Rotate +PI/2 around X so north pole (alpha=0 pupil/iris) points strictly along +Z (matches Object3D.lookAt!)
-  const eyeball = new THREE.Mesh(new THREE.SphereGeometry(eyeR, 40, 28), eyeballMat);
-  eyeball.rotation.x = Math.PI / 2;
-  eyeball.castShadow = false;
-  eyeball.receiveShadow = true;
-  g.add(eyeball);
-
-  // Subtle glossy cornea dome slightly proud of iris for wet studio catchlight
-  const corneaMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.18,
-    roughness: 0.025,
-    metalness: 0.0,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.015,
-    reflectivity: 1.0,
-    depthWrite: false,
-  });
-  const cornea = new THREE.Mesh(new THREE.SphereGeometry(eyeR * 1.045, 32, 20), corneaMat);
-  cornea.scale.set(1.0, 1.0, 1.08);
-  cornea.renderOrder = 6;
-  g.add(cornea);
-
-  // Warm sculpted anatomical eyelids wrapping cleanly around +Z aperture
-  // Under rotation.x = +PI/2: phi in [PI, 2*PI] maps to +Y (UPPER lid); phi in [0, PI] maps to -Y (LOWER lid).
-  const lidSkinMat = new THREE.MeshPhysicalMaterial({
-    color: 0xdfb095,
-    roughness: 0.55,
-    metalness: 0.0,
-    sheen: 0.35,
-    sheenColor: new THREE.Color(0xffd8c4),
-    side: THREE.DoubleSide,
-  });
-  const rimPinkMat = new THREE.MeshStandardMaterial({
-    color: 0xc97b72,
-    roughness: 0.34,
-    metalness: 0.0,
-  });
-  const lashMat = new THREE.MeshStandardMaterial({
-    color: 0x1a120e,
-    roughness: 0.65,
-    metalness: 0.04,
-  });
-
-  // Upper eyelid shell (+Y, slim anatomical lid framing front half of white sclera)
-  const upperLidGeo = new THREE.SphereGeometry(eyeR * 1.095, 36, 16, Math.PI * 1.02, Math.PI * 0.96, 0.30, Math.PI * 0.34);
-  const upperLid = new THREE.Mesh(upperLidGeo, lidSkinMat);
-  upperLid.rotation.x = Math.PI / 2;
-  upperLid.position.set(0, 0.022, -0.008);
-  g.add(upperLid);
-
-  // Lower eyelid shell (-Y, slim anatomical lid)
-  const lowerLidGeo = new THREE.SphereGeometry(eyeR * 1.088, 36, 16, Math.PI * 0.02, Math.PI * 0.96, 0.34, Math.PI * 0.30);
-  const lowerLid = new THREE.Mesh(lowerLidGeo, lidSkinMat);
-  lowerLid.rotation.x = Math.PI / 2;
-  lowerLid.position.set(0, -0.020, -0.010);
-  g.add(lowerLid);
-
-  // Almond palpebral pink rim curves & upper eyelash fringe facing +Z
-  const makeLidArc = (isUpper) => {
-    const pts = [];
-    for (let i = 0; i <= 20; i++) {
-      const t = (i / 20) * 2 - 1;
-      const arch = Math.cos(t * Math.PI * 0.5);
-      const x = t * (eyeR * 1.05);
-      const y = isUpper ? (0.010 + arch * 0.095) : (-0.010 - arch * 0.078);
-      const z = Math.sqrt(Math.max(0.002, (eyeR * 1.075) ** 2 - x * x - y * y));
-      pts.push(new THREE.Vector3(x, y, z));
-    }
-    return new THREE.CatmullRomCurve3(pts);
-  };
-  const upperCurve = makeLidArc(true);
-  const lowerCurve = makeLidArc(false);
-  g.add(
-    new THREE.Mesh(new THREE.TubeGeometry(upperCurve, 28, 0.010, 8, false), rimPinkMat),
-    new THREE.Mesh(new THREE.TubeGeometry(lowerCurve, 28, 0.0085, 8, false), rimPinkMat),
-    new THREE.Mesh(new THREE.TubeGeometry(upperCurve, 28, 0.013, 8, false), lashMat)
-  );
-
-  // Individual upper eyelash tufts sweeping gently outward & forward (+Z)
-  const lashGeo = new THREE.ConeGeometry(0.0044, 0.048, 5);
-  lashGeo.translate(0, 0.024, 0);
-  for (let i = 1; i <= 11; i++) {
-    const u = i / 12;
-    const p = upperCurve.getPoint(u);
-    const lash = new THREE.Mesh(lashGeo, lashMat);
-    lash.position.copy(p);
-    lash.rotation.set(0.76, (u - 0.5) * 0.72, -(u - 0.5) * 0.85);
-    g.add(lash);
-  }
-
-  // Subtle flesh medial caruncle bead at inner corner (-X)
-  const caruncle = new THREE.Mesh(new THREE.SphereGeometry(0.020, 12, 10), rimPinkMat);
-  caruncle.position.set(-eyeR * 1.00, -0.002, 0.040);
-  g.add(caruncle);
-
-  // Subtle cyan-white gaze sight-lines extending forward (+Z) toward coil center
-  const rayMat = new THREE.LineBasicMaterial({
-    color: 0x7dd3fc,
-    transparent: true,
-    opacity: 0.45,
-    depthWrite: false,
-  });
-  for (const sx of [-0.068, 0.068]) {
-    const rg = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(sx, 0, 0.19),
-      new THREE.Vector3(sx * 1.55, 0, 0.82),
-    ]);
-    g.add(new THREE.Line(rg, rayMat));
-  }
-
-  return g;
 }
 
 function createCurvedPoleGeometry(innerR, outerR, arcRad, depth, isLeft) {
@@ -738,7 +599,6 @@ export class EmSceneEngine {
       otimes: createBadgeTexture('otimes', '#111827', '#f59e0b', '#f59e0b'),
       otimesRose: createBadgeTexture('otimes', '#111827', '#fb7185', '#f43f5e'),
       open: createBadgeTexture('open', '#1e293b', '#94a3b8', '#64748b'),
-      humanEye: createHumanEyeMaps(512, aniso),
     };
 
     // Scene roots for each station
@@ -2400,14 +2260,6 @@ export class EmSceneEngine {
     root.add(directLeadsGroup);
     this._lastDirectKey = '';
 
-    // 10c. Procedural PBR Realistic Human Eye Indicator (STRICTLY S3/S4 only, mounted outside assembly)
-    const eyeGroup = createRealisticHumanEyeRig(this.tex.humanEye);
-    eyeGroup.position.set(-1.34, 0.32, 1.18);
-    eyeGroup.scale.setScalar(1.04);
-    eyeGroup.lookAt(0.28, 0.08, 0.58);
-    eyeGroup.visible = false;
-    root.add(eyeGroup);
-
     // 11. DYNAMIC 3D VECTOR OVERLAYS (F, v, Pink Inertia Arc, Coil θ Protractor, Dual Fleming Left GLB / Right Hand)
     const vectorRig = new THREE.Group();
     const fArrowA = createVectorArrow(VEC_COLORS.F, 0.036, 0.095, 0.21);
@@ -2559,7 +2411,6 @@ export class EmSceneEngine {
       directCurveB: null,
       grommetL,
       grommetR,
-      eyeGroup,
       inertiaGroup,
       machineThetaRig,
       vectorRig,
@@ -3828,13 +3679,6 @@ export class EmSceneEngine {
     m.fanSpin.rotation.z = -theta;
     m.crankArm.rotation.z = -theta;
 
-    // 3D Procedural PBR Realistic Human Eye (STRICTLY S3/S4 only; hidden in Eye View camera so view stays clear)
-    m.eyeGroup.visible =
-      (state.station === 3 || state.station === 4) &&
-      Boolean(p.showEye) &&
-      showOverlays &&
-      p.camPreset !== 'front';
-
     // 3D Coil-Plane θ Protractor (S3/S4 simple textbook build only, zero negative scale)
     if (m.machineThetaRig) {
       const showTheta =
@@ -4448,8 +4292,6 @@ export class EmSceneEngine {
       lamCoreVisible: Boolean(this.machine && this.machine.lamCoreMesh && this.machine.lamCoreMesh.visible),
       armaturePulsesVisible: Boolean(this.machine && this.machine.currentBeads && this.machine.currentBeads.some((b) => b.visible)),
       currentPulseOpacity: Number(this.s1 && this.s1.straightBeads && this.s1.straightBeads[0] ? this.s1.straightBeads[0].material.opacity : 1),
-      realisticHumanEyeActive: Boolean(this.machine && this.machine.eyeGroup && this.machine.eyeGroup.userData && this.machine.eyeGroup.userData.isRealisticHumanEye),
-      eyeVisible: Boolean(this.machine && this.machine.eyeGroup && this.machine.eyeGroup.visible && this.stageMachine.visible),
       s2ChargeHelixVisible: Boolean(s2.charge && s2.charge.visible && s2.helixLine && s2.helixLine.visible),
       s2ThetaProtractorVisible: Boolean(
         (s2.single && s2.single.visible && s2.wireThetaRig && s2.wireThetaRig.group.visible) ||
