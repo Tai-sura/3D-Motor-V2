@@ -477,11 +477,15 @@ function buildCurvedCommutatorSegment(rIn, rOut, len, startA, arcA, mat) {
 }
 
 export class EmSceneEngine {
-  constructor(canvas, labelsContainer, { onPickPart = null, onHoverPart = null } = {}) {
+  constructor(canvas, labelsContainer, { onPickPart = null, onHoverPart = null, onUserOrbitStart = null } = {}) {
     this.canvas = canvas;
     this.labelsContainer = labelsContainer;
     this.onPickPart = onPickPart;
     this.onHoverPart = onHoverPart;
+    this.onUserOrbitStart = onUserOrbitStart;
+    this._tourSpotlightId = null;
+    this._spotlightSaved = [];
+    this._spotlightColor = new THREE.Color(0xf59e0b);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -522,6 +526,7 @@ export class EmSceneEngine {
     this.camAnim = null;
     this.controls.addEventListener('start', () => {
       this.camAnim = null;
+      if (this.onUserOrbitStart) this.onUserOrbitStart();
     });
 
     // Studio Lighting (warm key + cool rim + warm gold kick + soft hemi + subtle grid floor)
@@ -2918,8 +2923,82 @@ export class EmSceneEngine {
     }
   }
 
+  setTourSpotlight(partId) {
+    const next = partId || null;
+    if (this._tourSpotlightId === next) return;
+    this._tourSpotlightId = next;
+    this._restoreTourSpotlight();
+    if (this.labels && typeof this.labels.setFocus === 'function') {
+      const hasLabel = Boolean(next && this.partLabelsMap && this.partLabelsMap[next]);
+      this.labels.setFocus(hasLabel ? next : null);
+    }
+  }
+
+  _getSpotlightTargets(partId) {
+    if (!partId) return [];
+    const m = this.machine || {};
+    const s1 = this.s1 || {};
+    const s5 = this.s5 || {};
+    switch (partId) {
+      case 'statorPoles':
+        return [m.statorPoleLeft, m.statorPoleRight].filter(Boolean);
+      case 'rotorCore':
+        return [m.rotorCore].filter(Boolean);
+      case 'armatureCoils':
+        return [m.armatureCoils].filter(Boolean);
+      case 'commutatorRig':
+        return [m.commutatorRig].filter(Boolean);
+      case 'brushAssembly':
+        return [m.brushLeftPart, m.brushRightPart].filter(Boolean);
+      case 's4Bulb':
+        return [m.bulbAssembly].filter(Boolean);
+      case 's1IronCore':
+        return [s1.ironCore].filter(Boolean);
+      case 's5Core':
+        return Array.isArray(s5.coreMeshes) ? s5.coreMeshes.filter(Boolean) : [];
+      default:
+        return [];
+    }
+  }
+
+  _restoreTourSpotlight() {
+    if (!this._spotlightSaved || this._spotlightSaved.length === 0) return;
+    for (let i = 0; i < this._spotlightSaved.length; i++) {
+      const rec = this._spotlightSaved[i];
+      if (!rec || !rec.mat) continue;
+      if (rec.mat.emissive) rec.mat.emissive.setHex(rec.hex);
+      rec.mat.emissiveIntensity = rec.intensity;
+    }
+    this._spotlightSaved.length = 0;
+  }
+
+  _applyTourSpotlight() {
+    if (!this._tourSpotlightId) return;
+    const roots = this._getSpotlightTargets(this._tourSpotlightId);
+    if (roots.length === 0) return;
+    const seen = new Set();
+    const wave = this._prefersReducedMotion ? 0.65 : (0.5 + 0.5 * Math.sin(performance.now() * 0.0055));
+    for (let r = 0; r < roots.length; r++) {
+      roots[r].traverseVisible((node) => {
+        if (!node.isMesh) return;
+        const mats = Array.isArray(node.material) ? node.material : [node.material];
+        for (let i = 0; i < mats.length; i++) {
+          const mat = mats[i];
+          if (!mat || seen.has(mat) || !mat.emissive || typeof mat.emissiveIntensity !== 'number') continue;
+          seen.add(mat);
+          const hex = mat.emissive.getHex();
+          const intensity = mat.emissiveIntensity;
+          this._spotlightSaved.push({ mat, hex, intensity });
+          mat.emissive.lerp(this._spotlightColor, 0.36 + 0.22 * wave);
+          mat.emissiveIntensity = Math.max(intensity, 0.30) + 0.26 * wave;
+        }
+      });
+    }
+  }
+
   sync(state, dtSec) {
     if (this._contextLost) return;
+    this._restoreTourSpotlight();
     const s = state.sci;
     const p = state.pres;
     this.activeStation = state.station;
@@ -2991,6 +3070,7 @@ export class EmSceneEngine {
     }
 
     this.controls.update();
+    this._applyTourSpotlight();
     this.renderer.render(this.scene, this.camera);
     this.labels.update();
   }
@@ -4300,6 +4380,7 @@ export class EmSceneEngine {
       s2WireBadgeVisible: Boolean(s2.single && s2.single.visible && s2.wireEndBadgeFront && s2.wireEndBadgeFront.visible),
       s2FieldBSign: Number(this._lastS2BSign ?? 1),
       machineThetaVisible: Boolean(this.machine && this.machine.machineThetaRig && this.machine.machineThetaRig.group.visible && this.stageMachine.visible),
+      tourSpotlight: this._tourSpotlightId || null,
     };
   }
 }

@@ -39,6 +39,7 @@ import {
   STUDY_CONTENT,
 } from './i18nData.js';
 import { TourAudioMaster, AUDIO_STATES } from './tourAudio.js';
+import { TOUR_CHOREOGRAPHY, evaluateTourCue } from './tourChoreography.js';
 
 // Camera presets per station
 const CAM_PRESETS = {
@@ -159,6 +160,12 @@ let gapKickActive = false;
 let tourEnded = false;
 let tourScrubbing = false;
 let tourAudio = null; // Initialized after DOM/UI helpers are ready
+let tourActiveCueIdx = -1;
+let tourUserOrbited = false;
+let tourLastCamKey = null;
+let tourLastCueKey = '';
+let tourLastLerpExplode = null;
+let tourMarkersKey = '';
 let s0MobileExpanded = false;
 let lastPortraitMode = false;
 let lastQuizFocused = null;
@@ -235,11 +242,13 @@ const dom = {
   btnTogHand: $('btnTogHand'),
   btnTogEco: $('btnTogEco'),
   tourBar: $('tourBar'),
+  tourCueBadge: $('tourCueBadge'),
   tourHeading: $('tourHeading'),
   tourStepBadge: $('tourStepBadge'),
   tourTimeText: $('tourTimeText'),
   tourChapterDots: $('tourChapterDots'),
   tourProgress: $('tourProgress'),
+  tourProgressMarkers: $('tourProgressMarkers'),
   tourTitle: $('tourTitle'),
   tourSubtitle: $('tourSubtitle'),
   tourAudioNote: $('tourAudioNote'),
@@ -281,6 +290,9 @@ const engine = new EmSceneEngine(dom.glCanvas, dom.labelsOverlay, {
     if (window.innerWidth <= 680 && partId) {
       updateMobileCaption(partId);
     }
+  },
+  onUserOrbitStart: () => {
+    if (state.learn.tourOpen) tourUserOrbited = true;
   },
 });
 
@@ -2041,6 +2053,133 @@ function renderTourChapterDots() {
   });
 }
 
+function renderTourProgressMarkers(chapterId, lang, durationSec) {
+  if (!dom.tourProgressMarkers) return;
+  const key = `${chapterId}:${lang}:${Math.round((Number(durationSec) || 0) * 10)}`;
+  if (tourMarkersKey === key) return;
+  tourMarkersKey = key;
+  dom.tourProgressMarkers.innerHTML = '';
+  const ev = evaluateTourCue(chapterId, lang, 0, durationSec);
+  for (const m of ev.markers) {
+    const dot = document.createElement('span');
+    dot.className = 'tour-cue-mark';
+    dot.style.left = `${(m.frac * 100).toFixed(2)}%`;
+    dot.dataset.tsec = String(m.tSec);
+    dot.title = m.label || '';
+    dom.tourProgressMarkers.appendChild(dot);
+  }
+}
+
+function syncTourChoreography(curSec, { force = false } = {}) {
+  if (!state.learn.tourOpen) return;
+  const ch = TOUR_CHAPTERS[state.learn.tourStep];
+  if (!ch || !ch.id) return;
+  const lang = isZh() ? 'zh' : 'en';
+  const dur = (tourAudio ? tourAudio.getDuration() : 0) || getTourTrack(state.learn.tourStep, lang).durationSec || 18;
+  const ev = evaluateTourCue(ch.id, lang, curSec, dur);
+  const cueKey = `${ch.id}:${lang}`;
+  const cueChanged = force || ev.cueIdx !== tourActiveCueIdx || cueKey !== tourLastCueKey;
+
+  const def = TOUR_CHOREOGRAPHY[ch.id];
+  if (cueChanged) {
+    tourActiveCueIdx = ev.cueIdx;
+    tourLastCueKey = cueKey;
+    const prevPaused = state.pres.paused;
+    const prevExplode = state.pres.explode;
+    let effectiveCam = null;
+
+    if (def && def.cues && def.cues.length > 0) {
+      // Idempotently replay Beat 0..cueIdx so scrub forward/back always yields exact state
+      for (let i = 0; i <= ev.cueIdx; i++) {
+        const c = def.cues[i];
+        if (i < ev.cueIdx && typeof c.lerp === 'function') {
+          c.apply(state);
+          c.lerp(state, 1);
+        } else {
+          c.apply(state);
+        }
+        if (c.cam) effectiveCam = c.cam;
+      }
+      if (typeof ev.cue.lerp === 'function') {
+        ev.cue.lerp(state, ev.u);
+      }
+      if (ch.id === 'ch07' && ev.cueIdx === 3 && prevPaused && Math.abs(motorOmega) < 1.5) {
+        motorOmega = 3.2;
+      }
+    } else if (typeof ch.apply === 'function') {
+      ch.apply(state);
+      effectiveCam = state.pres.camPreset;
+    }
+
+    if (effectiveCam && !tourUserOrbited && (force || effectiveCam !== tourLastCamKey)) {
+      state.pres.camPreset = effectiveCam;
+      tourLastCamKey = effectiveCam;
+      syncCamHudUI();
+      const camTarget = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
+      engine.flyTo(camTarget.pos, camTarget.target, force ? 420 : 680, camTarget.up || [0, 1, 0]);
+    } else if (state.pres.explode !== prevExplode && !tourUserOrbited && !engine.camAnim) {
+      const camTarget = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
+      engine.camera.position.set(camTarget.pos[0], camTarget.pos[1], camTarget.pos[2]);
+      engine.controls.target.set(camTarget.target[0], camTarget.target[1], camTarget.target[2]);
+    }
+
+    engine.setTourSpotlight(ev.cue ? (ev.cue.spotlight || null) : null);
+
+    if (dom.tourSubtitle) {
+      if (ev.cue) {
+        dom.tourSubtitle.textContent = lang === 'en' ? ev.cue.subEn : ev.cue.subZh;
+      } else {
+        dom.tourSubtitle.textContent = lang === 'en' ? ch.en.subtitle : ch.zh.subtitle;
+      }
+    }
+    if (dom.tourCueBadge) {
+      const badge = ev.cue ? (lang === 'en' ? ev.cue.badgeEn : ev.cue.badgeZh) : null;
+      if (badge) {
+        dom.tourCueBadge.textContent = badge;
+        dom.tourCueBadge.classList.remove('hidden');
+      } else {
+        dom.tourCueBadge.classList.add('hidden');
+      }
+    }
+    document.body.classList.toggle('tour-highlight-2d', Boolean(ev.cue && ev.cue.highlight2D));
+    tourLastLerpExplode = state.pres.explode;
+
+    syncS0OverlayVisibility();
+    syncPaperBackState();
+    renderStationTabs();
+    renderStationControls();
+    renderInspector();
+    renderStudyDrawer();
+    refreshEngineLabels();
+    updateTransportUI();
+    updateTelemetry();
+    return;
+  }
+
+  // Continuous smoothstep lerp between discrete beats (no DOM thrashing)
+  if (ev.cue && typeof ev.cue.lerp === 'function') {
+    const prevExp = state.pres.explode;
+    ev.cue.lerp(state, ev.u);
+    if (Math.abs(state.pres.explode - prevExp) > 0.0005 && !tourUserOrbited) {
+      if (Math.abs(state.pres.explode - (tourLastLerpExplode ?? -1)) > 0.004) {
+        tourLastLerpExplode = state.pres.explode;
+        const camT = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
+        if (engine.camAnim) {
+          engine.camAnim.toPos.set(camT.pos[0], camT.pos[1], camT.pos[2]);
+          engine.camAnim.toTarget.set(camT.target[0], camT.target[1], camT.target[2]);
+        } else {
+          engine.camera.position.x += (camT.pos[0] - engine.camera.position.x) * 0.28;
+          engine.camera.position.y += (camT.pos[1] - engine.camera.position.y) * 0.28;
+          engine.camera.position.z += (camT.pos[2] - engine.camera.position.z) * 0.28;
+          engine.controls.target.x += (camT.target[0] - engine.controls.target.x) * 0.28;
+          engine.controls.target.y += (camT.target[1] - engine.controls.target.y) * 0.28;
+          engine.controls.target.z += (camT.target[2] - engine.controls.target.z) * 0.28;
+        }
+      }
+    }
+  }
+}
+
 function syncTourProgressUI() {
   if (!state.learn.tourOpen || !tourAudio) return;
   const cur = tourAudio.getCurrentTime();
@@ -2049,13 +2188,24 @@ function syncTourProgressUI() {
   dom.tourProgressFill.style.width = `${(frac * 100).toFixed(1)}%`;
   if (dom.tourProgress) dom.tourProgress.setAttribute('aria-valuenow', String(Math.round(frac * 100)));
   if (dom.tourTimeText) dom.tourTimeText.textContent = `${formatTourTime(cur)} / ${formatTourTime(dur)}`;
+  if (dom.tourProgressMarkers) {
+    dom.tourProgressMarkers.querySelectorAll('.tour-cue-mark').forEach((el) => {
+      const tSec = Number(el.dataset.tsec) || 0;
+      el.classList.toggle('passed', cur + 0.02 >= tSec);
+    });
+  }
 }
 
 function initTourAudio() {
   if (tourAudio) return tourAudio;
   tourAudio = new TourAudioMaster({
     onStateChange: () => updateTourUI(),
-    onTimeUpdate: () => syncTourProgressUI(),
+    onTimeUpdate: () => {
+      syncTourProgressUI();
+      if (state.learn.tourOpen && tourAudio) {
+        syncTourChoreography(tourAudio.getCurrentTime());
+      }
+    },
     onEnded: (meta) => {
       if (!state.learn.tourOpen || !meta || meta.chapterIdx !== state.learn.tourStep) return;
       if (state.learn.tourStep < TOUR_CHAPTERS.length - 1) {
@@ -2084,10 +2234,12 @@ function reloadTourAudioForLang(startSec = 0) {
     autoPlay: wasPlaying,
     startSec,
   });
-  const nextIdx = state.learn.tourStep + 1;
-  if (nextIdx < TOUR_CHAPTERS.length) {
-    audio.prefetch(getTourTrack(nextIdx, lang).src);
+  if (state.learn.tourStep + 1 < TOUR_CHAPTERS.length) {
+    audio.prefetch(getTourTrack(state.learn.tourStep + 1, lang).src);
   }
+  const ch = TOUR_CHAPTERS[state.learn.tourStep];
+  renderTourProgressMarkers(ch.id, lang, tr.durationSec);
+  syncTourChoreography(startSec, { force: true });
   updateTourUI();
 }
 
@@ -2102,6 +2254,11 @@ function openTour() {
   state.learn.tourOpen = true;
   state.learn.tourStep = 0;
   tourEnded = false;
+  tourUserOrbited = false;
+  tourActiveCueIdx = -1;
+  tourLastCamKey = null;
+  tourLastCueKey = '';
+  tourMarkersKey = '';
   if (window.innerWidth <= 680) {
     state.pres.mobile2dOpen = false;
     document.body.classList.remove('mobile-2d-open');
@@ -2126,15 +2283,16 @@ function applyTourChapter(idx, { startSec = 0, autoPlay = true } = {}) {
   const step = Math.max(0, Math.min(n - 1, Math.round(Number(idx) || 0)));
   state.learn.tourStep = step;
   tourEnded = false;
+  tourUserOrbited = false;
+  tourActiveCueIdx = -1;
+  tourLastCamKey = null;
+  tourLastCueKey = '';
+  tourLastLerpExplode = null;
   const ch = TOUR_CHAPTERS[step];
-  ch.apply(state);
-  syncCamHudUI();
-  const camTarget = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
-  engine.flyTo(camTarget.pos, camTarget.target, 680, camTarget.up || [0, 1, 0]);
-
-  const audio = initTourAudio();
   const lang = isZh() ? 'zh' : 'en';
   const tr = getTourTrack(step, lang);
+
+  const audio = initTourAudio();
   audio.loadAndPlay({
     chapterIdx: step,
     lang,
@@ -2147,26 +2305,27 @@ function applyTourChapter(idx, { startSec = 0, autoPlay = true } = {}) {
     audio.prefetch(getTourTrack(step + 1, lang).src);
   }
 
-  renderStationTabs();
-  renderStationControls();
-  renderInspector();
-  renderStudyDrawer();
-  refreshEngineLabels();
-  updateTransportUI();
+  renderTourProgressMarkers(ch.id, lang, tr.durationSec);
+  syncTourChoreography(startSec, { force: true });
   updateTourUI();
-  updateTelemetry();
 }
 
 function updateTourUI() {
   if (!state.learn.tourOpen) {
     dom.tourBar.classList.add('hidden');
+    if (dom.tourCueBadge) dom.tourCueBadge.classList.add('hidden');
+    document.body.classList.remove('tour-highlight-2d');
     return;
   }
   dom.tourBar.classList.remove('hidden');
   const ch = TOUR_CHAPTERS[state.learn.tourStep];
-  const copy = isZh() ? ch.zh : ch.en;
+  const lang = isZh() ? 'zh' : 'en';
+  const copy = lang === 'en' ? ch.en : ch.zh;
   dom.tourTitle.textContent = copy.title;
-  dom.tourSubtitle.textContent = copy.subtitle;
+  const cur = tourAudio ? tourAudio.getCurrentTime() : 0;
+  const dur = (tourAudio ? tourAudio.getDuration() : 0) || getTourTrack(state.learn.tourStep, lang).durationSec || 18;
+  const ev = evaluateTourCue(ch.id, lang, cur, dur);
+  dom.tourSubtitle.textContent = ev.cue ? (lang === 'en' ? ev.cue.subEn : ev.cue.subZh) : copy.subtitle;
   if (dom.tourStepBadge) {
     dom.tourStepBadge.textContent = `${state.learn.tourStep + 1}/${TOUR_CHAPTERS.length}`;
   }
@@ -2180,6 +2339,7 @@ function updateTourUI() {
       ? t('tourLoading')
       : t('tourAudioNote');
   renderTourChapterDots();
+  renderTourProgressMarkers(ch.id, lang, dur);
   syncTourProgressUI();
 }
 
@@ -2187,7 +2347,17 @@ function closeTour() {
   if (!state.learn.tourOpen) return;
   state.learn.tourOpen = false;
   tourEnded = false;
+  tourActiveCueIdx = -1;
+  tourUserOrbited = false;
+  tourLastCamKey = null;
+  tourLastCueKey = '';
+  tourLastLerpExplode = null;
+  tourMarkersKey = '';
   if (tourAudio) tourAudio.stop();
+  engine.setTourSpotlight(null);
+  if (dom.tourCueBadge) dom.tourCueBadge.classList.add('hidden');
+  if (dom.tourProgressMarkers) dom.tourProgressMarkers.innerHTML = '';
+  document.body.classList.remove('tour-highlight-2d');
   setTourDotsOpen(false);
   document.body.classList.remove('tour-active');
   dom.tourBar.classList.add('hidden');
@@ -2589,18 +2759,21 @@ if (dom.tourProgress) {
     const f = fracFromEvent(ev);
     tourAudio.seekToFraction(f);
     syncTourProgressUI();
+    syncTourChoreography(tourAudio.getCurrentTime(), { force: true });
   });
   dom.tourProgress.addEventListener('pointermove', (ev) => {
     if (!tourScrubbing || !state.learn.tourOpen || !tourAudio) return;
     const f = fracFromEvent(ev);
     tourAudio.seekToFraction(f);
     syncTourProgressUI();
+    syncTourChoreography(tourAudio.getCurrentTime(), { force: true });
   });
   const endScrub = (ev) => {
     if (!tourScrubbing) return;
     tourScrubbing = false;
     try { dom.tourProgress.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
     syncTourProgressUI();
+    if (tourAudio) syncTourChoreography(tourAudio.getCurrentTime(), { force: true });
   };
   dom.tourProgress.addEventListener('pointerup', endScrub);
   dom.tourProgress.addEventListener('pointercancel', endScrub);
@@ -2612,10 +2785,12 @@ if (dom.tourProgress) {
       ev.preventDefault();
       tourAudio.seekToFraction((cur + 2) / dur);
       syncTourProgressUI();
+      syncTourChoreography(tourAudio.getCurrentTime(), { force: true });
     } else if (ev.key === 'ArrowLeft') {
       ev.preventDefault();
       tourAudio.seekToFraction((cur - 2) / dur);
       syncTourProgressUI();
+      syncTourChoreography(tourAudio.getCurrentTime(), { force: true });
     }
   });
 }
@@ -2878,9 +3053,10 @@ function tick(nowMs) {
     }
   }
 
-  // Audio-Master tour progress sync
+  // Audio-Master tour progress & choreography sync
   if (state.learn.tourOpen && !tourScrubbing) {
     syncTourProgressUI();
+    if (tourAudio) syncTourChoreography(tourAudio.getCurrentTime());
   }
 
   engine.sync(state, dt);
@@ -3000,7 +3176,7 @@ window.__sim = {
   toggleTheatre,
   openTour,
   closeTour,
-  setTourStep: (i) => applyTourChapter(i, { autoPlay: true }),
+  setTourStep: (i, opts) => applyTourChapter(i, { autoPlay: true, ...(opts || {}) }),
   getTourState: () => {
     const snap = tourAudio ? tourAudio.getSnapshot() : {
       audioState: AUDIO_STATES.IDLE,
@@ -3021,6 +3197,33 @@ window.__sim = {
       ended: tourEnded,
       ...snap,
     };
+  },
+  getTourCueState: () => {
+    const ch = TOUR_CHAPTERS[state.learn.tourStep] || {};
+    const cur = tourAudio ? tourAudio.getCurrentTime() : 0;
+    const dur = (tourAudio ? tourAudio.getDuration() : 0) || getTourTrack(state.learn.tourStep).durationSec || 0;
+    return {
+      cueIdx: tourActiveCueIdx,
+      chapterId: ch.id || null,
+      lang: isZh() ? 'zh' : 'en',
+      currentTime: Number(cur.toFixed(2)),
+      duration: Number(dur.toFixed(2)),
+      spotlight: engine.getMetrics().tourSpotlight || null,
+      cueBadgeText: dom.tourCueBadge ? (dom.tourCueBadge.textContent || '') : '',
+      cueBadgeHidden: dom.tourCueBadge ? dom.tourCueBadge.classList.contains('hidden') : true,
+      highlight2D: document.body.classList.contains('tour-highlight-2d'),
+      markerCount: dom.tourProgressMarkers ? dom.tourProgressMarkers.children.length : 0,
+      userOrbited: tourUserOrbited,
+    };
+  },
+  seekTourSec: (sec) => {
+    if (!state.learn.tourOpen) return;
+    const audio = initTourAudio();
+    const dur = Math.max(0.1, audio.getDuration() || getTourTrack(state.learn.tourStep).durationSec || 18);
+    const tSec = Math.max(0, Math.min(dur, Number(sec) || 0));
+    audio.seekToFraction(tSec / dur);
+    syncTourChoreography(tSec, { force: true });
+    syncTourProgressUI();
   },
   openQuiz,
   closeQuiz: () => closeQuiz(true),

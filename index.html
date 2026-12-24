@@ -142,6 +142,9 @@
 
           <!-- Mobile single-line caption bar (replaces 2-col leader labels under 680px) -->
           <div id="mobileCaption" class="mobile-caption hidden" role="status" aria-live="polite"></div>
+
+          <!-- Audio-Master Tour dynamic action cue badge -->
+          <div id="tourCueBadge" class="tour-cue-badge hidden" role="status" aria-live="polite"></div>
         </section>
 
         <!-- Guided Tour Bar (floats over 3D on desktop, docks below 3D on mobile) -->
@@ -184,6 +187,7 @@
           <div id="tourChapterDots" class="tour-chapter-dots" role="tablist" aria-label="Tour Chapters"></div>
           <div id="tourProgress" class="tour-progress" role="slider" tabindex="0" aria-label="Tour Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div id="tourProgressFill" class="tour-progress-fill"></div>
+            <div id="tourProgressMarkers" class="tour-progress-markers" aria-hidden="true"></div>
           </div>
           <div id="tourTitle" class="tour-title"></div>
           <div id="tourSubtitle" class="tour-subtitle"></div>

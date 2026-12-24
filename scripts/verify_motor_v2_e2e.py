@@ -834,6 +834,263 @@ def verify_mobile_option_a(browser, errors, report):
     ctx.close()
 
 
+def _wait_tour_chapter_loaded(page, step_idx, ch_id):
+    page.evaluate(f"() => window.__sim.setTourStep({step_idx}, {{ autoPlay: false }})")
+    page.wait_for_function(
+        """([idx, cid]) => {
+            const ts = window.__sim.getTourState();
+            return ts.step === idx && ts.audioState === 'PAUSED' && ts.duration > 3 && (ts.src || '').includes(cid + '.mp3');
+        }""",
+        arg=[step_idx, ch_id],
+        timeout=15000,
+    )
+    page.wait_for_timeout(100)
+
+
+def _check_cue_badge_no_overlap(page, label):
+    info = page.evaluate("""() => {
+        const badge = document.getElementById('tourCueBadge');
+        if (!badge || badge.classList.contains('hidden')) return { hidden: true };
+        const br = badge.getBoundingClientRect();
+        const cam = document.querySelector('.cam-hud');
+        const sb = document.getElementById('stageBadge');
+        const hits = [];
+        for (const [name, el] of [['camHud', cam], ['stageBadge', sb]]) {
+            if (!el) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) continue;
+            const ox = Math.min(br.right, r.right) - Math.max(br.left, r.left);
+            const oy = Math.min(br.bottom, r.bottom) - Math.max(br.top, r.top);
+            if (ox > 1 && oy > 1) hits.push({ name, ox: Math.round(ox), oy: Math.round(oy) });
+        }
+        return { hidden: false, rect: { l: Math.round(br.left), r: Math.round(br.right), t: Math.round(br.top), b: Math.round(br.bottom) }, hits, text: badge.textContent };
+    }""")
+    assert not info["hidden"], f"[{label}] expected visible #tourCueBadge"
+    assert not info["hits"], f"[{label}] #tourCueBadge overlapped HUD: {info}"
+    return info
+
+
+def verify_tour_choreography(browser, errors, report):
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[choreo1440] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[choreo1440] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(page)
+
+    page.click("#btnTour")
+    page.wait_for_function("() => window.__sim.getTourState().open === true", timeout=10000)
+    cs0 = page.evaluate("() => window.__sim.getTourCueState()")
+    assert cs0["markerCount"] >= 2, f"Expected >=2 cue markers on ch00, got {cs0}"
+
+    # ch01 (TC-01): viewingBack flips true on auto paper-back, stays false when user orbited from front
+    _wait_tour_chapter_loaded(page, 1, "ch01")
+    page.evaluate("() => window.__sim.seekTourSec(13.0)")
+    page.wait_for_timeout(180)
+    st1_auto = page.evaluate("() => window.__sim.getState().pres")
+    assert st1_auto["camPreset"] == "paper-back" and st1_auto["viewingBack"] is True, f"ch01 auto paper-back mismatch: {st1_auto}"
+    _wait_tour_chapter_loaded(page, 1, "ch01")
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(120)
+    cb1 = page.locator("#gl3d").bounding_box()
+    assert cb1 is not None
+    page.mouse.move(cb1["x"] + cb1["width"] * 0.5, cb1["y"] + cb1["height"] * 0.5)
+    page.mouse.down()
+    page.mouse.move(cb1["x"] + cb1["width"] * 0.5 + 45, cb1["y"] + cb1["height"] * 0.5 + 15, steps=4)
+    page.mouse.up()
+    page.wait_for_timeout(100)
+    page.evaluate("() => window.__sim.seekTourSec(13.0)")
+    page.wait_for_timeout(160)
+    st1_orb = page.evaluate("() => window.__sim.getState().pres")
+    assert st1_orb["camPreset"] != "paper-back" and st1_orb["viewingBack"] is False, f"TC-01 regression: viewingBack leaked after user orbit: {st1_orb}"
+
+    # ch02: soft-iron core discrete contrast + spotlight + scrub back
+    _wait_tour_chapter_loaded(page, 2, "ch02")
+    page.evaluate("() => window.__sim.seekTourSec(0.5)")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => window.__sim.getState().sci.s1SoftIron") is False
+    page.evaluate("() => window.__sim.seekTourSec(12.5)")
+    page.wait_for_timeout(180)
+    st2 = page.evaluate("() => window.__sim.getState()")
+    cs2 = page.evaluate("() => window.__sim.getTourCueState()")
+    assert st2["sci"]["s1SoftIron"] is True, f"ch02 12.5s expected s1SoftIron=True: {st2['sci']}"
+    assert cs2["spotlight"] == "s1IronCore", f"ch02 12.5s expected s1IronCore spotlight: {cs2}"
+    assert cs2["cueBadgeHidden"] is False
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(140)
+    assert page.evaluate("() => window.__sim.getState().sci.s1SoftIron") is False, "ch02 scrub back failed"
+    assert page.evaluate("() => window.__sim.getTourCueState().spotlight") is None
+
+    # ch03: current flip + bipolar B flip
+    _wait_tour_chapter_loaded(page, 3, "ch03")
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(150)
+    s3_0 = page.evaluate("() => window.__sim.getState().sci")
+    assert s3_0["s2Current"] > 0 and s3_0["s2FieldB"] > 0, f"ch03 1.0s mismatch: {s3_0}"
+    page.evaluate("() => window.__sim.seekTourSec(7.0)")
+    page.wait_for_timeout(650)
+    s3_1 = page.evaluate("() => window.__sim.getState().sci")
+    assert s3_1["s2Current"] < 0, f"ch03 7.0s expected s2Current < 0: {s3_1}"
+    b_ch03 = _check_cue_badge_no_overlap(page, "desk_ch03")
+    page.screenshot(path=str(OUT_DIR / "choreo_ch03_flip.png"))
+    page.evaluate("() => window.__sim.seekTourSec(15.0)")
+    page.wait_for_timeout(200)
+    s3_2 = page.evaluate("() => window.__sim.getState().sci")
+    assert s3_2["s2FieldB"] < 0, f"ch03 15.0s expected s2FieldB < 0: {s3_2}"
+
+    # ch05: charge pitch angle 90 -> 30
+    _wait_tour_chapter_loaded(page, 5, "ch05")
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => window.__sim.getState().sci.s2AngleDeg") == 90
+    page.evaluate("() => window.__sim.seekTourSec(14.0)")
+    page.wait_for_timeout(180)
+    assert page.evaluate("() => window.__sim.getState().sci.s2AngleDeg") == 30
+
+    # ch07: dead spot 90° -> comm zoom spotlight -> inertia >96° -> resume iso
+    _wait_tour_chapter_loaded(page, 7, "ch07")
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(140)
+    s7_0 = page.evaluate("() => window.__sim.getState()")
+    th7_0 = s7_0["sci"]["thetaRad"] * 180 / 3.141592653589793
+    assert s7_0["pres"]["paused"] is True and abs(th7_0 - 90) < 1.5, f"ch07 1.0s mismatch: paused={s7_0['pres']['paused']} deg={th7_0}"
+    page.evaluate("() => window.__sim.seekTourSec(5.0)")
+    page.wait_for_timeout(780)
+    s7_1 = page.evaluate("() => window.__sim.getState()")
+    cs7_1 = page.evaluate("() => window.__sim.getTourCueState()")
+    assert s7_1["pres"]["camPreset"] == "comm", f"ch07 5.0s expected cam comm: {s7_1['pres']}"
+    assert cs7_1["spotlight"] == "commutatorRig", f"ch07 5.0s expected commutatorRig spotlight: {cs7_1}"
+    _check_cue_badge_no_overlap(page, "desk_ch07")
+    page.screenshot(path=str(OUT_DIR / "choreo_ch07_comm_zoom.png"))
+    page.evaluate("() => window.__sim.seekTourSec(12.0)")
+    page.wait_for_timeout(160)
+    th7_2 = page.evaluate("() => window.__sim.getState().sci.thetaRad * 180 / Math.PI")
+    assert th7_2 > 96, f"ch07 12.0s expected thetaDeg > 96, got {th7_2}"
+    page.evaluate("() => window.__sim.seekTourSec(16.0)")
+    page.wait_for_timeout(160)
+    s7_3 = page.evaluate("() => window.__sim.getState()")
+    assert s7_3["pres"]["paused"] is False and s7_3["pres"]["camPreset"] == "iso", f"ch07 16.0s mismatch: {s7_3['pres']}"
+
+    # Verify user orbit yields auto-camera
+    canvas_box = page.locator("#gl3d").bounding_box()
+    assert canvas_box is not None
+    cx, cy = canvas_box["x"] + canvas_box["width"] * 0.5, canvas_box["y"] + canvas_box["height"] * 0.5
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + 60, cy + 20, steps=6)
+    page.mouse.up()
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => window.__sim.getTourCueState().userOrbited") is True, "User orbit did not set userOrbited flag"
+
+    # ch08: explode 0->1 + sequential part spotlighting
+    _wait_tour_chapter_loaded(page, 8, "ch08")
+    page.evaluate("() => window.__sim.seekTourSec(0.2)")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => window.__sim.getState().pres.explode") < 0.2
+    page.evaluate("() => window.__sim.seekTourSec(6.0)")
+    page.wait_for_timeout(180)
+    assert abs(page.evaluate("() => window.__sim.getState().pres.explode") - 1.0) < 0.01
+    assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "statorPoles"
+    page.evaluate("() => window.__sim.seekTourSec(9.5)")
+    page.wait_for_timeout(160)
+    assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "rotorCore"
+    page.evaluate("() => window.__sim.seekTourSec(13.5)")
+    page.wait_for_timeout(650)
+    assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "armatureCoils"
+    _check_cue_badge_no_overlap(page, "desk_ch08")
+    page.screenshot(path=str(OUT_DIR / "choreo_ch08_spotlight.png"))
+
+    # ch10: slip open -> commutator -> load bulb ON + spotlight
+    _wait_tour_chapter_loaded(page, 10, "ch10")
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(120)
+    s10_0 = page.evaluate("() => window.__sim.getState().sci")
+    assert s10_0["genRingType"] == "slip" and s10_0["genLoadConnected"] is False
+    page.evaluate("() => window.__sim.seekTourSec(4.5)")
+    page.wait_for_timeout(160)
+    assert page.evaluate("() => window.__sim.getState().sci.genRingType") == "commutator"
+    assert page.evaluate("() => window.__sim.getTourCueState().highlight2D") is True
+    page.evaluate("() => window.__sim.seekTourSec(10.0)")
+    page.wait_for_timeout(180)
+    s10_2 = page.evaluate("() => window.__sim.getState().sci")
+    assert s10_2["genLoadConnected"] is True
+    assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "s4Bulb"
+
+    # ch11: solid -> laminated -> 10->100 kV + 2D highlight
+    _wait_tour_chapter_loaded(page, 11, "ch11")
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(140)
+    s11_0 = page.evaluate("() => window.__sim.getState().sci")
+    assert s11_0["s5Laminated"] is False and s11_0["s5VoltageKv"] == 10
+    page.evaluate("() => window.__sim.seekTourSec(5.0)")
+    page.wait_for_timeout(180)
+    assert page.evaluate("() => window.__sim.getState().sci.s5Laminated") is True
+    assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "s5Core"
+    page.evaluate("() => window.__sim.seekTourSec(18.5)")
+    page.wait_for_timeout(500)
+    s11_2 = page.evaluate("() => window.__sim.getState().sci")
+    cs11_2 = page.evaluate("() => window.__sim.getTourCueState()")
+    assert s11_2["s5VoltageKv"] >= 85, f"ch11 18.5s expected s5VoltageKv >= 85: {s11_2}"
+    assert cs11_2["highlight2D"] is True
+    _check_cue_badge_no_overlap(page, "desk_ch11")
+    page.screenshot(path=str(OUT_DIR / "choreo_ch11_hv_stepup.png"))
+
+    # Real click on #tourProgress scrubs state
+    pr = page.locator("#tourProgress").bounding_box()
+    assert pr is not None
+    page.mouse.click(pr["x"] + pr["width"] * 0.05, pr["y"] + pr["height"] * 0.5)
+    page.wait_for_timeout(180)
+    assert page.evaluate("() => window.__sim.getState().sci.s5Laminated") is False, "Clicking start of #tourProgress did not scrub back to solid core"
+
+    # Close tour resets all choreography state cleanly
+    page.click("#btnTourClose")
+    page.wait_for_timeout(200)
+    cs_closed = page.evaluate("() => window.__sim.getTourCueState()")
+    assert cs_closed["cueBadgeHidden"] is True and cs_closed["spotlight"] is None and cs_closed["highlight2D"] is False and cs_closed["markerCount"] == 0, f"closeTour left stale state: {cs_closed}"
+    ctx.close()
+
+    # Mobile 390x670 choreography badge placement & zero overlap
+    mctx = browser.new_context(viewport={"width": 390, "height": 670}, device_scale_factor=1, is_mobile=True, has_touch=True)
+    mp = mctx.new_page()
+    mp.on("pageerror", lambda e: errors.append(f"[choreo390] pageerror: {e}"))
+    mp.on("console", lambda m: errors.append(f"[choreo390] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(mp)
+    mp.click("#btnTour")
+    mp.wait_for_function("() => window.__sim.getTourState().open === true", timeout=10000)
+
+    _wait_tour_chapter_loaded(mp, 7, "ch07")
+    mp.evaluate("() => window.__sim.seekTourSec(5.0)")
+    mp.wait_for_timeout(780)
+    assert mp.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+    mb7 = _check_cue_badge_no_overlap(mp, "mob670_ch07")
+    mp.screenshot(path=str(OUT_DIR / "choreo_mobile_670_ch07_comm.png"))
+
+    _wait_tour_chapter_loaded(mp, 3, "ch03")
+    mp.evaluate("() => window.__sim.seekTourSec(7.0)")
+    mp.wait_for_timeout(700)
+    assert mp.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+    mb3 = _check_cue_badge_no_overlap(mp, "mob670_ch03")
+    mp.screenshot(path=str(OUT_DIR / "choreo_mobile_670_ch03_flip.png"))
+    mctx.close()
+
+    report["tourChoreography"] = {
+        "ch01ViewingBackGuard": True,
+        "ch02SoftIronAndScrubBack": True,
+        "ch03CurrentAndBFlip": True,
+        "ch05AngleLerp": True,
+        "ch07CommZoomInertiaResume": True,
+        "ch07UserOrbitYield": True,
+        "ch08ExplodeAndSequentialSpotlight": True,
+        "ch10SlipCommLoadBulb": True,
+        "ch11SolidLamStepUpAnd2D": True,
+        "progressBarPointerScrub": True,
+        "closeTourCleanReset": True,
+        "deskBadgeZeroOverlap": not b_ch03["hits"],
+        "mob670BadgesZeroOverlap": not mb7["hits"] and not mb3["hits"],
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -857,6 +1114,7 @@ def main():
         run_functional_flows(browser, errors, report)
         verify_all_controls(browser, errors, report)
         verify_mobile_option_a(browser, errors, report)
+        verify_tour_choreography(browser, errors, report)
         browser.close()
 
     report["errors"] = errors
