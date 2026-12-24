@@ -2,7 +2,6 @@
 // Route A: Zero-npm native ESM using vendored Three.js r169 + RoomEnvironment IBL.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
   FlemingHandRig,
@@ -14,14 +13,31 @@ import {
 } from './flemingHand.js';
 import { Exploder, Xray, Section, Labels, Picker } from './explodeKit.js';
 import {
+  createDrawnCopperMaps,
   createLaminationMaps,
   createCopperWindingMaps,
   createBrushedMetalMaps,
-  createCastIronBump,
+  createPowderCoatMaps,
+  createTurnedCopperMaps,
+  createCastIronMaps,
   createCarbonMap,
   createPoleDecal,
+  createPolarDiscMap,
   createBadgeTexture,
+  createStudioEnvironment,
 } from './texturesPbr.js';
+import {
+  createStraightWireField,
+  createCircularCoilField,
+  createSolenoidFieldController,
+  createSingleWireUniformField,
+  createCatapultSharedAssets,
+  updateCatapultFieldGroup,
+  createParallelWiresFieldController,
+  createChargeUniformField,
+  createMachineAirGapFields,
+  createTransformerFluxController,
+} from './magneticFieldViz.js';
 import {
   computeStraightWireB,
   computeSolenoidB,
@@ -29,8 +45,6 @@ import {
   computeMotorState,
   computeGeneratorState,
   computeTransformer,
-  computeCatapultNull,
-  computeCatapultField,
 } from './emPhysics.js';
 
 export const VEC_COLORS = Object.freeze({
@@ -306,11 +320,13 @@ export class EmSceneEngine {
     this.scene.background = new THREE.Color(0x090d16);
     this.scene.fog = new THREE.FogExp2(0x090d16, 0.028);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.envTex = createStudioEnvironment(this.renderer);
     this.scene.environment = this.envTex;
-    this.scene.environmentIntensity = 0.85;
-    pmrem.dispose();
+    this.scene.environmentIntensity = 1.12;
+    this.maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy() || 4);
+    this._prefersReducedMotion = Boolean(
+      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
 
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.08, 90);
     this.camera.position.set(2.85, 2.05, 4.35);
@@ -328,12 +344,17 @@ export class EmSceneEngine {
       this.camAnim = null;
     });
 
-    // Studio Lighting (warm key + cool rim + soft hemi + subtle grid floor)
-    this.scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.45));
-    const key = new THREE.DirectionalLight(0xfff4e0, 2.35);
+    // Studio Lighting (warm key + cool rim + warm gold kick + soft hemi + subtle grid floor)
+    this.scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.44));
+    const key = new THREE.DirectionalLight(0xfff5e4, 2.65);
     key.position.set(3.5, 5.2, 4.2);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    const gl = this.renderer.getContext();
+    const isSoftwareGL = /SwiftShader|llvmpipe|Software/i.test(
+      String((gl && gl.getParameter(gl.RENDERER)) || '')
+    );
+    const shadowSize = isSoftwareGL ? 1024 : 2048;
+    key.shadow.mapSize.set(shadowSize, shadowSize);
     Object.assign(key.shadow.camera, {
       left: -6.5,
       right: 6.5,
@@ -342,16 +363,20 @@ export class EmSceneEngine {
       near: 0.5,
       far: 24,
     });
-    key.shadow.bias = -0.0005;
-    key.shadow.radius = 3;
+    key.shadow.bias = -0.0004;
+    key.shadow.radius = 2.5;
     this.keyLight = key;
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0x7dd3fc, 0.95);
+    const rim = new THREE.DirectionalLight(0x7dd3fc, 1.18);
     rim.position.set(-4.2, 2.2, -3.5);
     this.scene.add(rim);
 
-    const fill = new THREE.PointLight(0xfde68a, 0.55, 10);
+    const kick = new THREE.DirectionalLight(0xfcd34d, 0.48);
+    kick.position.set(4.0, 0.8, -3.2);
+    this.scene.add(kick);
+
+    const fill = new THREE.PointLight(0xfde68a, 0.68, 10);
     fill.position.set(0.8, -0.6, 2.8);
     this.scene.add(fill);
 
@@ -368,19 +393,24 @@ export class EmSceneEngine {
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    const grid = new THREE.GridHelper(20, 40, 0x26354d, 0x162033);
+    const grid = new THREE.GridHelper(20, 40, 0x1e334d, 0x111d30);
     grid.position.y = -1.315;
     this.scene.add(grid);
 
-    // Procedural PBR textures cache
+    // Procedural PBR textures cache (zero external assets; tuned sizes for instant cold boot)
+    const aniso = this.maxAniso;
     this.tex = {
-      lam: createLaminationMaps(),
-      copper: createCopperWindingMaps(),
-      steel: createBrushedMetalMaps(),
-      ironBump: createCastIronBump(),
-      carbon: createCarbonMap(),
-      decalN: createPoleDecal('N', '#dc2626'),
-      decalS: createPoleDecal('S', '#2563eb'),
+      drawnCopper: createDrawnCopperMaps(512, aniso),
+      copper: createCopperWindingMaps(512, aniso),
+      lam: createLaminationMaps(512, aniso),
+      steel: createBrushedMetalMaps(512, aniso),
+      powder: createPowderCoatMaps(256, aniso),
+      turnedCopper: createTurnedCopperMaps(512, aniso),
+      castIron: createCastIronMaps(256, aniso),
+      carbon: createCarbonMap(256, aniso),
+      polarDisc: createPolarDiscMap(512, aniso),
+      decalN: createPoleDecal('N', '#c82828', '#f8fafc', aniso),
+      decalS: createPoleDecal('S', '#2563eb', '#f8fafc', aniso),
       odot: createBadgeTexture('odot', '#111827', '#f59e0b', '#f59e0b'),
       otimes: createBadgeTexture('otimes', '#111827', '#f59e0b', '#f59e0b'),
       open: createBadgeTexture('open', '#1e293b', '#94a3b8', '#64748b'),
@@ -632,20 +662,30 @@ export class EmSceneEngine {
   // -------------------------------------------------------------------------
   _buildS1Stage() {
     const g = this.stageS1;
-    const copperMat = new THREE.MeshStandardMaterial({
-      map: this.tex.copper.map,
-      bumpMap: this.tex.copper.bumpMap,
-      bumpScale: 0.015,
-      metalness: 0.9,
-      roughness: 0.28,
+    const copperMat = new THREE.MeshPhysicalMaterial({
+      map: this.tex.drawnCopper.map,
+      normalMap: this.tex.drawnCopper.normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: this.tex.drawnCopper.roughnessMap,
+      metalness: 0.94,
+      roughness: 0.85,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.55,
     });
-    const cyanMat = new THREE.MeshStandardMaterial({
-      color: VEC_COLORS.B,
-      emissive: VEC_COLORS.B,
-      emissiveIntensity: 0.35,
-      roughness: 0.3,
+    const brassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6b84c,
+      metalness: 0.95,
+      roughness: 0.22,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.18,
     });
-    const beadGeo = new THREE.SphereGeometry(0.055, 12, 10);
+    const darkInsulMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.78,
+      metalness: 0.12,
+    });
+    const beadGeo = new THREE.SphereGeometry(0.052, 12, 10);
     const beadMat = new THREE.MeshStandardMaterial({
       color: VEC_COLORS.I,
       emissive: VEC_COLORS.I,
@@ -655,57 +695,57 @@ export class EmSceneEngine {
 
     const makePoleSprite = (label, bgHex) => {
       const cv = document.createElement('canvas');
-      cv.width = 128;
-      cv.height = 128;
+      cv.width = 256;
+      cv.height = 256;
       const c = cv.getContext('2d');
       c.fillStyle = bgHex;
       c.beginPath();
-      c.arc(64, 64, 52, 0, Math.PI * 2);
+      c.arc(128, 128, 104, 0, Math.PI * 2);
       c.fill();
-      c.lineWidth = 6;
-      c.strokeStyle = 'rgba(255,255,255,0.85)';
+      c.lineWidth = 12;
+      c.strokeStyle = 'rgba(255,255,255,0.88)';
       c.stroke();
       c.fillStyle = '#ffffff';
-      c.font = 'bold 64px system-ui, sans-serif';
+      c.font = 'bold 128px "Noto Sans HK", system-ui, sans-serif';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.fillText(label, 64, 68);
+      c.fillText(label, 128, 136);
       const tex = new THREE.CanvasTexture(cv);
       tex.colorSpace = THREE.SRGBColorSpace;
-      const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false }));
+      tex.anisotropy = this.maxAniso;
+      const spr = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false })
+      );
       spr.renderOrder = 12;
       spr.scale.set(0.46, 0.46, 1);
       return spr;
     };
 
-    // Straight wire sub-group
+    // Straight wire sub-group (drawn copper + brass ferrules + polar coordinate disc + 1/r rings)
     const straight = new THREE.Group();
-    const wire = makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 3.0, 24), copperMat);
+    const wire = makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 2.95, 40), copperMat);
     straight.add(wire);
+    for (const sy of [-1.42, 1.42]) {
+      const ferr = makeMesh(new THREE.CylinderGeometry(0.088, 0.088, 0.14, 28), brassMat, { cast: false });
+      ferr.position.y = sy;
+      const ins = makeMesh(new THREE.CylinderGeometry(0.095, 0.102, 0.11, 24), darkInsulMat, { cast: false });
+      ins.position.y = sy + (sy > 0 ? 0.12 : -0.12);
+      straight.add(ferr, ins);
+    }
     const paper = makeMesh(
-      new THREE.CylinderGeometry(1.55, 1.55, 0.03, 48),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.05, transparent: true, opacity: 0.78 })
+      new THREE.CylinderGeometry(1.56, 1.56, 0.03, 64),
+      new THREE.MeshStandardMaterial({
+        map: this.tex.polarDisc,
+        roughness: 0.76,
+        metalness: 0.08,
+        transparent: true,
+        opacity: 0.86,
+      })
     );
     straight.add(paper);
 
-    const ringRadii = [0.42, 0.78, 1.16];
-    const straightRings = [];
-    for (const r of ringRadii) {
-      const rg = new THREE.Group();
-      const torus = makeMesh(new THREE.TorusGeometry(r, 0.016, 12, 48), cyanMat, { cast: false });
-      torus.rotation.x = Math.PI / 2;
-      rg.add(torus);
-      for (let k = 0; k < 4; k++) {
-        const a = (k * Math.PI) / 2;
-        const cone = makeMesh(new THREE.ConeGeometry(0.048, 0.14, 14), cyanMat, { cast: false });
-        cone.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-        cone.rotation.set(-Math.PI / 2, 0, a); // Rx(-π/2)*Rz(a)*(0,1,0) = (-sin a, 0, -cos a) => CCW from +Y!
-        rg.add(cone);
-      }
-      rg.position.y = 0.038;
-      straight.add(rg);
-      straightRings.push(rg);
-    }
+    const straightField = createStraightWireField();
+    straight.add(straightField.group);
 
     const straightBeads = [];
     for (let i = 0; i < 8; i++) {
@@ -779,25 +819,12 @@ export class EmSceneEngine {
     gripHandSlot.visible = false;
     straight.add(gripCue, gripHandSlot);
 
-    // Circular coil sub-group
+    // Circular coil sub-group (smooth drawn copper ring + Biot-Savart closed dipole streamlines)
     const coilGrp = new THREE.Group();
-    const coilTorus = makeMesh(new THREE.TorusGeometry(0.85, 0.08, 20, 64), copperMat);
+    const coilTorus = makeMesh(new THREE.TorusGeometry(0.85, 0.08, 28, 84), copperMat);
     coilGrp.add(coilTorus);
-    const coilAxisArrow = createVectorArrow(VEC_COLORS.B, 0.04, 0.1, 0.22);
-    coilAxisArrow.rotation.x = Math.PI / 2;
-    coilAxisArrow.position.set(0, 0, -0.65);
-    coilAxisArrow.setLength(1.3);
-    coilGrp.add(coilAxisArrow);
-    const coilFieldRings = [];
-    for (let k = 0; k < 6; k++) {
-      const ang = (k * Math.PI) / 3;
-      const lr = makeMesh(new THREE.TorusGeometry(0.32, 0.015, 10, 32), cyanMat, { cast: false });
-      lr.position.set(Math.cos(ang) * 0.85, Math.sin(ang) * 0.85, 0);
-      lr.rotation.z = ang;
-      lr.rotation.y = Math.PI / 2;
-      coilGrp.add(lr);
-      coilFieldRings.push(lr);
-    }
+    const coilField = createCircularCoilField(0.85);
+    coilGrp.add(coilField.group);
     const coilBeads = [];
     for (let i = 0; i < 10; i++) {
       const b = makeMesh(beadGeo, beadMat, { cast: false });
@@ -805,67 +832,39 @@ export class EmSceneEngine {
       coilBeads.push(b);
     }
 
-    // Long Solenoid sub-group (dynamically rebuilt helix/core/field + unstretched grip hand & N/S badges)
+    // Long Solenoid sub-group (dynamically rebuilt capped helix + 1024px silicon-steel core + Biot-Savart field)
     const solenoid = new THREE.Group();
     const solStretchGroup = new THREE.Group();
-    const solFieldMat = new THREE.MeshStandardMaterial({
-      color: VEC_COLORS.B,
-      emissive: 0x0891b2,
-      emissiveIntensity: 0.4,
-      roughness: 0.3,
-      transparent: true,
-      opacity: 0.88,
-    });
     const solMesh = makeMesh(new THREE.BufferGeometry(), copperMat);
-    solStretchGroup.add(solMesh);
+    const solCapStart = makeMesh(new THREE.SphereGeometry(0.036, 14, 12), copperMat);
+    const solCapEnd = makeMesh(new THREE.SphereGeometry(0.036, 14, 12), copperMat);
+    const solSleeveStart = makeMesh(new THREE.CylinderGeometry(0.05, 0.05, 0.11, 20), brassMat, { cast: false });
+    const solSleeveEnd = makeMesh(new THREE.CylinderGeometry(0.05, 0.05, 0.11, 20), brassMat, { cast: false });
+    solStretchGroup.add(solMesh, solCapStart, solCapEnd, solSleeveStart, solSleeveEnd);
 
     const ironCore = makeMesh(
-      new THREE.CylinderGeometry(0.33, 0.33, 2.35, 32).rotateZ(Math.PI / 2),
-      new THREE.MeshStandardMaterial({
+      new THREE.CylinderGeometry(0.33, 0.33, 2.35, 36).rotateZ(Math.PI / 2),
+      new THREE.MeshPhysicalMaterial({
         map: this.tex.lam.map,
-        bumpMap: this.tex.lam.bumpMap,
-        bumpScale: 0.02,
+        normalMap: this.tex.lam.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
         roughnessMap: this.tex.lam.roughnessMap,
-        metalness: 0.72,
-        roughness: 0.36,
+        metalness: 0.78,
+        roughness: 0.9,
+        clearcoat: 0.18,
+        clearcoatRoughness: 0.38,
         emissive: 0x0ea5e9,
-        emissiveIntensity: 0.14,
+        emissiveIntensity: 0.1,
         transparent: true,
-        opacity: 0.56,
+        opacity: 0.48,
         depthWrite: false,
       })
     );
     ironCore.position.x = 0;
     solStretchGroup.add(ironCore);
 
-    const solFieldGroup = new THREE.Group();
-    const axialOffsets = [
-      [0, 0],
-      [0, 0.18],
-      [0, -0.18],
-      [0.2, 0],
-      [-0.2, 0],
-      [0.17, 0.17],
-      [0.17, -0.17],
-      [-0.17, 0.17],
-      [-0.17, -0.17],
-    ];
-    const solAxialArrows = [];
-    for (const [yOff, zOff] of axialOffsets) {
-      const arr = createVectorArrow(VEC_COLORS.B, 0.022, 0.06, 0.16);
-      arr.rotation.z = -Math.PI / 2;
-      arr.position.set(-0.88, yOff, zOff);
-      arr.setLength(1.76);
-      solFieldGroup.add(arr);
-      solAxialArrows.push(arr);
-    }
-    const solOuterLoops = [];
-    for (let i = 0; i < 6; i++) {
-      const m = makeMesh(new THREE.BufferGeometry(), solFieldMat, { cast: false });
-      solFieldGroup.add(m);
-      solOuterLoops.push(m);
-    }
-    solStretchGroup.add(solFieldGroup);
+    const solFieldCtrl = createSolenoidFieldController();
+    solStretchGroup.add(solFieldCtrl.group);
 
     const solBeads = [];
     for (let i = 0; i < 14; i++) {
@@ -877,8 +876,8 @@ export class EmSceneEngine {
 
     const solPoleN = makePoleSprite('N', '#dc2626');
     const solPoleS = makePoleSprite('S', '#2563eb');
-    solPoleN.position.set(1.22, 0.78, 0);
-    solPoleS.position.set(-1.22, 0.78, 0);
+    solPoleN.position.set(1.42, 0.94, 0.1);
+    solPoleS.position.set(-1.42, 0.94, 0.1);
     const solGripSlot = new THREE.Group();
     solGripSlot.position.set(0, -0.04, 0.64);
     solGripSlot.visible = false;
@@ -888,7 +887,7 @@ export class EmSceneEngine {
     this.s1 = {
       straight,
       paper,
-      straightRings,
+      straightField,
       straightBeads,
       probe,
       probeHit,
@@ -902,27 +901,28 @@ export class EmSceneEngine {
       gripCue,
       gripHandSlot,
       coilGrp,
-      coilAxisArrow,
+      coilField,
       coilBeads,
       solenoid,
       solStretchGroup,
       solMesh,
-      solFieldMat,
-      solAxialArrows,
-      solOuterLoops,
+      solCapStart,
+      solCapEnd,
+      solSleeveStart,
+      solSleeveEnd,
+      solFieldCtrl,
       solCurve: null,
       solVisTurns: 0,
       solSceneLen: 0,
       solActiveArrows: 0,
       solActiveLoops: 0,
       ironCore,
-      solFieldGroup,
       solBeads,
       solPoleN,
       solPoleS,
       solGripSlot,
     };
-    this._rebuildSolenoidGeometry(this.s1, 12, 2.0);
+    this._rebuildSolenoidGeometry(this.s1, 12, 2.0, false);
   }
 
   // -------------------------------------------------------------------------
@@ -930,53 +930,108 @@ export class EmSceneEngine {
   // -------------------------------------------------------------------------
   _buildS2Stage() {
     const g = this.stageS2;
-    const copperMat = new THREE.MeshStandardMaterial({
-      map: this.tex.copper.map,
-      bumpMap: this.tex.copper.bumpMap,
-      bumpScale: 0.012,
-      metalness: 0.9,
-      roughness: 0.28,
+    const copperMat = new THREE.MeshPhysicalMaterial({
+      map: this.tex.drawnCopper.map,
+      normalMap: this.tex.drawnCopper.normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: this.tex.drawnCopper.roughnessMap,
+      metalness: 0.94,
+      roughness: 0.85,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.55,
     });
-    const cyanMat = new THREE.MeshStandardMaterial({
-      color: VEC_COLORS.B,
-      emissive: VEC_COLORS.B,
-      emissiveIntensity: 0.3,
-      roughness: 0.3,
+    const brassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6b84c,
+      metalness: 0.95,
+      roughness: 0.22,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.18,
     });
-    const beadGeo = new THREE.SphereGeometry(0.055, 12, 10);
+    const steelShoeMat = new THREE.MeshStandardMaterial({
+      map: this.tex.steel.map,
+      normalMap: this.tex.steel.normalMap,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughnessMap: this.tex.steel.roughnessMap,
+      metalness: 0.92,
+      roughness: 0.78,
+    });
+    const beadGeo = new THREE.SphereGeometry(0.052, 12, 10);
     const beadMat = new THREE.MeshStandardMaterial({
       color: VEC_COLORS.I,
       emissive: VEC_COLORS.I,
       emissiveIntensity: 0.65,
     });
 
-    // Sub-mode 1: Single Wire in Horseshoe Magnet
+    // Sub-mode 1: Single Wire in Horseshoe Magnet (powder-coated poles + machined pole shoes + lit 512px decals)
     const single = new THREE.Group();
-    const poleGeo = new RoundedBoxGeometry(0.45, 0.85, 1.8, 3, 0.05);
-    const nPole = makeMesh(poleGeo, new THREE.MeshStandardMaterial({ color: VEC_COLORS.N, roughness: 0.42, metalness: 0.25 }));
-    nPole.position.set(-1.1, 0, 0);
-    const sPole = makeMesh(poleGeo, new THREE.MeshStandardMaterial({ color: VEC_COLORS.S, roughness: 0.42, metalness: 0.25 }));
-    sPole.position.set(1.1, 0, 0);
-    const nDecal = makeMesh(new THREE.PlaneGeometry(0.42, 0.42), new THREE.MeshBasicMaterial({ map: this.tex.decalN }));
-    nDecal.position.set(-1.1, 0, 0.91);
-    const sDecal = makeMesh(new THREE.PlaneGeometry(0.42, 0.42), new THREE.MeshBasicMaterial({ map: this.tex.decalS }));
-    sDecal.position.set(1.1, 0, 0.91);
-    const yoke = makeMesh(new RoundedBoxGeometry(2.65, 0.28, 1.8, 3, 0.04), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.45 }));
-    yoke.position.set(0, -0.56, 0);
-    single.add(nPole, sPole, nDecal, sDecal, yoke);
+    const poleGeo = new RoundedBoxGeometry(0.45, 0.88, 1.8, 4, 0.05);
+    const nPole = makeMesh(
+      poleGeo,
+      new THREE.MeshPhysicalMaterial({
+        color: 0xc22727,
+        normalMap: this.tex.powder.normalMap,
+        normalScale: new THREE.Vector2(0.38, 0.38),
+        roughnessMap: this.tex.powder.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.18,
+        clearcoat: 0.28,
+        clearcoatRoughness: 0.42,
+      })
+    );
+    nPole.position.set(-1.12, 0, 0);
+    const sPole = makeMesh(
+      poleGeo,
+      new THREE.MeshPhysicalMaterial({
+        color: 0x1e50c8,
+        normalMap: this.tex.powder.normalMap,
+        normalScale: new THREE.Vector2(0.38, 0.38),
+        roughnessMap: this.tex.powder.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.18,
+        clearcoat: 0.28,
+        clearcoatRoughness: 0.42,
+      })
+    );
+    sPole.position.set(1.12, 0, 0);
+    const shoeGeo = new RoundedBoxGeometry(0.05, 0.84, 1.76, 2, 0.015);
+    const nShoe = makeMesh(shoeGeo, steelShoeMat);
+    nShoe.position.set(-0.88, 0, 0);
+    const sShoe = makeMesh(shoeGeo, steelShoeMat);
+    sShoe.position.set(0.88, 0, 0);
+    const nDecal = makeMesh(
+      new THREE.PlaneGeometry(0.42, 0.42),
+      new THREE.MeshStandardMaterial({ map: this.tex.decalN, roughness: 0.55, metalness: 0.1 })
+    );
+    nDecal.position.set(-1.12, 0, 0.905);
+    const sDecal = makeMesh(
+      new THREE.PlaneGeometry(0.42, 0.42),
+      new THREE.MeshStandardMaterial({ map: this.tex.decalS, roughness: 0.55, metalness: 0.1 })
+    );
+    sDecal.position.set(1.12, 0, 0.905);
+    const yoke = makeMesh(
+      new RoundedBoxGeometry(2.69, 0.28, 1.8, 3, 0.04),
+      new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        normalMap: this.tex.castIron.normalMap,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        metalness: 0.72,
+        roughness: 0.42,
+      })
+    );
+    yoke.position.set(0, -0.57, 0);
+    single.add(nPole, sPole, nShoe, sShoe, nDecal, sDecal, yoke);
 
-    const singleBArrows = [];
-    for (const z of [-0.55, 0, 0.55]) {
-      const ba = createVectorArrow(VEC_COLORS.B, 0.02, 0.055, 0.14);
-      ba.rotation.z = -Math.PI / 2;
-      ba.position.set(-0.85, 0.08, z);
-      ba.setLength(1.7);
-      single.add(ba);
-      singleBArrows.push(ba);
-    }
+    const singleField = createSingleWireUniformField();
+    single.add(singleField.group);
 
     const wirePivot = new THREE.Group();
-    const sWire = makeMesh(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 20).rotateX(Math.PI / 2), copperMat);
+    const sWire = makeMesh(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 36).rotateX(Math.PI / 2), copperMat);
+    for (const sz of [-0.94, 0.94]) {
+      const f = makeMesh(new THREE.CylinderGeometry(0.082, 0.082, 0.12, 24).rotateX(Math.PI / 2), brassMat, { cast: false });
+      f.position.z = sz;
+      wirePivot.add(f);
+    }
     const sBeads = [];
     for (let i = 0; i < 6; i++) {
       const b = makeMesh(beadGeo, beadMat, { cast: false });
@@ -994,24 +1049,17 @@ export class EmSceneEngine {
     flemingLeftSlot.position.set(0, 0.92, 0.35);
     single.add(flemingLeftSlot);
 
-    // 3D Catapult Field overlay (uniform B_ext + wire field streamlines & null X marker in z=0 plane)
+    // 3D Catapult Field overlay (strength-graded streamlines + N->S cone chevrons + glow pocket + null X marker)
     const catapultGroup = new THREE.Group();
-    const catapultLineMat = new THREE.MeshBasicMaterial({
-      color: VEC_COLORS.B,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const catapultTubes = [];
-    for (let i = 0; i < 9; i++) {
-      const m = new THREE.Mesh(new THREE.BufferGeometry(), catapultLineMat);
-      catapultGroup.add(m);
-      catapultTubes.push(m);
-    }
+    const catapultShared = createCatapultSharedAssets();
+    const catapultLines = new THREE.Group();
+    catapultGroup.add(catapultShared.pocket, catapultLines);
+
     const nullMarker = new THREE.Group();
     const nullMat = new THREE.MeshStandardMaterial({
       color: 0xf43f5e,
       emissive: 0xf43f5e,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.82,
       roughness: 0.25,
     });
     const nBarGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.21, 10);
@@ -1023,7 +1071,7 @@ export class EmSceneEngine {
     nullCv.width = 160;
     nullCv.height = 64;
     const nctx = nullCv.getContext('2d');
-    nctx.fillStyle = 'rgba(9, 13, 22, 0.86)';
+    nctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
     nctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
     nctx.lineWidth = 4;
     nctx.fillRect(6, 6, 148, 52);
@@ -1046,15 +1094,23 @@ export class EmSceneEngine {
     catapultGroup.visible = false;
     single.add(catapultGroup);
 
-    // Sub-mode 2: Parallel Current-Carrying Wires
+    // Sub-mode 2: Parallel Current-Carrying Wires (composite 2-wire RK2 streamlines + brass ferrules)
     const parallel = new THREE.Group();
-    const w1 = makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 2.9, 20), copperMat);
-    const w2 = makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 2.9, 20), copperMat);
+    const mkParallelWire = () => {
+      const wg = new THREE.Group();
+      wg.add(makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 2.9, 36), copperMat));
+      for (const sy of [-1.42, 1.42]) {
+        const f = makeMesh(new THREE.CylinderGeometry(0.086, 0.086, 0.12, 24), brassMat, { cast: false });
+        f.position.y = sy;
+        wg.add(f);
+      }
+      return wg;
+    };
+    const w1 = mkParallelWire();
+    const w2 = mkParallelWire();
     w1.position.x = -0.68;
     w2.position.x = 0.68;
-    const pRing = makeMesh(new THREE.TorusGeometry(1.36, 0.018, 12, 64), cyanMat, { cast: false });
-    pRing.rotation.x = Math.PI / 2;
-    pRing.position.set(-0.68, 0.2, 0);
+    const parallelField = createParallelWiresFieldController();
     const pF1 = createVectorArrow(VEC_COLORS.F, 0.05, 0.12, 0.24);
     const pF2 = createVectorArrow(VEC_COLORS.F, 0.05, 0.12, 0.24);
     pF1.position.set(-0.68, 0, 0);
@@ -1068,31 +1124,22 @@ export class EmSceneEngine {
       pBeads1.push(b1);
       pBeads2.push(b2);
     }
-    parallel.add(w1, w2, pRing, pF1, pF2);
+    parallel.add(w1, w2, parallelField.group, pF1, pF2);
 
     // Sub-mode 3: Moving Charge Cyclotron (F = BQv sin θ)
     const charge = new THREE.Group();
     const orbitR = 0.95;
     const track = makeMesh(
-      new THREE.TorusGeometry(orbitR, 0.018, 12, 64),
+      new THREE.TorusGeometry(orbitR, 0.018, 12, 72),
       new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.35 }),
       { cast: false }
     );
     track.rotation.x = Math.PI / 2;
     charge.add(track);
-    const chargeBArrows = [];
-    for (let ix = -1; ix <= 1; ix++) {
-      for (let iz = -1; iz <= 1; iz++) {
-        const bField = createVectorArrow(VEC_COLORS.B, 0.018, 0.048, 0.12);
-        bField.rotation.z = Math.PI; // -Y (into horizontal orbit plane) so e- CW orbit obeys F = q(v x B) inward!
-        bField.position.set(ix * 0.72, 0.6, iz * 0.72);
-        bField.setLength(1.2);
-        charge.add(bField);
-        chargeBArrows.push(bField);
-      }
-    }
+    const chargeField = createChargeUniformField();
+    charge.add(chargeField.group);
     const particle = makeMesh(
-      new THREE.SphereGeometry(0.11, 20, 16),
+      new THREE.SphereGeometry(0.11, 24, 18),
       new THREE.MeshStandardMaterial({ color: VEC_COLORS.I, emissive: VEC_COLORS.I, emissiveIntensity: 0.7 })
     );
     const vArr = createVectorArrow(VEC_COLORS.v, 0.032, 0.08, 0.18);
@@ -1102,9 +1149,10 @@ export class EmSceneEngine {
     g.add(single, parallel, charge);
     this.s2 = {
       single,
-      singleBArrows,
+      singleField,
       catapultGroup,
-      catapultTubes,
+      catapultShared,
+      catapultLines,
       nullMarker,
       wirePivot,
       sBeads,
@@ -1113,13 +1161,13 @@ export class EmSceneEngine {
       parallel,
       w1,
       w2,
-      pRing,
+      parallelField,
       pF1,
       pF2,
       pBeads1,
       pBeads2,
       charge,
-      chargeBArrows,
+      chargeField,
       track,
       orbitR,
       particle,
@@ -1149,37 +1197,44 @@ export class EmSceneEngine {
     const mkCastMat = (color) =>
       new THREE.MeshPhysicalMaterial({
         color,
-        roughness: 0.44,
+        roughness: 1.0,
         metalness: 0.35,
         clearcoat: 0.48,
-        clearcoatRoughness: 0.32,
-        bumpMap: this.tex.ironBump,
-        bumpScale: 0.008,
+        clearcoatRoughness: 0.3,
+        normalMap: this.tex.castIron.normalMap,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughnessMap: this.tex.castIron.roughnessMap,
       });
-    const mkSteelMat = (rough = 0.28, metal = 0.9) =>
+    const mkSteelMat = (rough = 0.72, metal = 0.92) =>
       new THREE.MeshStandardMaterial({
         map: this.tex.steel.map,
-        bumpMap: this.tex.steel.bumpMap,
-        bumpScale: 0.005,
+        normalMap: this.tex.steel.normalMap,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: this.tex.steel.roughnessMap,
         roughness: rough,
         metalness: metal,
       });
     const mkLamMat = () =>
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         map: this.tex.lam.map,
-        bumpMap: this.tex.lam.bumpMap,
-        bumpScale: 0.018,
+        normalMap: this.tex.lam.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
         roughnessMap: this.tex.lam.roughnessMap,
-        metalness: 0.82,
-        roughness: 0.48,
+        metalness: 0.86,
+        roughness: 0.95,
+        clearcoat: 0.18,
+        clearcoatRoughness: 0.38,
       });
     const mkCopperMat = () =>
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         map: this.tex.copper.map,
-        bumpMap: this.tex.copper.bumpMap,
-        bumpScale: 0.012,
-        metalness: 0.93,
-        roughness: 0.24,
+        normalMap: this.tex.copper.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: this.tex.copper.roughnessMap,
+        metalness: 0.92,
+        roughness: 0.88,
+        clearcoat: 0.82,
+        clearcoatRoughness: 0.14,
       });
 
     // 1. HOUSING (finned cast-iron frame, feet, terminal box)
@@ -1315,18 +1370,42 @@ export class EmSceneEngine {
     // 5. STATOR POLES (Split radially along ±X so they never hit housing or rotor!)
     const statorPoleLeft = makePart('statorPoles', { stage: 1, explode: [-1.55, 0, 0] });
     const statorPoleRight = makePart('statorPoles', { stage: 1, explode: [1.55, 0, 0] });
-    const nMat = new THREE.MeshStandardMaterial({ color: VEC_COLORS.N, roughness: 0.4, metalness: 0.25 });
-    const sMat = new THREE.MeshStandardMaterial({ color: VEC_COLORS.S, roughness: 0.4, metalness: 0.25 });
+    const nMat = new THREE.MeshPhysicalMaterial({
+      color: 0xc22727,
+      normalMap: this.tex.powder.normalMap,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      roughnessMap: this.tex.powder.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.18,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.42,
+    });
+    const sMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1e50c8,
+      normalMap: this.tex.powder.normalMap,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      roughnessMap: this.tex.powder.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.18,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.42,
+    });
     const flatLeft = new THREE.Group();
     const flatRight = new THREE.Group();
-    const nFlat = makeMesh(new RoundedBoxGeometry(0.24, 0.88, 1.02, 2, 0.03), nMat);
+    const nFlat = makeMesh(new RoundedBoxGeometry(0.24, 0.88, 1.02, 3, 0.03), nMat);
     nFlat.position.set(-0.79, 0, -0.14);
-    const sFlat = makeMesh(new RoundedBoxGeometry(0.24, 0.88, 1.02, 2, 0.03), sMat);
+    const sFlat = makeMesh(new RoundedBoxGeometry(0.24, 0.88, 1.02, 3, 0.03), sMat);
     sFlat.position.set(0.79, 0, -0.14);
-    const nFlatD = makeMesh(new THREE.PlaneGeometry(0.28, 0.28), new THREE.MeshBasicMaterial({ map: this.tex.decalN }));
-    nFlatD.position.set(-0.79, 0, 0.39);
-    const sFlatD = makeMesh(new THREE.PlaneGeometry(0.28, 0.28), new THREE.MeshBasicMaterial({ map: this.tex.decalS }));
-    sFlatD.position.set(0.79, 0, 0.39);
+    const nFlatD = makeMesh(
+      new THREE.PlaneGeometry(0.28, 0.28),
+      new THREE.MeshStandardMaterial({ map: this.tex.decalN, roughness: 0.55, metalness: 0.1 })
+    );
+    nFlatD.position.set(-0.79, 0, 0.385);
+    const sFlatD = makeMesh(
+      new THREE.PlaneGeometry(0.28, 0.28),
+      new THREE.MeshStandardMaterial({ map: this.tex.decalS, roughness: 0.55, metalness: 0.1 })
+    );
+    sFlatD.position.set(0.79, 0, 0.385);
     flatLeft.add(nFlat, nFlatD);
     flatRight.add(sFlat, sFlatD);
 
@@ -1336,36 +1415,26 @@ export class EmSceneEngine {
     nCurved.position.z = -0.14;
     const sCurved = makeMesh(createCurvedPoleGeometry(0.61, 0.91, Math.PI * 0.68, 1.02, false), sMat);
     sCurved.position.z = -0.14;
-    const nCurvedD = makeMesh(new THREE.PlaneGeometry(0.26, 0.26), new THREE.MeshBasicMaterial({ map: this.tex.decalN }));
-    nCurvedD.position.set(-0.76, 0, 0.39);
-    const sCurvedD = makeMesh(new THREE.PlaneGeometry(0.26, 0.26), new THREE.MeshBasicMaterial({ map: this.tex.decalS }));
-    sCurvedD.position.set(0.76, 0, 0.39);
+    const nCurvedD = makeMesh(
+      new THREE.PlaneGeometry(0.26, 0.26),
+      new THREE.MeshStandardMaterial({ map: this.tex.decalN, roughness: 0.55, metalness: 0.1 })
+    );
+    nCurvedD.position.set(-0.76, 0, 0.385);
+    const sCurvedD = makeMesh(
+      new THREE.PlaneGeometry(0.26, 0.26),
+      new THREE.MeshStandardMaterial({ map: this.tex.decalS, roughness: 0.55, metalness: 0.1 })
+    );
+    sCurvedD.position.set(0.76, 0, 0.385);
     curvedLeft.add(nCurved, nCurvedD);
     curvedRight.add(sCurved, sCurvedD);
     statorPoleLeft.add(flatLeft, curvedLeft);
     statorPoleRight.add(flatRight, curvedRight);
 
-    // B-field guide lines (uniform vs radial), attached to root so Exploder never displaces them
+    // Translucent air-gap B-field streamlines (uniform vs curved radial), attached to root so Exploder never displaces them
     const fieldGroup = new THREE.Group();
-    const uniformField = new THREE.Group();
-    const radialField = new THREE.Group();
-    for (const y of [-0.34, 0, 0.34]) {
-      for (const z of [-0.42, 0.14]) {
-        const a = createVectorArrow(VEC_COLORS.B, 0.015, 0.042, 0.11);
-        a.rotation.z = -Math.PI / 2;
-        a.position.set(-0.66, y, z);
-        a.setLength(1.32);
-        uniformField.add(a);
-      }
-    }
-    for (const angDeg of [-38, 0, 38]) {
-      const ang = (angDeg * Math.PI) / 180;
-      const a = createVectorArrow(VEC_COLORS.B, 0.015, 0.042, 0.11);
-      a.rotation.z = ang - Math.PI / 2;
-      a.position.set(-Math.cos(ang) * 0.59, -Math.sin(ang) * 0.59, -0.14);
-      a.setLength(1.18);
-      radialField.add(a);
-    }
+    const machineAirGap = createMachineAirGapFields();
+    const uniformField = machineAirGap.uniformGroup;
+    const radialField = machineAirGap.radialGroup;
     fieldGroup.add(uniformField, radialField);
     root.add(fieldGroup);
 
@@ -1394,19 +1463,23 @@ export class EmSceneEngine {
     const armatureCoils = makePart('armatureCoils', { stage: 1, explode: [0, 0, 2.60] });
     const coilSpin = new THREE.Group();
     armatureCoils.add(coilSpin);
-    const coilMatA = new THREE.MeshStandardMaterial({
+    const coilMatA = new THREE.MeshPhysicalMaterial({
       color: 0xea580c,
-      metalness: 0.72,
-      roughness: 0.28,
+      metalness: 0.78,
+      roughness: 0.24,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.16,
       emissive: 0x7c2d12,
-      emissiveIntensity: 0.12,
+      emissiveIntensity: 0.1,
     });
-    const coilMatB = new THREE.MeshStandardMaterial({
+    const coilMatB = new THREE.MeshPhysicalMaterial({
       color: 0x0284c7,
-      metalness: 0.72,
-      roughness: 0.28,
+      metalness: 0.78,
+      roughness: 0.24,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.16,
       emissive: 0x0c4a6e,
-      emissiveIntensity: 0.12,
+      emissiveIntensity: 0.1,
     });
     const enamelMat = mkCopperMat();
 
@@ -1419,7 +1492,7 @@ export class EmSceneEngine {
         new THREE.Vector3(sideSign * xOff, 0, zBack),
         new THREE.Vector3(0, 0, zBack - 0.1),
       ];
-      return makeMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 36, 0.036, 12, false), mat);
+      return makeMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 36, 0.036, 14, false), mat);
     };
 
     const simpleCoil1 = new THREE.Group();
@@ -1441,7 +1514,7 @@ export class EmSceneEngine {
           new THREE.Vector3(sideSign * xOff, yOff, zBack),
           new THREE.Vector3(0, yOff, zBack - 0.08),
         ];
-        return makeMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 32, 0.022, 10, false), mat);
+        return makeMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 32, 0.022, 12, false), mat);
       };
       simpleCoil4.add(buildTurnHalf(-1, coilMatA), buildTurnHalf(1, coilMatB));
     });
@@ -1461,14 +1534,14 @@ export class EmSceneEngine {
       const cg = new THREE.Group();
       cg.rotation.z = a;
       const m = k === 0 ? coilMatA : enamelMat;
-      const bar1 = makeMesh(new THREE.CylinderGeometry(0.042, 0.042, 0.94, 12).rotateX(Math.PI / 2), m);
+      const bar1 = makeMesh(new THREE.CylinderGeometry(0.042, 0.042, 0.94, 14).rotateX(Math.PI / 2), m);
       bar1.position.set(-0.43, 0, -0.14);
-      const bar2 = makeMesh(new THREE.CylinderGeometry(0.042, 0.042, 0.94, 12).rotateX(Math.PI / 2), k === 0 ? coilMatB : enamelMat);
+      const bar2 = makeMesh(new THREE.CylinderGeometry(0.042, 0.042, 0.94, 14).rotateX(Math.PI / 2), k === 0 ? coilMatB : enamelMat);
       bar2.position.set(0.43, 0, -0.14);
       const endR = 0.415 + k * 0.008;
-      const endF = makeMesh(new THREE.TorusGeometry(endR, 0.032, 10, 22, Math.PI), enamelMat);
+      const endF = makeMesh(new THREE.TorusGeometry(endR, 0.032, 12, 24, Math.PI), enamelMat);
       endF.position.set(0, 0, 0.33 + k * 0.008);
-      const endB = makeMesh(new THREE.TorusGeometry(endR, 0.032, 10, 22, Math.PI), enamelMat);
+      const endB = makeMesh(new THREE.TorusGeometry(endR, 0.032, 12, 24, Math.PI), enamelMat);
       endB.position.set(0, 0, -0.61 - k * 0.008);
       cg.add(bar1, bar2, endF, endB);
       multiCoilDrum.add(cg);
@@ -1488,16 +1561,44 @@ export class EmSceneEngine {
     }
     coilSpin.add(simpleCoil1, simpleCoil4, multiCoilDrum);
 
-    // 8. COMMUTATOR / SLIP RINGS (Hot-Swappable!)
+    // 8. COMMUTATOR / SLIP RINGS (Hot-Swappable, lathe-turned copper w/ brush wear track!)
     const commutatorRig = makePart('commutatorRig', { stage: 1, explode: [0, 0, 2.92] });
     const commSpin = new THREE.Group();
     commutatorRig.add(commSpin);
-    const micaMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85, metalness: 0.05 });
-    const copperCommA = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.9, roughness: 0.24 });
-    const copperCommB = new THREE.MeshStandardMaterial({ color: 0xb45309, metalness: 0.9, roughness: 0.26 });
-    const redRingMat = new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.45, roughness: 0.28 });
-    const blueRingMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.45, roughness: 0.28 });
-    const brassRingMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.92, roughness: 0.22 });
+    const micaMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.88, metalness: 0.05 });
+    const copperCommA = new THREE.MeshPhysicalMaterial({
+      map: this.tex.turnedCopper.map,
+      normalMap: this.tex.turnedCopper.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: this.tex.turnedCopper.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.96,
+      clearcoat: 0.25,
+      clearcoatRoughness: 0.3,
+    });
+    const copperCommB = new THREE.MeshPhysicalMaterial({
+      map: this.tex.turnedCopper.map,
+      normalMap: this.tex.turnedCopper.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: this.tex.turnedCopper.roughnessMap,
+      color: 0xe6b89c,
+      roughness: 1.0,
+      metalness: 0.94,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.32,
+    });
+    const redRingMat = new THREE.MeshPhysicalMaterial({ color: 0xef4444, metalness: 0.45, roughness: 0.26, clearcoat: 0.4 });
+    const blueRingMat = new THREE.MeshPhysicalMaterial({ color: 0x0ea5e9, metalness: 0.45, roughness: 0.26, clearcoat: 0.4 });
+    const brassRingMat = new THREE.MeshPhysicalMaterial({
+      color: 0xeab308,
+      normalMap: this.tex.turnedCopper.normalMap,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughnessMap: this.tex.turnedCopper.roughnessMap,
+      metalness: 0.94,
+      roughness: 0.85,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.25,
+    });
 
     // Split-ring (Red half = Side A, Blue half = Side B, visible dark mica gap at 90/270 deg)
     const splitRing2 = new THREE.Group();
@@ -1599,27 +1700,84 @@ export class EmSceneEngine {
     motorPack.add(packBody, termP, termN, switchArm, batterySymbol);
 
     const genLoad = new THREE.Group();
-    const bulbSocket = makeMesh(new THREE.CylinderGeometry(0.12, 0.14, 0.2, 20), brassMat);
-    bulbSocket.position.set(0.86, -0.96, 1.56);
-    const bulbGlass = makeMesh(
-      new THREE.SphereGeometry(0.22, 24, 18),
-      new THREE.MeshPhysicalMaterial({
-        color: 0xfef9c3,
-        roughness: 0.12,
-        metalness: 0,
-        transparent: true,
-        opacity: 0.34,
-        depthWrite: false,
-      })
-    );
-    bulbGlass.position.set(0.86, -0.69, 1.56);
-    const filamentMat = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 0.1,
+    // Lathe-spun Edison pear bulb (scaled 0.62 at z=1.54 so z spans [1.31, 1.77], clear of frontShield and visible in default S4 frame)
+    const bulbGrp = new THREE.Group();
+    bulbGrp.position.set(1.12, -0.46, 1.54);
+    bulbGrp.scale.setScalar(0.62);
+    const bulbBrassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6b84c,
+      metalness: 0.95,
+      roughness: 0.22,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.18,
     });
-    const filament = makeMesh(new THREE.TorusGeometry(0.075, 0.016, 8, 18), filamentMat, { cast: false });
-    filament.position.set(0.86, -0.7, 1.56);
+    for (let t = 0; t < 4; t++) {
+      const ring = makeMesh(new THREE.TorusGeometry(0.185, 0.024, 10, 32), bulbBrassMat, { cast: false });
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = -0.44 + t * 0.056;
+      bulbGrp.add(ring);
+    }
+    const bulbSocket = makeMesh(new THREE.CylinderGeometry(0.18, 0.16, 0.28, 32), bulbBrassMat);
+    bulbSocket.position.y = -0.36;
+    const contactTip = makeMesh(
+      new THREE.SphereGeometry(0.09, 20, 12),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.85 }),
+      { cast: false }
+    );
+    contactTip.position.y = -0.52;
+    const stem = makeMesh(
+      new THREE.CylinderGeometry(0.035, 0.075, 0.36, 16),
+      new THREE.MeshPhysicalMaterial({ color: 0xdbeafe, roughness: 0.15, transparent: true, opacity: 0.45 }),
+      { cast: false }
+    );
+    stem.position.y = -0.08;
+    const postMat = mkSteelMat(0.22, 0.94);
+    for (const sx of [-0.08, 0.08]) {
+      const post = makeMesh(new THREE.CylinderGeometry(0.008, 0.008, 0.28, 8), postMat, { cast: false });
+      post.position.set(sx, 0.14, 0);
+      bulbGrp.add(post);
+    }
+    const fPts = [];
+    for (let i = 0; i <= 72; i++) {
+      const u = i / 72;
+      const a = u * 9 * Math.PI * 2;
+      fPts.push(new THREE.Vector3(-0.08 + u * 0.16, 0.28 + Math.sin(u * Math.PI) * 0.04 + Math.cos(a) * 0.018, Math.sin(a) * 0.018));
+    }
+    const filamentMat = new THREE.MeshStandardMaterial({
+      color: 0xfff7ed,
+      emissive: 0xffa62b,
+      emissiveIntensity: 0.12,
+    });
+    const filament = makeMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(fPts), 72, 0.014, 6, false), filamentMat, { cast: false });
+    const bulbGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const bulbGlow = makeMesh(new THREE.SphereGeometry(0.22, 20, 14), bulbGlowMat, { cast: false });
+    bulbGlow.position.y = 0.28;
+    const pearPts = [
+      [0.185, -0.22], [0.20, -0.10], [0.24, 0.02], [0.33, 0.16],
+      [0.37, 0.30], [0.33, 0.44], [0.22, 0.56], [0.09, 0.62], [0.001, 0.635],
+    ].map(([r, y]) => new THREE.Vector2(r, y));
+    const bulbGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfffef2,
+      emissive: 0xffa62b,
+      emissiveIntensity: 0.0,
+      roughness: 0.06,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.28,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      reflectivity: 0.9,
+      depthWrite: false,
+      envMapIntensity: 1.75,
+    });
+    const bulbGlass = makeMesh(new THREE.LatheGeometry(pearPts, 36), bulbGlassMat, { cast: false });
+    bulbGrp.add(bulbSocket, contactTip, stem, filament, bulbGlow, bulbGlass);
     // Drive crank attached to front shaft in Generator mode
     const crankArm = new THREE.Group();
     const armBar = makeMesh(new RoundedBoxGeometry(0.12, 0.56, 0.06, 2, 0.02), mkSteelMat(0.25, 0.92));
@@ -1627,9 +1785,9 @@ export class EmSceneEngine {
     const knob = makeMesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 16).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 }));
     knob.position.set(0, 0.5, 1.56);
     crankArm.add(armBar, knob);
-    const bulbLight = new THREE.PointLight(0xfde047, 0, 3.2);
-    bulbLight.position.set(0.86, -0.69, 1.56);
-    genLoad.add(bulbSocket, bulbGlass, filament, crankArm, bulbLight);
+    const bulbLight = new THREE.PointLight(0xffbe55, 0, 3.2);
+    bulbLight.position.set(1.12, -0.28, 1.54);
+    genLoad.add(bulbGrp, crankArm, bulbLight);
     externalCoupling.add(motorPack, genLoad);
 
     // 10b. NO-COMMUTATOR DYNAMIC TWISTING DIRECT LEADS (mounted on root outside assembly!)
@@ -1741,6 +1899,7 @@ export class EmSceneEngine {
       nCurvedD,
       sCurvedD,
       fieldGroup,
+      machineAirGap,
       uniformField,
       radialField,
       rotorCore,
@@ -1776,6 +1935,8 @@ export class EmSceneEngine {
       genLoad,
       switchArm,
       filamentMat,
+      bulbGlowMat,
+      bulbGlassMat,
       bulbLight,
       crankArm,
       directLeadsGroup,
@@ -1852,19 +2013,36 @@ export class EmSceneEngine {
   // -------------------------------------------------------------------------
   _buildS5Stage() {
     const g = this.stageS5;
-    const copperMat = new THREE.MeshStandardMaterial({
-      map: this.tex.copper.map,
-      bumpMap: this.tex.copper.bumpMap,
-      bumpScale: 0.015,
-      metalness: 0.92,
-      roughness: 0.25,
+    const drawnCopperMat = new THREE.MeshPhysicalMaterial({
+      map: this.tex.drawnCopper.map,
+      normalMap: this.tex.drawnCopper.normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: this.tex.drawnCopper.roughnessMap,
+      metalness: 0.94,
+      roughness: 0.85,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.55,
     });
-    const lamMat = new THREE.MeshStandardMaterial({
+    const fineWindingMat = new THREE.MeshPhysicalMaterial({
+      map: this.tex.copper.map,
+      normalMap: this.tex.copper.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: this.tex.copper.roughnessMap,
+      metalness: 0.92,
+      roughness: 0.88,
+      clearcoat: 0.82,
+      clearcoatRoughness: 0.14,
+    });
+    const lamMat = new THREE.MeshPhysicalMaterial({
       map: this.tex.lam.map,
-      bumpMap: this.tex.lam.bumpMap,
-      bumpScale: 0.02,
-      metalness: 0.8,
-      roughness: 0.45,
+      normalMap: this.tex.lam.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: this.tex.lam.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.88,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.38,
     });
     const solidCoreMat = new THREE.MeshStandardMaterial({
       color: 0x64748b,
@@ -1873,25 +2051,70 @@ export class EmSceneEngine {
       emissive: 0x7f1d1d,
       emissiveIntensity: 0.05,
     });
+    const steelMat = new THREE.MeshStandardMaterial({
+      map: this.tex.steel.map,
+      normalMap: this.tex.steel.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: this.tex.steel.roughnessMap,
+      metalness: 0.92,
+      roughness: 0.72,
+    });
+    const brassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6b84c,
+      metalness: 0.95,
+      roughness: 0.22,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.18,
+    });
+    const darkInsulMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.78,
+      metalness: 0.12,
+    });
+    const kaptonMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd97706,
+      roughness: 0.22,
+      metalness: 0.15,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.1,
+    });
 
     const coreGrp = new THREE.Group();
     coreGrp.name = 'txCore';
     coreGrp.userData = { partId: 'txCore', stage: 1, explode: [0, -0.4, 0] };
-    // U-shaped iron frame + top bar
     const makeLimb = (w, h, d, x, y) => {
-      const m = makeMesh(new RoundedBoxGeometry(w, h, d, 2, 0.03), lamMat);
+      const m = makeMesh(new RoundedBoxGeometry(w, h, d, 3, 0.02), lamMat);
       m.position.set(x, y, 0);
       return m;
     };
+    // Strictly non-overlapping corner geometry (vertical limbs span [-0.48, +0.48], top/bottom y=±0.67 h=0.38)
     const coreMeshes = [
-      makeLimb(0.36, 1.55, 0.44, -0.82, 0),
-      makeLimb(0.36, 1.55, 0.44, 0.82, 0),
-      makeLimb(2.0, 0.36, 0.44, 0, -0.62),
-      makeLimb(2.0, 0.36, 0.44, 0, 0.62),
+      makeLimb(0.38, 0.96, 0.46, -0.82, 0),
+      makeLimb(0.38, 0.96, 0.46, 0.82, 0),
+      makeLimb(2.02, 0.38, 0.46, 0, -0.67),
+      makeLimb(2.02, 0.38, 0.46, 0, 0.67),
     ];
     coreMeshes.forEach((m) => coreGrp.add(m));
 
-    // Animated eddy current rings inside core
+    // Corner steel clamp channels + brass hex tie-bolts + mounting baseplate
+    const clampGeo = new RoundedBoxGeometry(2.12, 0.12, 0.04, 2, 0.01);
+    for (const sy of [-0.74, 0.74]) {
+      for (const sz of [-0.25, 0.25]) {
+        const ch = makeMesh(clampGeo, steelMat);
+        ch.position.set(0, sy, sz);
+        coreGrp.add(ch);
+      }
+      for (const sx of [-0.82, 0.82]) {
+        const bolt = makeMesh(new THREE.CylinderGeometry(0.042, 0.042, 0.58, 6).rotateX(Math.PI / 2), brassMat);
+        bolt.position.set(sx, sy, 0);
+        coreGrp.add(bolt);
+      }
+    }
+    const basePlate = makeMesh(new RoundedBoxGeometry(2.38, 0.09, 0.92, 2, 0.02), darkInsulMat);
+    basePlate.position.set(0, -0.90, 0);
+    coreGrp.add(basePlate);
+
+    // Animated eddy current rings inside core center
     const eddyRings = new THREE.Group();
     const eddyMat = new THREE.MeshStandardMaterial({
       color: 0xf97316,
@@ -1908,38 +2131,99 @@ export class EmSceneEngine {
     }
     coreGrp.add(eddyRings);
 
-    // Primary & secondary coils (explodable along X)
-    const pCoil = new THREE.Group();
-    pCoil.userData = { partId: 'txPrimary', stage: 0, explode: [-0.95, 0, 0] };
-    for (let i = 0; i < 8; i++) {
-      const r = makeMesh(new RoundedBoxGeometry(0.56, 0.075, 0.62, 2, 0.03), copperMat);
-      r.position.set(-0.82, -0.32 + i * 0.092, 0);
-      pCoil.add(r);
-    }
-    const sCoil = new THREE.Group();
-    sCoil.userData = { partId: 'txSecondary', stage: 0, explode: [0.95, 0, 0] };
-    for (let i = 0; i < 5; i++) {
-      const r = makeMesh(new RoundedBoxGeometry(0.56, 0.085, 0.62, 2, 0.03), copperMat);
-      r.position.set(0.82, -0.22 + i * 0.11, 0);
-      sCoil.add(r);
-    }
+    // Build real superellipse wound coils on insulated bobbins + Kapton band + terminal binding posts
+    const buildRealCoil = (cx, turns, wireR, partId, explodeX) => {
+      const root = new THREE.Group();
+      root.name = partId;
+      root.userData = { partId, stage: 0, explode: [explodeX, 0, 0] };
+
+      const body = new THREE.Group();
+      body.position.set(cx, 0, 0);
+      for (const fy of [-0.40, 0.40]) {
+        const fl = makeMesh(new RoundedBoxGeometry(0.68, 0.042, 0.76, 2, 0.012), darkInsulMat);
+        fl.position.y = fy;
+        body.add(fl);
+      }
+      const coreWrap = makeMesh(new RoundedBoxGeometry(0.56, 0.75, 0.64, 3, 0.04), fineWindingMat);
+      body.add(coreWrap);
+
+      const pts = [];
+      const loopSegs = 28;
+      const hx = 0.295;
+      const hz = 0.335;
+      const ySpan = 0.70;
+      const total = turns * loopSegs;
+      for (let i = 0; i <= total; i++) {
+        const u = i / total;
+        const a = u * turns * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const ex = Math.sign(ca) * Math.pow(Math.abs(ca), 0.48) * hx;
+        const ez = Math.sign(sa) * Math.pow(Math.abs(sa), 0.48) * hz;
+        const ey = (u - 0.5) * ySpan;
+        pts.push(new THREE.Vector3(ex, ey, ez));
+      }
+      const coilTube = makeMesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), total, wireR, 8, false),
+        drawnCopperMat
+      );
+      body.add(coilTube);
+
+      const band = makeMesh(new RoundedBoxGeometry(0.66, 0.14, 0.75, 2, 0.03), kaptonMat, { cast: false });
+      band.position.y = 0.02;
+      body.add(band);
+      root.add(body);
+
+      // Front terminal binding posts attached cleanly to coil bobbin assembly (explode together!)
+      const side = cx < 0 ? -1 : 1;
+      for (const ox of [-0.14, 0.14]) {
+        const post = makeMesh(new THREE.CylinderGeometry(0.036, 0.036, 0.10, 16), brassMat, { cast: false });
+        post.position.set(cx + ox, -0.78, 0.36);
+        const cap = makeMesh(
+          new THREE.CylinderGeometry(0.048, 0.048, 0.05, 16),
+          ox < 0
+            ? new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 })
+            : new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 }),
+          { cast: false }
+        );
+        cap.position.set(cx + ox, -0.72, 0.36);
+        const leadPts = [
+          new THREE.Vector3(cx + ox * 1.35, ox < 0 ? -0.34 : 0.28, 0.33),
+          new THREE.Vector3(cx + ox + side * 0.04, -0.52, 0.41),
+          new THREE.Vector3(cx + ox, -0.72, 0.36),
+        ];
+        const lead = makeMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(leadPts), 16, 0.014, 8, false), drawnCopperMat, { cast: false });
+        root.add(post, cap, lead);
+      }
+
+      return { root, body };
+    };
+
+    const pBuilt = buildRealCoil(-0.82, 16, 0.022, 'txPrimary', -0.95);
+    const sBuilt = buildRealCoil(0.82, 9, 0.030, 'txSecondary', 0.95);
 
     const txAssembly = new THREE.Group();
-    txAssembly.add(coreGrp, pCoil, sCoil);
+    txAssembly.add(coreGrp, pBuilt.root, sBuilt.root);
     g.add(txAssembly);
+
+    // Alternating main magnetic flux Φ(t) mounted OUTSIDE txAssembly (hidden during explode >= 0.22)
+    const txFlux = createTransformerFluxController();
+    g.add(txFlux.group);
 
     const txExploder = new Exploder(txAssembly);
 
     this.s5 = {
       txAssembly,
       txExploder,
+      txFlux,
       coreMeshes,
       lamMat,
       solidCoreMat,
       eddyRings,
       eddyMat,
-      pCoil,
-      sCoil,
+      pCoil: pBuilt.root,
+      sCoil: sBuilt.root,
+      sCoilBody: sBuilt.body,
     };
   }
 
@@ -1991,20 +2275,34 @@ export class EmSceneEngine {
     this.stageS5.visible = state.station === 5;
     this._s1WireActive = state.station === 1 && s.s1Mode === 'wire';
 
+    const animAllowed = p.animateCurrent !== false && !this._prefersReducedMotion;
     if (showMachine) {
       this.picker.setParts(this.machine.parts);
       this.labels.setEnabled(
         Boolean(p.showLabels) && p.viewMode !== 'exterior' && (state.station !== 0 || p.explode >= 0.15)
       );
       this._syncMachine(state);
+      if (this.machine.machineAirGap) {
+        this.machine.machineAirGap.updatePulse(this.flowTime, animAllowed);
+      }
     } else if (state.station === 1) {
       this.picker.setParts([]);
       this.labels.setEnabled(false);
       this._syncS1(s, p);
+      if (this.s1.straightField) this.s1.straightField.updatePulse(this.flowTime, animAllowed);
+      if (this.s1.coilField) this.s1.coilField.updatePulse(this.flowTime, animAllowed);
+      if (this.s1.solFieldCtrl) this.s1.solFieldCtrl.updatePulse(this.flowTime, animAllowed);
     } else if (state.station === 2) {
       this.picker.setParts([]);
       this.labels.setEnabled(false);
       this._syncS2(s, p);
+      if (this.s2.singleField) this.s2.singleField.updatePulse(this.flowTime, animAllowed);
+      if (this.s2.parallelField) this.s2.parallelField.updatePulse(this.flowTime, animAllowed);
+      if (this.s2.chargeField) this.s2.chargeField.updatePulse(this.flowTime, animAllowed);
+      if (this.s2.catapultShared && this.s2.catapultShared.fluxMat) {
+        this.s2.catapultShared.fluxMat.uniforms.uPhase.value = this.flowTime * 0.28;
+        this.s2.catapultShared.fluxMat.uniforms.uPulseAmp.value = animAllowed ? 0.44 : 0.0;
+      }
     } else if (state.station === 5) {
       this.picker.setParts([]);
       this.labels.setEnabled(false);
@@ -2037,54 +2335,19 @@ export class EmSceneEngine {
     if (this._catapultCacheKey === key) return;
     this._catapultCacheKey = key;
 
-    // Null point sits at (0, kVis / bVis), clamped cleanly inside horseshoe gap (between yoke -0.42 & top 0.56)
+    // Null point sits at (0, kVis / bVis), clamped cleanly inside horseshoe gap (between yoke -0.43 & top 0.56)
     const yNull = THREE.MathUtils.clamp(kVis / bVis, -0.34, 0.46);
     o.nullMarker.position.set(0, yNull, 0.30);
 
-    // Integrate 9 streamlines in z=0 plane inside x ∈ [-0.85, +0.85], y ∈ [-0.38, +0.58]
-    const ySeeds = [-0.35, -0.26, -0.17, -0.09, -0.02, 0.06, 0.16, 0.28, 0.42];
-    const xMin = -0.85;
-    const xMax = 0.85;
-    const ds = 0.055;
-    o.catapultTubes.forEach((mesh, idx) => {
-      const sy = ySeeds[idx];
-      let x = xMin;
-      let y = sy;
-      const pts = [new THREE.Vector3(x, y, 0)];
-      for (let step = 0; step < 64; step++) {
-        const f1 = computeCatapultField({ B_vis: bVis, k_vis: kVis, x, y, minR: 0.07 });
-        if (f1.Bmag < 0.015) break;
-        const dx1 = f1.Bx / f1.Bmag;
-        const dy1 = f1.By / f1.Bmag;
-        const mx = x + dx1 * ds * 0.5;
-        const my = y + dy1 * ds * 0.5;
-        const f2 = computeCatapultField({ B_vis: bVis, k_vis: kVis, x: mx, y: my, minR: 0.07 });
-        if (f2.Bmag < 0.015) break;
-        x += (f2.Bx / f2.Bmag) * ds;
-        y += (f2.By / f2.Bmag) * ds;
-        if (y < -0.40 || y > 0.62 || x < xMin - 0.02) break;
-        if (Math.hypot(x, y) < 0.08) break;
-        pts.push(new THREE.Vector3(Math.min(xMax, x), y, 0));
-        if (x >= xMax) break;
-      }
-      if (mesh.geometry) mesh.geometry.dispose();
-      if (pts.length >= 3) {
-        const curve = new THREE.CatmullRomCurve3(pts);
-        mesh.geometry = new THREE.TubeGeometry(curve, Math.min(44, pts.length * 2), 0.011, 6, false);
-        mesh.visible = true;
-      } else {
-        mesh.geometry = new THREE.BufferGeometry();
-        mesh.visible = false;
-      }
-    });
+    updateCatapultFieldGroup(o.catapultLines, o.catapultShared, bVis, kVis);
   }
 
-  _rebuildSolenoidGeometry(o, visTurns, lenScene) {
+  _rebuildSolenoidGeometry(o, visTurns, lenScene, buildField = true) {
     const geomKey = `${visTurns}|${lenScene.toFixed(3)}`;
     if (this._solGeomKey !== geomKey) {
       this._solGeomKey = geomKey;
       const helixPts = [];
-      const steps = Math.max(120, visTurns * 20);
+      const steps = Math.max(128, visTurns * 22);
       for (let i = 0; i <= steps; i++) {
         const t = i / steps;
         const a = t * visTurns * Math.PI * 2;
@@ -2093,45 +2356,40 @@ export class EmSceneEngine {
       const curve = new THREE.CatmullRomCurve3(helixPts);
       const wireR = THREE.MathUtils.clamp(Math.min(0.036, (lenScene / visTurns) * 0.34), 0.018, 0.036);
       if (o.solMesh.geometry) o.solMesh.geometry.dispose();
-      o.solMesh.geometry = new THREE.TubeGeometry(curve, steps, wireR, 10, false);
+      o.solMesh.geometry = new THREE.TubeGeometry(curve, steps, wireR, 14, false);
       o.solCurve = curve;
+
+      // Solid hemispherical end-caps + brass crimp sleeves closing the open helix ends
+      const p0 = helixPts[0];
+      const p1 = helixPts[helixPts.length - 1];
+      const t0 = curve.getTangent(0);
+      const t1 = curve.getTangent(1);
+      const capScale = wireR / 0.036;
+      const up = new THREE.Vector3(0, 1, 0);
+      if (o.solCapStart) {
+        o.solCapStart.position.copy(p0);
+        o.solCapStart.scale.setScalar(capScale);
+      }
+      if (o.solCapEnd) {
+        o.solCapEnd.position.copy(p1);
+        o.solCapEnd.scale.setScalar(capScale);
+      }
+      if (o.solSleeveStart) {
+        o.solSleeveStart.position.copy(p0).addScaledVector(t0, -0.02);
+        o.solSleeveStart.quaternion.setFromUnitVectors(up, t0);
+        o.solSleeveStart.scale.set(capScale, 1, capScale);
+      }
+      if (o.solSleeveEnd) {
+        o.solSleeveEnd.position.copy(p1).addScaledVector(t1, 0.02);
+        o.solSleeveEnd.quaternion.setFromUnitVectors(up, t1);
+        o.solSleeveEnd.scale.set(capScale, 1, capScale);
+      }
     }
 
-    const lenKey = lenScene.toFixed(3);
-    if (this._solFieldLenKey !== lenKey) {
+    const lenKey = lenScene.toFixed(2);
+    if (buildField && this._solFieldLenKey !== lenKey) {
       this._solFieldLenKey = lenKey;
-      const halfL = lenScene * 0.44;
-      const mouthX = lenScene * 0.5 + 0.34;
-      const midX = lenScene * 0.42;
-      const loopSpecs = [
-        { plane: 'xy', sgn: 1, rMid: 1.12, rEnd: 0.52 },
-        { plane: 'xy', sgn: -1, rMid: 1.12, rEnd: 0.52 },
-        { plane: 'xy', sgn: 1, rMid: 0.84, rEnd: 0.44 },
-        { plane: 'xy', sgn: -1, rMid: 0.84, rEnd: 0.44 },
-        { plane: 'xz', sgn: 1, rMid: 1.06, rEnd: 0.50 },
-        { plane: 'xz', sgn: -1, rMid: 1.06, rEnd: 0.50 },
-      ];
-      o.solOuterLoops.forEach((mesh, idx) => {
-        const sp = loopSpecs[idx];
-        const pt = (x, a, b) =>
-          sp.plane === 'xy' ? new THREE.Vector3(x, sp.sgn * a, b) : new THREE.Vector3(x, b, sp.sgn * a);
-        const loopCurve = new THREE.CatmullRomCurve3([
-          pt(-halfL, 0.18, 0),
-          pt(-mouthX, sp.rEnd, 0),
-          pt(-midX, sp.rMid * 0.84, 0),
-          pt(0, sp.rMid, 0),
-          pt(midX, sp.rMid * 0.84, 0),
-          pt(mouthX, sp.rEnd, 0),
-          pt(halfL, 0.18, 0),
-        ]);
-        if (mesh.geometry) mesh.geometry.dispose();
-        mesh.geometry = new THREE.TubeGeometry(loopCurve, 48, 0.015, 8, false);
-      });
-      const arrLen = lenScene * 0.88;
-      o.solAxialArrows.forEach((arr) => {
-        arr.position.x = -halfL;
-        arr.setLength(arrLen);
-      });
+      if (o.solFieldCtrl) o.solFieldCtrl.rebuild(lenScene);
     }
   }
 
@@ -2167,10 +2425,8 @@ export class EmSceneEngine {
       o.probeVec.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan);
       o.probeVec.setLength(THREE.MathUtils.clamp(0.28 + res.B_mT * 6, 0.25, 0.95));
       o.probeVec.visible = showV && res.direction !== 'none';
-      o.straightRings.forEach((rg) => {
-        rg.visible = showB && res.direction !== 'none';
-        rg.scale.set(1, 1, sign);
-      });
+      o.straightField.group.visible = showB && res.direction !== 'none';
+      o.straightField.setDirection(sign);
       o.straightBeads.forEach((b, i) => {
         b.visible = !hideI && Math.abs(I) > 0.05 && animFlow;
         const u = ((this.pulseTime * spd * 0.35 + i / o.straightBeads.length) % 1 + 1) % 1;
@@ -2182,7 +2438,7 @@ export class EmSceneEngine {
       const isPaperCam = camPreset === 'paper-front' || camPreset === 'paper-back';
       const isPaperBack = camPreset === 'paper-back';
       if (o.paper && o.paper.material) {
-        o.paper.material.opacity = isPaperBack ? 0.14 : 0.78;
+        o.paper.material.opacity = isPaperBack ? 0.14 : 0.86;
       }
       const showPaperCue = isPaperCam && !hideI && Math.abs(I) > 0.05;
       o.paperCueGroup.visible = showPaperCue;
@@ -2237,8 +2493,8 @@ export class EmSceneEngine {
     } else if (s.s1Mode === 'coil') {
       o.paperCueGroup.visible = false;
       o.solGripSlot.visible = false;
-      o.coilAxisArrow.rotation.x = sign > 0 ? Math.PI / 2 : -Math.PI / 2;
-      o.coilAxisArrow.visible = showB && Math.abs(I) > 0.05;
+      o.coilField.group.visible = showB && Math.abs(I) > 0.05;
+      o.coilField.setDirection(sign);
       o.coilBeads.forEach((b, i) => {
         b.visible = !hideI && Math.abs(I) > 0.05 && animFlow;
         const a = this.pulseTime * spd * sign + (i / o.coilBeads.length) * Math.PI * 2;
@@ -2265,44 +2521,33 @@ export class EmSceneEngine {
       o.ironCore.position.x = THREE.MathUtils.lerp(o.ironCore.position.x, coreTargetX, 0.16);
       o.ironCore.visible = s.s1SoftIron || o.ironCore.position.x < lenScene * 0.85 + 0.95;
       if (o.ironCore.material) {
-        o.ironCore.material.emissiveIntensity = s.s1SoftIron && Math.abs(I) > 0.05 ? 0.16 : 0.02;
+        o.ironCore.material.emissiveIntensity = s.s1SoftIron && Math.abs(I) > 0.05 ? 0.12 : 0.02;
       }
 
       let activeArrows = 0;
       let activeLoops = 0;
+      let activePrimaryPairs = 0;
+      let showOpen = false;
       if (Math.abs(I) >= 0.05) {
         if (s.s1SoftIron) {
           activeArrows = res.B_center >= 0.4 ? 9 : 7;
           activeLoops = res.B_center >= 0.8 ? 6 : 4;
+          activePrimaryPairs = res.B_center >= 0.8 ? 3 : 2;
+          showOpen = true;
         } else {
           activeArrows = res.B_air >= 0.018 ? 5 : res.B_air >= 0.004 ? 3 : 1;
           activeLoops = res.B_air >= 0.018 ? 4 : 2;
+          activePrimaryPairs = res.B_air >= 0.018 ? 2 : 1;
+          showOpen = res.B_air >= 0.012;
         }
       }
-      o.solFieldGroup.visible = showB && res.polarity !== 'none';
-      o.solFieldGroup.rotation.y = sign > 0 ? 0 : Math.PI;
-      const arrThick = s.s1SoftIron ? 1.16 : 0.9;
-      o.solAxialArrows.forEach((arr, idx) => {
-        arr.visible = showB && idx < activeArrows;
-        arr.scale.x = arrThick;
-        arr.scale.z = arrThick;
+      o.solFieldCtrl.sync({
+        sign,
+        softIron: s.s1SoftIron,
+        activePrimaryPairs,
+        showOpen,
+        showB: showB && res.polarity !== 'none',
       });
-      o.solOuterLoops.forEach((loop, idx) => {
-        loop.visible = showB && idx < activeLoops;
-      });
-      if (o.solFieldMat) {
-        if (s.s1SoftIron) {
-          o.solFieldMat.color.setHex(0x67e8f9);
-          o.solFieldMat.emissive.setHex(0x22d3ee);
-          o.solFieldMat.emissiveIntensity = 0.92;
-          o.solFieldMat.opacity = 0.95;
-        } else {
-          o.solFieldMat.color.setHex(0x22d3ee);
-          o.solFieldMat.emissive.setHex(0x0891b2);
-          o.solFieldMat.emissiveIntensity = 0.34;
-          o.solFieldMat.opacity = 0.56;
-        }
-      }
 
       o.solBeads.forEach((b, i) => {
         b.visible = !hideI && Math.abs(I) > 0.05 && animFlow && Boolean(o.solCurve);
@@ -2312,15 +2557,15 @@ export class EmSceneEngine {
         }
       });
 
-      // 3D floating N / S polarity sprites (swap cleanly with current sign, scale subtly with B)
+      // 3D floating N / S polarity sprites (swap cleanly with current sign, positioned clear of flaring mouths)
       const showPoles = showB && res.polarity !== 'none';
       o.solPoleN.visible = showPoles;
       o.solPoleS.visible = showPoles;
-      const poleX = lenScene * 0.5 + 0.22;
+      const poleX = lenScene * 0.5 + 0.52;
       const bNorm = Math.min(1, Math.max(0, (Math.log10(Math.max(res.B_center, 1e-4)) + 4) / 5));
       const poleScale = 0.38 + 0.14 * bNorm;
-      o.solPoleN.position.set(sign > 0 ? poleX : -poleX, 0.78, 0);
-      o.solPoleS.position.set(sign > 0 ? -poleX : poleX, 0.78, 0);
+      o.solPoleN.position.set(sign > 0 ? poleX : -poleX, 0.94, 0.1);
+      o.solPoleS.position.set(sign > 0 ? -poleX : poleX, 0.94, 0.1);
       o.solPoleN.scale.set(poleScale, poleScale, 1);
       o.solPoleS.scale.set(poleScale, poleScale, 1);
 
@@ -2370,9 +2615,10 @@ export class EmSceneEngine {
       if (catapultOn) {
         this._updateS2Catapult3D(o, s, sign, sinT);
       }
-      // Keep uniform center arrow off when catapult streamlines occupy z=0 to prevent clutter
-      o.singleBArrows.forEach((a, idx) => {
-        a.visible = showB && (!catapultOn || idx !== 1);
+      // Keep uniform center line off when catapult streamlines occupy z=0 to prevent clutter
+      o.singleField.group.visible = showB;
+      o.singleField.lines.forEach((lg, idx) => {
+        lg.visible = showB && (!catapultOn || idx !== 1);
       });
       o.forceArrow.visible = showV && sinT > 0.03 && Math.abs(s.s2Current) > 0.05;
       o.forceArrow.rotation.z = s.s2Current >= 0 ? 0 : Math.PI;
@@ -2404,9 +2650,13 @@ export class EmSceneEngine {
       const half = THREE.MathUtils.clamp(s.s2Sep * 14, 0.35, 1.15);
       o.w1.position.x = -half;
       o.w2.position.x = half;
-      o.pRing.position.x = -half;
-      o.pRing.scale.setScalar((half * 2) / 1.36);
-      o.pRing.visible = showB && Math.abs(s.s2Current) > 0.05;
+      o.parallelField.update({
+        half,
+        I1: s.s2Current,
+        I2: s.s2Current2,
+        sameDir: s.s2SameDir,
+        showB,
+      });
       const hasF = res.interaction !== 'zero';
       o.pF1.visible = showV && hasF;
       o.pF2.visible = showV && hasF;
@@ -2431,7 +2681,7 @@ export class EmSceneEngine {
         b.position.set(half, u * 2.6 - 1.3, 0);
       });
     } else {
-      o.chargeBArrows.forEach((a) => { a.visible = showB; });
+      o.chargeField.group.visible = showB;
       const sinT = Math.abs(Math.sin((s.s2AngleDeg * Math.PI) / 180));
       const up = new THREE.Vector3(0, 1, 0);
       if (sinT < 0.03) {
@@ -2514,15 +2764,17 @@ export class EmSceneEngine {
     m.leadRight.visible = !isDirect && explodeT <= 0.12 && state.station !== 0;
 
     // External polarity visuals
-    m.nFlat.material.color.setHex(s.polesSwapped ? VEC_COLORS.S : VEC_COLORS.N);
-    m.sFlat.material.color.setHex(s.polesSwapped ? VEC_COLORS.N : VEC_COLORS.S);
-    m.nCurved.material.color.setHex(s.polesSwapped ? VEC_COLORS.S : VEC_COLORS.N);
-    m.sCurved.material.color.setHex(s.polesSwapped ? VEC_COLORS.N : VEC_COLORS.S);
+    m.nFlat.material.color.setHex(s.polesSwapped ? 0x1e50c8 : 0xc22727);
+    m.sFlat.material.color.setHex(s.polesSwapped ? 0xc22727 : 0x1e50c8);
+    m.nCurved.material.color.setHex(s.polesSwapped ? 0x1e50c8 : 0xc22727);
+    m.sCurved.material.color.setHex(s.polesSwapped ? 0xc22727 : 0x1e50c8);
     m.nFlatD.material.map = s.polesSwapped ? this.tex.decalS : this.tex.decalN;
     m.sFlatD.material.map = s.polesSwapped ? this.tex.decalN : this.tex.decalS;
     m.nCurvedD.material.map = s.polesSwapped ? this.tex.decalS : this.tex.decalN;
     m.sCurvedD.material.map = s.polesSwapped ? this.tex.decalN : this.tex.decalS;
-    m.fieldGroup.rotation.y = s.polesSwapped ? Math.PI : 0;
+    if (m.machineAirGap) {
+      m.machineAirGap.setDirection(s.polesSwapped ? -1 : 1);
+    }
 
     // External coupling switch (Motor DC Pack vs Generator Crank + Glowing Bulb)
     m.motorPack.visible = !isGen && state.station !== 0;
@@ -2575,6 +2827,8 @@ export class EmSceneEngine {
       const pNorm = THREE.MathUtils.clamp(gs.P_load / Math.max(0.05, s.genOmega * 0.25), 0, 2.2);
       m.filamentMat.emissiveIntensity = s.genLoadConnected ? 0.15 + pNorm * 2.4 : 0.02;
       m.bulbLight.intensity = s.genLoadConnected ? pNorm * 1.4 : 0;
+      if (m.bulbGlowMat) m.bulbGlowMat.opacity = s.genLoadConnected ? Math.min(0.55, 0.08 + pNorm * 0.24) : 0;
+      if (m.bulbGlassMat) m.bulbGlassMat.emissiveIntensity = s.genLoadConnected ? Math.min(0.45, 0.05 + pNorm * 0.20) : 0;
 
       // Badges (open dashed when open-circuit!) & always-alive current beads
       const iDir = s.genLoadConnected ? gs.iA_sign : 0;
@@ -2787,8 +3041,16 @@ export class EmSceneEngine {
     o.eddyMat.emissiveIntensity = s.s5Laminated ? 0.15 : 0.8 + 0.35 * Math.sin(this.pulseTime * 4);
     o.solidCoreMat.emissiveIntensity = s.s5Laminated ? 0.0 : 0.14 + 0.08 * Math.sin(this.pulseTime * 3);
     o.eddyRings.rotation.y = this.pulseTime * (s.s5Laminated ? 0.4 : 2.2);
-    // Keep visual turn count proportion legible
-    o.sCoil.scale.y = THREE.MathUtils.clamp(0.45 + (tx.Ns / Math.max(100, tx.Np)) * 0.75, 0.45, 1.35);
+    // Scale secondary winding body height without stretching front terminal binding posts
+    const yScale = THREE.MathUtils.clamp(0.55 + (tx.Ns / Math.max(100, tx.Np)) * 0.55, 0.55, 1.15);
+    if (o.sCoilBody) o.sCoilBody.scale.y = yScale;
+    else o.sCoil.scale.y = yScale;
+    // Alternating main magnetic flux Φ(t) linking primary & secondary (hidden during explode >= 0.22)
+    if (o.txFlux) {
+      const animAllowed = p.animateCurrent !== false && !this._prefersReducedMotion;
+      const showFlux = p.showBField !== false && !(p.quizHideMask && p.quizHideMask.B) && p.explode < 0.22;
+      o.txFlux.updateAC(this.flowTime * 2.1, animAllowed, showFlux);
+    }
   }
 
   auditExplodeOverlaps() {
@@ -2883,6 +3145,7 @@ export class EmSceneEngine {
   getMetrics() {
     const s1 = this.s1 || {};
     const s2 = this.s2 || {};
+    const s5 = this.s5 || {};
     return {
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
@@ -2890,17 +3153,20 @@ export class EmSceneEngine {
       textures: this.renderer.info.memory.textures,
       activeStation: this.activeStation,
       explode: this.machine.exploder.t,
-      txExplode: this.s5 && this.s5.txExploder ? this.s5.txExploder.t : 0,
+      txExplode: s5.txExploder ? s5.txExploder.t : 0,
       xray: this.machine.xray.on,
       sectionActive: this.machine.section.active,
       hasFlemingLeftGlb: Boolean(this.flemingLeftGlb),
       hasFlemingRightGlb: Boolean(this.flemingRightGlb),
       hasRightGripGlb: Boolean(this.rightGripGlb),
       skinSssShaderActive: isSkinSssShaderActive(),
+      bfieldShaderActive: true,
+      pbrStudioEnvActive: true,
+      s5FluxVisible: Boolean(s5.txFlux && s5.txFlux.group && s5.txFlux.group.visible),
       s1BFieldVisible: Boolean(
-        (s1.straight && s1.straight.visible && s1.straightRings && s1.straightRings.some((r) => r.visible)) ||
-        (s1.coilGrp && s1.coilGrp.visible && s1.coilAxisArrow && s1.coilAxisArrow.visible) ||
-        (s1.solenoid && s1.solenoid.visible && s1.solFieldGroup && s1.solFieldGroup.visible)
+        (s1.straight && s1.straight.visible && s1.straightField && s1.straightField.group.visible) ||
+        (s1.coilGrp && s1.coilGrp.visible && s1.coilField && s1.coilField.group.visible) ||
+        (s1.solenoid && s1.solenoid.visible && s1.solFieldCtrl && s1.solFieldCtrl.group.visible)
       ),
       s1VectorsVisible: Boolean(s1.probeVec && s1.probeVec.visible),
       s1HandVisible: Boolean((s1.gripCue && s1.gripCue.visible) || (s1.gripHandSlot && s1.gripHandSlot.visible)),
@@ -2911,10 +3177,10 @@ export class EmSceneEngine {
       s1SolenoidActiveLoops: Number(s1.solActiveLoops || 0),
       s2CatapultVisible: Boolean(s2.catapultGroup && s2.catapultGroup.visible),
       s2BFieldVisible: Boolean(
-        (s2.single && s2.single.visible && s2.singleBArrows && s2.singleBArrows.some((a) => a.visible)) ||
+        (s2.single && s2.single.visible && s2.singleField && s2.singleField.group.visible) ||
         (s2.single && s2.single.visible && s2.catapultGroup && s2.catapultGroup.visible) ||
-        (s2.parallel && s2.parallel.visible && s2.pRing && s2.pRing.visible) ||
-        (s2.charge && s2.charge.visible && s2.chargeBArrows && s2.chargeBArrows.some((a) => a.visible))
+        (s2.parallel && s2.parallel.visible && s2.parallelField && s2.parallelField.group.visible) ||
+        (s2.charge && s2.charge.visible && s2.chargeField && s2.chargeField.group.visible)
       ),
       s2VectorsVisible: Boolean(
         (s2.single && s2.single.visible && s2.forceArrow && s2.forceArrow.visible) ||

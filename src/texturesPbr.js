@@ -1,4 +1,4 @@
-// Procedural Canvas PBR texture generators (no external images, zero network dependency).
+// Procedural Canvas PBR texture & studio PMREM generators (zero external images, zero network dependency).
 import * as THREE from 'three';
 
 function makeCanvas(w, h) {
@@ -8,7 +8,7 @@ function makeCanvas(w, h) {
   return c;
 }
 
-function finalizeTex(canvas, { srgb = false, repeat = [1, 1], anisotropy = 4 } = {}) {
+function finalizeTex(canvas, { srgb = false, repeat = [1, 1], anisotropy = 8 } = {}) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -26,120 +26,338 @@ function hash2(x, y) {
 }
 
 /**
- * Laminated silicon-steel stack maps (albedo + bump + roughness).
+ * Convert scalar height buffer (Float32Array) to tangent-space normalMap Canvas.
  */
-export function createLaminationMaps() {
-  const W = 512;
-  const H = 512;
-  const ca = makeCanvas(W, H);
-  const cb = makeCanvas(W, H);
-  const cr = makeCanvas(W, H);
+function heightToNormalCanvas(heights, w, h, strength = 2.0) {
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    const y0 = (y - 1 + h) % h;
+    const y1 = (y + 1) % h;
+    for (let x = 0; x < w; x++) {
+      const x0 = (x - 1 + w) % w;
+      const x1 = (x + 1) % w;
+      const dx = (heights[y * w + x1] - heights[y * w + x0]) * strength;
+      const dy = (heights[y1 * w + x] - heights[y0 * w + x]) * strength;
+      let nx = -dx;
+      let ny = -dy;
+      let nz = 1.0;
+      const inv = 1 / Math.hypot(nx, ny, nz);
+      nx *= inv;
+      ny *= inv;
+      nz *= inv;
+      const idx = (y * w + x) * 4;
+      img.data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      img.data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      img.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+/**
+ * Pure longitudinal drawn copper maps (eliminates horizontal zebra grooves on single/helical wires).
+ */
+export function createDrawnCopperMaps(size = 1024, anisotropy = 8) {
+  const S = size;
+  const ca = makeCanvas(S, S);
+  const cr = makeCanvas(S, S);
   const xa = ca.getContext('2d');
-  const xb = cb.getContext('2d');
   const xr = cr.getContext('2d');
+  const ia = xa.createImageData(S, S);
+  const ir = xr.createImageData(S, S);
+  const hBuf = new Float32Array(S * S);
 
-  const bands = 42;
-  for (let y = 0; y < H; y++) {
-    const t = (y / H) * bands;
-    const f = t - Math.floor(t);
-    const isGap = f < 0.16;
-    const shade = isGap ? 38 : Math.round(118 + 24 * Math.sin(t * 1.7) + 12 * (hash2(1, y) - 0.5));
-    const bump = isGap ? 45 : Math.round(215 + 22 * (hash2(2, y) - 0.5));
-    const rough = isGap ? 225 : Math.round(92 + 28 * hash2(3, y));
-
-    xa.fillStyle = `rgb(${shade}, ${Math.min(255, shade + 4)}, ${Math.min(255, shade + 10)})`;
-    xa.fillRect(0, y, W, 1);
-
-    xb.fillStyle = `rgb(${bump},${bump},${bump})`;
-    xb.fillRect(0, y, W, 1);
-
-    xr.fillStyle = `rgb(${rough},${rough},${rough})`;
-    xr.fillRect(0, y, W, 1);
+  const colBias = new Float32Array(S);
+  for (let x = 0; x < S; x++) {
+    colBias[x] =
+      0.42 * Math.sin(x * 0.37) +
+      0.26 * Math.sin(x * 1.13 + 0.9) +
+      0.18 * (hash2(x, 3.1) - 0.5) +
+      0.14 * (hash2(Math.floor(x / 3), 7.7) - 0.5);
   }
+  for (let y = 0; y < S; y++) {
+    const ySlow = 0.08 * Math.sin((y / S) * Math.PI * 2 * 3) + 0.05 * Math.cos((y / S) * Math.PI * 2 * 7);
+    for (let x = 0; x < S; x++) {
+      const micro = (hash2(x * 0.7, y * 0.09) - 0.5) * 0.16;
+      const streak = colBias[x] * 0.32 + ySlow * 0.25 + micro;
+      hBuf[y * S + x] = 0.5 + streak * 0.45;
+      const idx = (y * S + x) * 4;
+      ia.data[idx] = Math.min(255, Math.max(0, Math.round(226 + streak * 26)));
+      ia.data[idx + 1] = Math.min(255, Math.max(0, Math.round(134 + streak * 22)));
+      ia.data[idx + 2] = Math.min(255, Math.max(0, Math.round(84 + streak * 18)));
+      ia.data[idx + 3] = 255;
 
+      const rv = Math.min(255, Math.max(28, Math.round(52 - streak * 18 + (hash2(x, y * 0.2) - 0.5) * 10)));
+      ir.data[idx] = rv;
+      ir.data[idx + 1] = rv;
+      ir.data[idx + 2] = rv;
+      ir.data[idx + 3] = 255;
+    }
+  }
+  xa.putImageData(ia, 0, 0);
+  xr.putImageData(ir, 0, 0);
+  const cn = heightToNormalCanvas(hBuf, S, S, 1.35);
   return {
-    map: finalizeTex(ca, { srgb: true, repeat: [1, 1] }),
-    bumpMap: finalizeTex(cb, { srgb: false, repeat: [1, 1] }),
-    roughnessMap: finalizeTex(cr, { srgb: false, repeat: [1, 1] }),
+    map: finalizeTex(ca, { srgb: true, repeat: [1, 2], anisotropy }),
+    normalMap: finalizeTex(cn, { srgb: false, repeat: [1, 2], anisotropy }),
+    roughnessMap: finalizeTex(cr, { srgb: false, repeat: [1, 2], anisotropy }),
   };
 }
 
 /**
- * Enamelled copper wire winding maps (parallel closely packed copper strands).
+ * High-density fine enamelled copper winding maps (48 packed cylindrical strands w/ AO & normalMap).
  */
-export function createCopperWindingMaps() {
-  const W = 512;
-  const H = 512;
-  const ca = makeCanvas(W, H);
-  const cb = makeCanvas(W, H);
+export function createCopperWindingMaps(size = 1024, anisotropy = 8) {
+  const S = size;
+  const ca = makeCanvas(S, S);
+  const cr = makeCanvas(S, S);
   const xa = ca.getContext('2d');
-  const xb = cb.getContext('2d');
+  const xr = cr.getContext('2d');
+  const ia = xa.createImageData(S, S);
+  const ir = xr.createImageData(S, S);
+  const hBuf = new Float32Array(S * S);
 
-  const strands = 36;
-  const step = H / strands;
-  for (let i = 0; i < strands; i++) {
-    const y0 = i * step;
-    const gA = xa.createLinearGradient(0, y0, 0, y0 + step);
-    gA.addColorStop(0, '#5a260c');
-    gA.addColorStop(0.28, '#c86a2a');
-    gA.addColorStop(0.52, '#f09c56');
-    gA.addColorStop(0.76, '#b85c22');
-    gA.addColorStop(1, '#4c2009');
-    xa.fillStyle = gA;
-    xa.fillRect(0, y0, W, step + 1);
+  const strands = 48;
+  for (let y = 0; y < S; y++) {
+    const f = ((y / S) * strands) % 1;
+    const arc = Math.sin(f * Math.PI);
+    const ao = Math.pow(arc, 0.45);
+    const strandId = Math.floor((y / S) * strands);
+    const tone = (hash2(strandId, 5.2) - 0.5) * 18;
+    for (let x = 0; x < S; x++) {
+      const micro = (hash2(x * 0.3, y * 0.5) - 0.5) * 0.08;
+      hBuf[y * S + x] = arc + micro;
+      const idx = (y * S + x) * 4;
+      ia.data[idx] = Math.min(255, Math.max(0, Math.round(88 + 150 * ao + tone)));
+      ia.data[idx + 1] = Math.min(255, Math.max(0, Math.round(36 + 96 * ao + tone * 0.6)));
+      ia.data[idx + 2] = Math.min(255, Math.max(0, Math.round(14 + 54 * ao + tone * 0.35)));
+      ia.data[idx + 3] = 255;
 
-    const gB = xb.createLinearGradient(0, y0, 0, y0 + step);
-    gB.addColorStop(0, '#181818');
-    gB.addColorStop(0.5, '#f2f2f2');
-    gB.addColorStop(1, '#181818');
-    xb.fillStyle = gB;
-    xb.fillRect(0, y0, W, step + 1);
+      const rv = Math.min(255, Math.max(30, Math.round(92 - 48 * ao + micro * 30)));
+      ir.data[idx] = rv;
+      ir.data[idx + 1] = rv;
+      ir.data[idx + 2] = rv;
+      ir.data[idx + 3] = 255;
+    }
   }
-
+  xa.putImageData(ia, 0, 0);
+  xr.putImageData(ir, 0, 0);
+  const cn = heightToNormalCanvas(hBuf, S, S, 3.8);
+  const normalMap = finalizeTex(cn, { srgb: false, repeat: [2, 1], anisotropy });
   return {
-    map: finalizeTex(ca, { srgb: true, repeat: [2, 1] }),
-    bumpMap: finalizeTex(cb, { srgb: false, repeat: [2, 1] }),
+    map: finalizeTex(ca, { srgb: true, repeat: [2, 1], anisotropy }),
+    normalMap,
+    bumpMap: normalMap, // backward-compatible alias
+    roughnessMap: finalizeTex(cr, { srgb: false, repeat: [2, 1], anisotropy }),
   };
 }
 
 /**
- * Brushed machined steel maps (shaft, races, pole edges).
+ * High-resolution silicon-steel laminated stack maps (72 sheets w/ tangent-space normalMap).
  */
-export function createBrushedMetalMaps() {
-  const W = 512;
-  const H = 512;
-  const ca = makeCanvas(W, H);
-  const cb = makeCanvas(W, H);
+export function createLaminationMaps(size = 1024, anisotropy = 8) {
+  const S = size;
+  const ca = makeCanvas(S, S);
+  const cr = makeCanvas(S, S);
   const xa = ca.getContext('2d');
-  const xb = cb.getContext('2d');
+  const xr = cr.getContext('2d');
+  const ia = xa.createImageData(S, S);
+  const ir = xr.createImageData(S, S);
+  const hBuf = new Float32Array(S * S);
 
-  xa.fillStyle = '#c2c8d1';
-  xa.fillRect(0, 0, W, H);
-  xb.fillStyle = '#808080';
-  xb.fillRect(0, 0, W, H);
+  const sheets = 72;
+  for (let y = 0; y < S; y++) {
+    const sPos = (y / S) * sheets;
+    const idxS = Math.floor(sPos);
+    const f = sPos - idxS;
+    const gap = f < 0.14;
+    const base = gap ? 26 : 112 + (hash2(idxS, 1.3) - 0.5) * 42;
+    for (let x = 0; x < S; x++) {
+      const grain = (hash2(x * 0.25, y * 1.1) - 0.5) * (gap ? 6 : 16);
+      const v = Math.min(255, Math.max(0, Math.round(base + grain)));
+      const idx = (y * S + x) * 4;
+      ia.data[idx] = Math.round(v * 0.96);
+      ia.data[idx + 1] = v;
+      ia.data[idx + 2] = Math.min(255, Math.round(v * 1.08));
+      ia.data[idx + 3] = 255;
+      hBuf[y * S + x] = gap ? 0.12 : 0.85 + grain * 0.008;
+      const rv = gap ? 215 : Math.round(86 + hash2(idxS, x * 0.05) * 34);
+      ir.data[idx] = rv;
+      ir.data[idx + 1] = rv;
+      ir.data[idx + 2] = rv;
+      ir.data[idx + 3] = 255;
+    }
+  }
+  xa.putImageData(ia, 0, 0);
+  xr.putImageData(ir, 0, 0);
+  const cn = heightToNormalCanvas(hBuf, S, S, 3.2);
+  const normalMap = finalizeTex(cn, { srgb: false, repeat: [1, 1], anisotropy });
+  return {
+    map: finalizeTex(ca, { srgb: true, repeat: [1, 1], anisotropy }),
+    normalMap,
+    bumpMap: normalMap, // backward-compatible alias
+    roughnessMap: finalizeTex(cr, { srgb: false, repeat: [1, 1], anisotropy }),
+  };
+}
 
-  for (let y = 0; y < H; y++) {
+/**
+ * Brushed machined steel maps (shaft, races, pole shoes, clamp bars).
+ */
+export function createBrushedMetalMaps(size = 512, anisotropy = 8) {
+  const S = size;
+  const ca = makeCanvas(S, S);
+  const cr = makeCanvas(S, S);
+  const xa = ca.getContext('2d');
+  const xr = cr.getContext('2d');
+  const ia = xa.createImageData(S, S);
+  const ir = xr.createImageData(S, S);
+  const hBuf = new Float32Array(S * S);
+
+  for (let y = 0; y < S; y++) {
     const n = hash2(17, y);
-    const v = Math.round(178 + (n - 0.5) * 44);
-    xa.fillStyle = `rgb(${v},${v + 2},${Math.min(255, v + 6)})`;
-    xa.fillRect(0, y, W, 1);
-    const bv = Math.round(128 + (n - 0.5) * 80);
-    xb.fillStyle = `rgb(${bv},${bv},${bv})`;
-    xb.fillRect(0, y, W, 1);
+    const v = Math.round(182 + (n - 0.5) * 42);
+    const rv = Math.round(58 + (1 - n) * 38);
+    for (let x = 0; x < S; x++) {
+      const micro = (hash2(x * 0.15, y * 0.9) - 0.5) * 0.12;
+      hBuf[y * S + x] = 0.5 + (n - 0.5) * 0.5 + micro;
+      const idx = (y * S + x) * 4;
+      ia.data[idx] = v;
+      ia.data[idx + 1] = Math.min(255, v + 2);
+      ia.data[idx + 2] = Math.min(255, v + 6);
+      ia.data[idx + 3] = 255;
+      ir.data[idx] = rv;
+      ir.data[idx + 1] = rv;
+      ir.data[idx + 2] = rv;
+      ir.data[idx + 3] = 255;
+    }
   }
-
+  xa.putImageData(ia, 0, 0);
+  xr.putImageData(ir, 0, 0);
+  const cn = heightToNormalCanvas(hBuf, S, S, 1.4);
+  const normalMap = finalizeTex(cn, { srgb: false, repeat: [1, 2], anisotropy });
   return {
-    map: finalizeTex(ca, { srgb: true, repeat: [1, 2] }),
-    bumpMap: finalizeTex(cb, { srgb: false, repeat: [1, 2] }),
+    map: finalizeTex(ca, { srgb: true, repeat: [1, 2], anisotropy }),
+    normalMap,
+    bumpMap: normalMap,
+    roughnessMap: finalizeTex(cr, { srgb: false, repeat: [1, 2], anisotropy }),
   };
 }
 
 /**
- * Cast-iron industrial enamel micro-grain bump texture.
+ * Fine matte industrial powder-coat maps for permanent magnets.
  */
-export function createCastIronBump() {
-  const W = 256;
-  const H = 256;
+export function createPowderCoatMaps(size = 512, anisotropy = 8) {
+  const S = size;
+  const hBuf = new Float32Array(S * S);
+  const cr = makeCanvas(S, S);
+  const xr = cr.getContext('2d');
+  const ir = xr.createImageData(S, S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const n =
+        hash2(x, y) * 0.45 +
+        hash2(Math.floor(x / 2), Math.floor(y / 2)) * 0.35 +
+        hash2(Math.floor(x / 4), Math.floor(y / 4)) * 0.20;
+      hBuf[y * S + x] = n;
+      const rv = Math.round(92 + n * 48);
+      const idx = (y * S + x) * 4;
+      ir.data[idx] = rv;
+      ir.data[idx + 1] = rv;
+      ir.data[idx + 2] = rv;
+      ir.data[idx + 3] = 255;
+    }
+  }
+  xr.putImageData(ir, 0, 0);
+  const cn = heightToNormalCanvas(hBuf, S, S, 1.4);
+  return {
+    normalMap: finalizeTex(cn, { srgb: false, repeat: [2, 2], anisotropy }),
+    roughnessMap: finalizeTex(cr, { srgb: false, repeat: [2, 2], anisotropy }),
+  };
+}
+
+/**
+ * Lathe-turned copper maps with circumferential brush wear track for commutator & slip rings.
+ */
+export function createTurnedCopperMaps(size = 512, anisotropy = 8) {
+  const S = size;
+  const ca = makeCanvas(S, S);
+  const cr = makeCanvas(S, S);
+  const xa = ca.getContext('2d');
+  const xr = cr.getContext('2d');
+  const ia = xa.createImageData(S, S);
+  const ir = xr.createImageData(S, S);
+  const hBuf = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) {
+    const track = Math.sin(y * 0.48) * 0.14 + (hash2(2.1, y) - 0.5) * 0.38;
+    const wornBand = Math.exp(-Math.pow((y / S - 0.5) / 0.24, 2));
+    for (let x = 0; x < S; x++) {
+      const micro = (hash2(x * 0.2, y * 0.8) - 0.5) * 0.08;
+      hBuf[y * S + x] = 0.5 + track * 0.4 + micro;
+      const wearDark = wornBand * 26;
+      const idx = (y * S + x) * 4;
+      ia.data[idx] = Math.min(255, Math.max(0, Math.round(224 + track * 20 - wearDark)));
+      ia.data[idx + 1] = Math.min(255, Math.max(0, Math.round(134 + track * 16 - wearDark * 0.7)));
+      ia.data[idx + 2] = Math.min(255, Math.max(0, Math.round(78 + track * 12 - wearDark * 0.4)));
+      ia.data[idx + 3] = 255;
+      const rv = Math.min(255, Math.max(26, Math.round(52 + wornBand * 36 - track * 16)));
+      ir.data[idx] = rv;
+      ir.data[idx + 1] = rv;
+      ir.data[idx + 2] = rv;
+      ir.data[idx + 3] = 255;
+    }
+  }
+  xa.putImageData(ia, 0, 0);
+  xr.putImageData(ir, 0, 0);
+  const cn = heightToNormalCanvas(hBuf, S, S, 1.5);
+  return {
+    map: finalizeTex(ca, { srgb: true, repeat: [1, 1], anisotropy }),
+    normalMap: finalizeTex(cn, { srgb: false, repeat: [1, 1], anisotropy }),
+    roughnessMap: finalizeTex(cr, { srgb: false, repeat: [1, 1], anisotropy }),
+  };
+}
+
+/**
+ * Cast-iron industrial enamel micro-grain normal & roughness maps (512px).
+ */
+export function createCastIronMaps(size = 512, anisotropy = 8) {
+  const S = size;
+  const hBuf = new Float32Array(S * S);
+  const cr = makeCanvas(S, S);
+  const xr = cr.getContext('2d');
+  const ir = xr.createImageData(S, S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const n =
+        hash2(x, y) * 0.55 +
+        hash2(Math.floor(x / 2), Math.floor(y / 2)) * 0.28 +
+        hash2(Math.floor(x / 4), Math.floor(y / 4)) * 0.17;
+      hBuf[y * S + x] = n;
+      const rv = Math.round(104 + n * 48);
+      const idx = (y * S + x) * 4;
+      ir.data[idx] = rv;
+      ir.data[idx + 1] = rv;
+      ir.data[idx + 2] = rv;
+      ir.data[idx + 3] = 255;
+    }
+  }
+  xr.putImageData(ir, 0, 0);
+  const cn = heightToNormalCanvas(hBuf, S, S, 1.65);
+  return {
+    normalMap: finalizeTex(cn, { srgb: false, repeat: [3, 3], anisotropy }),
+    roughnessMap: finalizeTex(cr, { srgb: false, repeat: [3, 3], anisotropy }),
+  };
+}
+
+/**
+ * Backward-compatible 512px cast-iron bump map.
+ */
+export function createCastIronBump(size = 512) {
+  const W = size;
+  const H = size;
   const c = makeCanvas(W, H);
   const ctx = c.getContext('2d');
   const img = ctx.createImageData(W, H);
@@ -162,47 +380,119 @@ export function createCastIronBump() {
 }
 
 /**
- * Graphite carbon brush matte micro-grain texture.
+ * Sintered graphite carbon brush micro-grain texture (512px).
  */
-export function createCarbonMap() {
-  const W = 128;
-  const H = 128;
+export function createCarbonMap(size = 512, anisotropy = 8) {
+  const W = size;
+  const H = size;
   const c = makeCanvas(W, H);
   const ctx = c.getContext('2d');
   const img = ctx.createImageData(W, H);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const idx = (y * W + x) * 4;
-      const v = Math.round(34 + hash2(x * 1.3, y * 1.7) * 28);
+      const n = hash2(x * 1.3, y * 1.7) * 0.65 + hash2(Math.floor(x / 2), Math.floor(y / 2)) * 0.35;
+      const v = Math.round(28 + n * 34);
       img.data[idx] = v;
       img.data[idx + 1] = v + 2;
-      img.data[idx + 2] = v + 5;
+      img.data[idx + 2] = v + 6;
       img.data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  return finalizeTex(c, { srgb: true, repeat: [2, 2] });
+  return finalizeTex(c, { srgb: true, repeat: [2, 2], anisotropy });
 }
 
 /**
- * High-contrast pole decal ('N' or 'S').
+ * High-contrast 512px recessed bevelled pole decal ('N' or 'S') designed for lit MeshStandardMaterial.
  */
-export function createPoleDecal(letter, bgHex, fgHex = '#f8fafc') {
-  const c = makeCanvas(192, 192);
+export function createPoleDecal(letter, bgHex, fgHex = '#f8fafc', anisotropy = 8) {
+  const c = makeCanvas(512, 512);
   const ctx = c.getContext('2d');
   ctx.fillStyle = bgHex;
-  ctx.fillRect(0, 0, 192, 192);
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.strokeStyle = 'rgba(0,0,0,0.32)';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(24, 24, 464, 464);
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
   ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, 172, 172);
-  ctx.fillStyle = fgHex;
-  ctx.font = '800 108px "Noto Sans HK", system-ui, sans-serif';
+  ctx.strokeRect(36, 36, 440, 440);
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.font = '800 310px "Noto Sans HK", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(letter, 96, 100);
+  ctx.fillText(letter, 256, 274);
+  ctx.fillStyle = fgHex;
+  ctx.fillText(letter, 256, 266);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = anisotropy;
+  return tex;
+}
+
+/**
+ * Subtle dark-slate polar coordinate protractor & concentric scale disc for S1 straight-wire plate.
+ */
+export function createPolarDiscMap(size = 1024, anisotropy = 8) {
+  const S = size;
+  const cx = S * 0.5;
+  const cy = S * 0.5;
+  const R = S * 0.485;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext('2d');
+
+  // Subtle matte radial slate background
+  const bg = ctx.createRadialGradient(cx, cy, S * 0.04, cx, cy, R);
+  bg.addColorStop(0, '#1e293b');
+  bg.addColorStop(0.65, '#172133');
+  bg.addColorStop(1, '#111827');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, S, S);
+
+  // Subtle angular protractor rays every 15° (brighter every 45° / 90°)
+  for (let deg = 0; deg < 360; deg += 15) {
+    const a = (deg * Math.PI) / 180;
+    const isMajor = deg % 90 === 0;
+    const isMid = deg % 45 === 0;
+    ctx.strokeStyle = isMajor
+      ? 'rgba(148,163,184,0.24)'
+      : isMid
+      ? 'rgba(148,163,184,0.14)'
+      : 'rgba(148,163,184,0.07)';
+    ctx.lineWidth = isMajor ? 2.2 : 1.3;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * R * 0.09, cy + Math.sin(a) * R * 0.09);
+    ctx.lineTo(cx + Math.cos(a) * R * 0.96, cy + Math.sin(a) * R * 0.96);
+    ctx.stroke();
+  }
+
+  // Concentric radius rings matching S1 r = 2..10 cm ticks visually
+  const rFracs = [0.22, 0.36, 0.52, 0.70, 0.88];
+  rFracs.forEach((f, idx) => {
+    ctx.strokeStyle = idx % 2 === 0 ? 'rgba(56,189,248,0.18)' : 'rgba(148,163,184,0.12)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash(idx % 2 === 0 ? [] : [8, 8]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * f, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+
+  // Outer perimeter ticks
+  for (let deg = 0; deg < 360; deg += 5) {
+    const a = (deg * Math.PI) / 180;
+    const len = deg % 30 === 0 ? 18 : deg % 15 === 0 ? 12 : 7;
+    ctx.strokeStyle = deg % 30 === 0 ? 'rgba(148,163,184,0.34)' : 'rgba(148,163,184,0.16)';
+    ctx.lineWidth = deg % 30 === 0 ? 2.2 : 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (R * 0.96 - len), cy + Math.sin(a) * (R * 0.96 - len));
+    ctx.lineTo(cx + Math.cos(a) * (R * 0.96), cy + Math.sin(a) * (R * 0.96));
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
   return tex;
 }
 
@@ -253,5 +543,37 @@ export function createBadgeTexture(symbol, bgHex = '#0f172a', fgHex = '#f59e0b',
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * High-contrast procedural studio softbox PMREM (zero external HDRI!).
+ * Gives drawn copper, brass, brushed steel, glass & laminations crisp ribbon reflections.
+ */
+export function createStudioEnvironment(renderer) {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x0b101b);
+  const panel = (color, intensity, w, h, pos, lookAt = [0, 0, 0]) => {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(color).multiplyScalar(intensity),
+        side: THREE.DoubleSide,
+      })
+    );
+    m.position.set(pos[0], pos[1], pos[2]);
+    m.lookAt(lookAt[0], lookAt[1], lookAt[2]);
+    envScene.add(m);
+  };
+  panel(0xfff3dc, 6.2, 7.0, 2.2, [4.5, 5.2, 4.0]);   // Warm key softbox
+  panel(0xfff8eb, 4.5, 9.0, 1.4, [0.0, 6.5, 0.5]);   // Overhead strip
+  panel(0x93c5fd, 3.8, 2.8, 6.5, [-5.5, 2.4, -2.5]); // Cool rim panel
+  panel(0xfde68a, 2.4, 2.5, 5.0, [5.8, 1.6, -3.5]);  // Warm kick strip
+  panel(0x67e8f9, 1.9, 6.0, 1.5, [-2.0, -3.2, 3.8]); // Subtle floor bounce strip
+  panel(0xe2e8f0, 3.0, 3.2, 3.2, [0.5, 1.8, 6.5]);   // Front specular card
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const tex = pmrem.fromScene(envScene, 0.025).texture;
+  pmrem.dispose();
   return tex;
 }

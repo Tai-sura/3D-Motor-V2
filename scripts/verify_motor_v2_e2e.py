@@ -140,13 +140,13 @@ def run_functional_flows(browser, errors, report):
     page.evaluate("() => window.__sim.setBuild('practical')")
     page.evaluate("() => window.__sim.setExplode(0.85)")
     page.evaluate("() => window.__sim.setViewMode('cutaway')")
-    page.wait_for_timeout(350)
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.explode > 0.8 && m.sectionActive === true && m.xray === false; }", timeout=10000)
     m_cut = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m_cut["explode"] > 0.8 and m_cut["sectionActive"] is True and m_cut["xray"] is False
     page.screenshot(path=str(OUT_DIR / "motor_explode_cutaway.png"))
 
     page.evaluate("() => window.__sim.setViewMode('xray')")
-    page.wait_for_timeout(250)
+    page.wait_for_function("() => window.__sim.getSceneMetrics().xray === true", timeout=10000)
     m_xr = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m_xr["xray"] is True and m_xr["sectionActive"] is False
     page.screenshot(path=str(OUT_DIR / "motor_xray.png"))
@@ -172,7 +172,7 @@ def run_functional_flows(browser, errors, report):
     assert "status-gap" in banner_90, f"Expected status-gap banner at 90 deg, got: {banner_90}"
     page.screenshot(path=str(OUT_DIR / "v1_gap_inertia_90.png"))
     page.click("#btnPlay")
-    page.wait_for_timeout(450)
+    page.wait_for_function("() => window.__sim.getPhysicsSnapshot().thetaDeg > 95.0", timeout=10000)
     after_nudge = page.evaluate("() => window.__sim.getPhysicsSnapshot().thetaDeg")
     assert after_nudge > 95.0, f"Expected 90 deg dead-spot play nudge to advance past 95 deg, got {after_nudge}"
     page.evaluate("() => window.__sim.setPaused(true)")
@@ -242,7 +242,8 @@ def run_functional_flows(browser, errors, report):
             }""",
             [station, build, ring, exp_val, angle_deg],
         )
-        page.wait_for_timeout(350)
+        page.wait_for_function("([st, ex]) => { const m = window.__sim.getSceneMetrics(); return m.activeStation === st && Math.abs((st === 5 ? m.txExplode : m.explode) - ex) < 0.02; }", arg=[station, exp_val], timeout=10000)
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         audit = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
         explode_audits[cfg_name] = {
             "station": audit["station"],
@@ -273,7 +274,7 @@ def run_functional_flows(browser, errors, report):
     page.evaluate("() => window.__sim.setPaused(false)")
 
     page.evaluate("() => { window.__sim.setViewMode('exterior'); window.__sim.setExplode(0); }")
-    page.wait_for_timeout(250)
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.xray === false && m.sectionActive === false && m.explode === 0; }", timeout=10000)
     m_ext = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m_ext["xray"] is False and m_ext["sectionActive"] is False and m_ext["explode"] == 0
 
@@ -384,25 +385,25 @@ def verify_all_controls(browser, errors, report):
     # ---- S0 Overview: housing view modes + explode slider + overlay hide/restore + Box3 zero-overlap ----
     assert page.evaluate("() => window.__sim.getState().station") == 0
     page.click("#stationControls button[data-value='exterior']")
-    page.wait_for_timeout(150)
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.xray === false && m.sectionActive === false; }", timeout=10000)
     m = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m["xray"] is False and m["sectionActive"] is False, f"S0 exterior failed: {m}"
 
     page.click("#stationControls button[data-value='xray']")
-    page.wait_for_timeout(200)
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.xray === true && m.sectionActive === false; }", timeout=10000)
     m = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m["xray"] is True and m["sectionActive"] is False, f"S0 xray failed: {m}"
     assert "hidden" in (page.get_attribute("#s0Overlay", "class") or ""), "S0 overlay did not hide in xray mode"
     page.screenshot(path=str(OUT_DIR / "s0_xray.png"))
 
     page.click("#stationControls button[data-value='cutaway']")
-    page.wait_for_timeout(150)
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.xray === false && m.sectionActive === true; }", timeout=10000)
     m = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m["xray"] is False and m["sectionActive"] is True, f"S0 cutaway failed: {m}"
     assert "hidden" not in (page.get_attribute("#s0Overlay", "class") or ""), "S0 overlay did not reappear in cutaway mode"
 
     set_slider("#stationControls input[type='range']", 1)
-    page.wait_for_timeout(650)
+    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().explode - 1.0) < 0.02", timeout=10000)
     m = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert abs(m["explode"] - 1.0) < 0.02, f"S0 explode slider failed: {m}"
     assert "hidden" in (page.get_attribute("#s0Overlay", "class") or ""), "S0 overlay did not hide at explode=100%"
@@ -412,7 +413,7 @@ def verify_all_controls(browser, errors, report):
     page.screenshot(path=str(OUT_DIR / "s0_explode_100.png"))
 
     set_slider("#stationControls input[type='range']", 0)
-    page.wait_for_timeout(350)
+    page.wait_for_function("() => window.__sim.getSceneMetrics().explode < 0.02", timeout=10000)
     m = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m["explode"] < 0.02, f"S0 explode return failed: {m}"
     assert "hidden" not in (page.get_attribute("#s0Overlay", "class") or ""), "S0 overlay did not reappear at explode=0%"
@@ -438,15 +439,15 @@ def verify_all_controls(browser, errors, report):
 
     # Verify S1 bottom toggles affect 3D meshes!
     page.click("#btnTogBField")
-    page.wait_for_timeout(100)
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s1BFieldVisible === false", timeout=10000)
     assert page.evaluate("() => window.__sim.getSceneMetrics().s1BFieldVisible") is False
     page.click("#btnTogBField")
     page.click("#btnTogVectors")
-    page.wait_for_timeout(100)
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s1VectorsVisible === false", timeout=10000)
     assert page.evaluate("() => window.__sim.getSceneMetrics().s1VectorsVisible") is False
     page.click("#btnTogVectors")
     page.click("#btnTogHand")
-    page.wait_for_timeout(100)
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s1HandVisible === false", timeout=10000)
     assert page.evaluate("() => window.__sim.getSceneMetrics().s1HandVisible") is False
     page.click("#btnTogHand")
 
@@ -480,11 +481,11 @@ def verify_all_controls(browser, errors, report):
     assert page.evaluate("() => window.__sim.getPhysicsSnapshot().interaction") == "repel"
 
     page.click("#btnTogBField")
-    page.wait_for_timeout(100)
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2BFieldVisible === false", timeout=10000)
     assert page.evaluate("() => window.__sim.getSceneMetrics().s2BFieldVisible") is False
     page.click("#btnTogBField")
     page.click("#btnTogVectors")
-    page.wait_for_timeout(100)
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2VectorsVisible === false", timeout=10000)
     assert page.evaluate("() => window.__sim.getSceneMetrics().s2VectorsVisible") is False
     page.click("#btnTogVectors")
 
@@ -513,7 +514,7 @@ def verify_all_controls(browser, errors, report):
     # Live angle slider sync during playback
     before_sl = int(page.input_value("#ctrlAngleSlider"))
     page.click("#btnPlay")
-    page.wait_for_timeout(450)
+    page.wait_for_function("(prev) => parseInt(document.querySelector('#ctrlAngleSlider').value, 10) !== prev", arg=before_sl, timeout=10000)
     after_sl = int(page.input_value("#ctrlAngleSlider"))
     assert after_sl != before_sl, f"ctrlAngleSlider did not live-sync while playing: {before_sl} -> {after_sl}"
     page.click("#btnPlay")
@@ -543,7 +544,7 @@ def verify_all_controls(browser, errors, report):
     page.wait_for_timeout(200)
     assert "hidden" in (page.get_attribute(".cam-hud button[data-cam='comm']", "class") or ""), "comm cam should be hidden on S5"
     set_slider("#stationControls input[type='range']", 1)
-    page.wait_for_timeout(350)
+    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().txExplode - 1.0) < 0.02", timeout=10000)
     assert abs(page.evaluate("() => window.__sim.getSceneMetrics().txExplode") - 1.0) < 0.02
     page.click("#stationControls button[data-value='false']")
     page.wait_for_timeout(100)
@@ -562,7 +563,7 @@ def verify_all_controls(browser, errors, report):
     # ---- Quiz 3D Demo switches station + snaps camera cleanly ----
     page.evaluate("() => window.__sim.openQuiz()")
     page.wait_for_timeout(150)
-    page.locator("#quizList .q-item").first.locator(".btn-sm").click()
+    page.locator("#quizList .q-item").first.locator(".btn-sm").last.click()
     page.wait_for_timeout(250)
     assert page.evaluate("() => window.__sim.getState().station") == 1
     assert "hidden" not in (page.get_attribute("#btnReturnQuiz", "class") or "")
@@ -590,7 +591,19 @@ def main():
     report = {"viewports": {}, "flows": {}}
     with sync_playwright() as p:
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/opt/ms-playwright")
-        browser = p.chromium.launch(headless=True)
+        exec_path = "/usr/bin/google-chrome" if os.path.exists("/usr/bin/google-chrome") else None
+        browser = p.chromium.launch(
+            headless=True,
+            executable_path=exec_path,
+            args=[
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--ignore-gpu-blocklist",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+            ],
+        )
         for w, h, tag in VIEWPORTS:
             check_viewport(browser, w, h, tag, errors, report["viewports"])
         run_functional_flows(browser, errors, report)
