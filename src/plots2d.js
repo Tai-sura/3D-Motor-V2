@@ -424,6 +424,7 @@ export function renderCrossSection2D(canvas, state) {
       const fSign = iSign * bSign;
       const nullInfo = computeCatapultNull({ B_ext: bVal, I: s.s2Current, angleDeg: s.s2AngleDeg });
       const showCatapult = hasB && Boolean(s.s2ShowCatapult) && !res.isParallel && iSign !== 0 && !mask.B;
+      let nullRingY = null;
 
       if (showCatapult) {
         const kMag = Math.min(0.62, Math.max(0.22, 0.22 + (Math.abs(s.s2Current) / 8) * 0.36 * Math.abs(res.sinTheta)));
@@ -457,29 +458,39 @@ export function renderCrossSection2D(canvas, state) {
           }
           ctx.stroke();
         }
-        // Rose-amber × Neutral / Null Point marker (B_net = 0)
-        const yNullNorm = Math.max(-0.74, Math.min(0.74, kVis / bVis));
+        // Option A: Hollow dashed cyan-white Neutral / Null Point ring (B_net = 0, never X/cross!)
+        const rawNullNorm = kVis / bVis;
+        const yNullNorm = fSign > 0
+          ? Math.max(0.42, Math.min(0.72, rawNullNorm))
+          : Math.min(-0.42, Math.max(-0.72, rawNullNorm));
         const nx = cx;
         const ny = cy - (yNullNorm / 0.85) * ySpan;
+        nullRingY = ny;
         const sparseY = fSign > 0 ? cy - ySpan * 0.78 : cy + ySpan * 0.78;
         const denseY = fSign > 0 ? cy + ySpan * 0.78 : cy - ySpan * 0.78;
-        ctx.strokeStyle = '#fb7185';
-        ctx.lineWidth = 2.2;
+        ctx.save();
+        ctx.fillStyle = 'rgba(103,232,249,0.12)';
         ctx.beginPath();
-        ctx.moveTo(nx - 5.5, ny - 5.5);
-        ctx.lineTo(nx + 5.5, ny + 5.5);
-        ctx.moveTo(nx + 5.5, ny - 5.5);
-        ctx.lineTo(nx - 5.5, ny + 5.5);
+        ctx.arc(nx, ny, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.setLineDash([3, 2.2]);
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(nx, ny, 6.2, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = '#fda4af';
+        ctx.setLineDash([]);
+        ctx.restore();
+        ctx.fillStyle = '#bae6fd';
         ctx.font = '700 9px system-ui';
-        const crowdedRight = fSign < 0 && Math.abs(ny - sparseY) < 26;
+        ctx.textBaseline = 'middle';
+        const crowdedRight = fSign < 0 && Math.abs(ny - sparseY) < 22;
         if (crowdedRight) {
           ctx.textAlign = 'right';
-          ctx.fillText('B=0', nx - 8, ny + 1);
+          ctx.fillText('B=0', nx - 9, ny);
         } else {
           ctx.textAlign = 'left';
-          ctx.fillText('B=0', nx + 8, ny + 1);
+          ctx.fillText('B=0', nx + 9, ny);
         }
 
         // Dense / Sparse visual badges with dark pill backing
@@ -506,8 +517,13 @@ export function renderCrossSection2D(canvas, state) {
       if (!mask.F && hasB && !res.isParallel && iSign !== 0) {
         const dir = fSign > 0 ? -1 : 1; // (+Z x +X = +Y; canvas -Y is up)
         const rawEnd = cy + dir * (22 + 34 * Math.abs(res.sinTheta));
-        const clampedEnd = Math.max(cy - unit * 0.80, Math.min(cy + unit * 0.80, rawEnd));
-        drawArrow2D(ctx, cx, cy + dir * 13, cx, clampedEnd, C.violet, 2.8);
+        let clampedEnd = Math.max(cy - unit * 0.80, Math.min(cy + unit * 0.80, rawEnd));
+        if (nullRingY !== null) {
+          clampedEnd = dir < 0 ? Math.max(clampedEnd, nullRingY + 8.5) : Math.min(clampedEnd, nullRingY - 8.5);
+        }
+        if (Math.abs(clampedEnd - (cy + dir * 13)) > 4) {
+          drawArrow2D(ctx, cx, cy + dir * 13, cx, clampedEnd, C.violet, 2.8);
+        }
       }
 
       // Compact top-left top-view θ corner inset so wire rotation angle & B polarity stay visible in 2D

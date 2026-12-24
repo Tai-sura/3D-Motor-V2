@@ -51,6 +51,7 @@ const CAM_PRESETS = {
   },
   s1: { pos: [2.6, 2.0, 3.8], target: [0, 0, 0] },
   s2: { pos: [2.4, 1.85, 3.9], target: [0, 0, 0] },
+  s2Charge: { pos: [2.45, 3.25, 3.35], target: [0, -0.05, 0] },
   s5: { pos: [2.9, 1.9, 4.2], target: [0, 0, 0] },
 };
 
@@ -144,6 +145,8 @@ function getCameraForStation(station, camName = 'iso', explodeT = 0) {
     } else {
       cam = { pos: [0, 0.35, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
     }
+  } else if (station === 2 && state.sci.s2Mode === 'charge') {
+    cam = { pos: CAM_PRESETS.s2Charge.pos, target: CAM_PRESETS.s2Charge.target, up: [0, 1, 0] };
   } else {
     const base = station === 1 ? CAM_PRESETS.s1 : CAM_PRESETS.s2;
     cam = { pos: base.pos, target: base.target, up: [0, 1, 0] };
@@ -565,6 +568,10 @@ function mkSlider(label, { min, max, step, value, format, current }, onInput) {
       valSpan.textContent = format(v);
       onInput(v);
     });
+    input._syncVal = (v) => {
+      input.value = String(v);
+      valSpan.textContent = format(v);
+    };
     wrap.append(head, input);
     return wrap;
   }
@@ -645,6 +652,10 @@ function mkSlider(label, { min, max, step, value, format, current }, onInput) {
     paintCurrentState(v);
     onInput(v);
   });
+  input._syncVal = (v) => {
+    input.value = String(v);
+    paintCurrentState(v);
+  };
 
   wrap.append(head, trackBox);
 
@@ -762,18 +773,19 @@ function renderStationControls() {
         }
       )
     );
-    grp.appendChild(
-      mkSlider(
-        t('explodeLabel'),
-        { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
-        (v) => {
-          state.pres.explode = v;
-          syncS0OverlayVisibility();
-          const cam = getCameraForStation(0, state.pres.camPreset, v);
-          engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
-        }
-      )
+    const s0ExpWrap = mkSlider(
+      t('explodeLabel'),
+      { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
+      (v) => {
+        state.pres.explode = v;
+        syncS0OverlayVisibility();
+        const cam = getCameraForStation(0, state.pres.camPreset, v);
+        engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
+      }
     );
+    const s0ExpInp = s0ExpWrap.querySelector('input');
+    if (s0ExpInp) s0ExpInp.id = 'ctrlExplodeSlider';
+    grp.appendChild(s0ExpWrap);
     const goRow = document.createElement('div');
     goRow.className = 'seg-row';
     const bM = document.createElement('button');
@@ -811,8 +823,7 @@ function renderStationControls() {
         }
       )
     );
-    grp.appendChild(
-      mkSlider(
+    const s1CurWrap = mkSlider(
         zh ? '電流 I (負值反方向)' : 'Current I (negative flips)',
         {
           min: -8,
@@ -839,8 +850,10 @@ function renderStationControls() {
               },
         },
         (v) => { s.s1Current = v; updateTelemetry(); }
-      )
-    );
+      );
+    const s1CurInp = s1CurWrap.querySelector('input');
+    if (s1CurInp) s1CurInp.id = 'ctrlS1CurrentSlider';
+    grp.appendChild(s1CurWrap);
     if (s.s1Mode === 'wire') {
       const quickRow = document.createElement('div');
       quickRow.className = 'quick-row';
@@ -950,10 +963,15 @@ function renderStationControls() {
         ],
         s.s2Mode,
         (v) => {
+          const prevMode = s.s2Mode;
           s.s2Mode = v;
           if (v === 'parallel' && s.s2Current < 0) s.s2Current = Math.abs(s.s2Current);
           renderStationControls();
           updateTelemetry();
+          if (prevMode === 'charge' || v === 'charge') {
+            const cam = getCameraForStation(2, state.pres.camPreset, 0);
+            engine.flyTo(cam.pos, cam.target, 520, cam.up || [0, 1, 0]);
+          }
         }
       )
     );
@@ -1157,17 +1175,18 @@ function renderStationControls() {
       )
     );
     // Explode slider
-    grp.appendChild(
-      mkSlider(
-        t('explodeLabel'),
-        { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
-        (v) => {
-          p.explode = v;
-          const cam = getMachineCamForExplode(p.camPreset, v);
-          engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
-        }
-      )
+    const mExpWrap = mkSlider(
+      t('explodeLabel'),
+      { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
+      (v) => {
+        p.explode = v;
+        const cam = getMachineCamForExplode(p.camPreset, v);
+        engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
+      }
     );
+    const mExpInp = mExpWrap.querySelector('input');
+    if (mExpInp) mExpInp.id = 'ctrlExplodeSlider';
+    grp.appendChild(mExpWrap);
     // Simple vs Practical Real Machine
     grp.appendChild(
       mkSegGroup(
@@ -1373,17 +1392,18 @@ function renderStationControls() {
       grp.appendChild(tg);
     }
   } else if (state.station === 5) {
-    grp.appendChild(
-      mkSlider(
-        t('explodeLabel'),
-        { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
-        (v) => {
-          p.explode = v;
-          const cam = getCameraForStation(5, p.camPreset, v);
-          engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
-        }
-      )
+    const s5ExpWrap = mkSlider(
+      t('explodeLabel'),
+      { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
+      (v) => {
+        p.explode = v;
+        const cam = getCameraForStation(5, p.camPreset, v);
+        engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
+      }
     );
+    const s5ExpInp = s5ExpWrap.querySelector('input');
+    if (s5ExpInp) s5ExpInp.id = 'ctrlExplodeSlider';
+    grp.appendChild(s5ExpWrap);
     grp.appendChild(
       mkSegGroup(
         zh ? '變壓器鐵芯結構' : 'Core Structure',
@@ -1410,13 +1430,14 @@ function renderStationControls() {
         (v) => { s.txNs = v; updateTelemetry(); }
       )
     );
-    grp.appendChild(
-      mkSlider(
-        zh ? '高壓輸電電壓 V (P = 1 MW, R = 2 Ω)' : 'Grid Voltage V (1 MW, R = 2 Ω)',
-        { min: 10, max: 400, step: 10, value: s.s5VoltageKv, format: (v) => `${v} kV` },
-        (v) => { s.s5VoltageKv = v; updateTelemetry(); }
-      )
+    const s5VoltWrap = mkSlider(
+      zh ? '高壓輸電電壓 V (P = 1 MW, R = 2 Ω)' : 'Grid Voltage V (1 MW, R = 2 Ω)',
+      { min: 10, max: 400, step: 10, value: s.s5VoltageKv, format: (v) => `${v} kV` },
+      (v) => { s.s5VoltageKv = v; updateTelemetry(); }
     );
+    const s5VoltInp = s5VoltWrap.querySelector('input');
+    if (s5VoltInp) s5VoltInp.id = 'ctrlS5VoltageSlider';
+    grp.appendChild(s5VoltWrap);
   }
 
   root.appendChild(grp);
@@ -2156,10 +2177,11 @@ function syncTourChoreography(curSec, { force = false } = {}) {
     return;
   }
 
-  // Continuous smoothstep lerp between discrete beats (no DOM thrashing)
+  // Continuous smoothstep lerp between discrete beats (sync live slider values without rebuilding DOM)
   if (ev.cue && typeof ev.cue.lerp === 'function') {
     const prevExp = state.pres.explode;
     ev.cue.lerp(state, ev.u);
+    syncLiveControlSliders();
     if (Math.abs(state.pres.explode - prevExp) > 0.0005 && !tourUserOrbited) {
       if (Math.abs(state.pres.explode - (tourLastLerpExplode ?? -1)) > 0.004) {
         tourLastLerpExplode = state.pres.explode;
@@ -2178,6 +2200,25 @@ function syncTourChoreography(curSec, { force = false } = {}) {
       }
     }
   }
+}
+
+function syncLiveControlSliders() {
+  const s = state.sci;
+  const p = state.pres;
+  const syncById = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && typeof el._syncVal === 'function') el._syncVal(val);
+  };
+  if (state.station === 1) {
+    syncById('ctrlS1CurrentSlider', s.s1Current);
+    syncById('ctrlS1Radius', s.s1Radius);
+  } else if (state.station === 2) {
+    syncById('ctrlS2AngleSlider', s.s2AngleDeg);
+    syncById('ctrlS2FieldBSlider', Number(s.s2FieldB ?? s.fieldB));
+  } else if (state.station === 5) {
+    syncById('ctrlS5VoltageSlider', s.s5VoltageKv);
+  }
+  syncById('ctrlExplodeSlider', p.explode);
 }
 
 function syncTourProgressUI() {
@@ -3140,10 +3181,14 @@ window.__sim = {
   },
   setS2Mode: (m) => {
     if (['wire', 'parallel', 'charge'].includes(m)) {
+      const prevMode = state.sci.s2Mode;
       state.sci.s2Mode = m;
       if (m === 'parallel' && state.sci.s2Current < 0) state.sci.s2Current = Math.abs(state.sci.s2Current);
       renderStationControls();
       updateTelemetry();
+      if (prevMode === 'charge' || m === 'charge') {
+        snapCamForStation(2);
+      }
     }
   },
   setS2ShowCatapult: (v) => { state.sci.s2ShowCatapult = Boolean(v); renderStationControls(); updateTelemetry(); },

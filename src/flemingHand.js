@@ -527,6 +527,7 @@ export class RightGripHandRig {
     this.bonesGroup = null;
     this.xrayEnabled = false;
     this.targetPivotX = 0;
+    this.curlPhase = 0;
   }
 
   setAxisDirection(axisDir) {
@@ -534,11 +535,12 @@ export class RightGripHandRig {
     this.axisGroup.quaternion.setFromUnitVectors(UP_Y, target);
   }
 
-  updateMotion(dtSec, { sign = 1, followB = false, reduceMotion = false } = {}) {
+  updateMotion(dtSec, { sign = 1, followB = false, curlPulse = false, reduceMotion = false } = {}) {
     const s = sign >= 0 ? 1 : -1;
     this.targetPivotX = s > 0 ? 0 : Math.PI;
     if (reduceMotion) {
       this.pivotGroup.rotation.x = this.targetPivotX;
+      this.spinGroup.rotation.y = 0;
       return;
     }
     const dt = Math.min(0.05, Math.max(0, Number(dtSec) || 0));
@@ -551,6 +553,12 @@ export class RightGripHandRig {
     }
     if (followB) {
       this.spinGroup.rotation.y += dt * 0.75 * s;
+    } else if (curlPulse) {
+      this.curlPhase += dt * 2.4;
+      const w = Math.sin(this.curlPhase) + 0.22 * Math.sin(2 * this.curlPhase);
+      this.spinGroup.rotation.y = w * 0.20 * s;
+    } else {
+      this.spinGroup.rotation.y *= Math.exp(-8 * dt);
     }
   }
 

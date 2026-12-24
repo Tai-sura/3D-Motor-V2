@@ -75,12 +75,14 @@ export function createFluxShaderMaterial({
         vec3 col = vStrength < 0.5
           ? mix(cLow, cMid, vStrength * 2.0)
           : mix(cMid, cHigh, (vStrength - 0.5) * 2.0);
-        float wave = 0.5 + 0.5 * sin((vArcT * uPulseFreq - uPhase * uFlowDir) * 6.2831853);
-        float pulse = pow(max(wave, 1e-4), 8.0) * uPulseAmp;
-        col = mix(col, vec3(0.46, 0.94, 0.99), clamp(pulse * 0.58, 0.0, 0.65));
-        col *= (0.76 + 0.28 * core);
-        float alpha = mix(uAlphaMin, uAlphaMax, vStrength) * (0.58 + 0.42 * core);
-        alpha = clamp(alpha + pulse * 0.24, 0.0, 0.94) * vEndFade * uPlaneWeight;
+        float phaseCoord = fract(vArcT * uPulseFreq - uPhase * uFlowDir);
+        float head = smoothstep(0.70, 0.92, phaseCoord) * (1.0 - smoothstep(0.92, 1.0, phaseCoord));
+        float tail = smoothstep(0.16, 0.88, phaseCoord) * 0.48 * (1.0 - smoothstep(0.88, 0.98, phaseCoord));
+        float pulse = clamp((head * 1.15 + tail) * uPulseAmp, 0.0, 1.0);
+        col *= (0.70 + 0.28 * core + 0.16 * pulse);
+        col = mix(col, vec3(0.74, 0.97, 1.0), clamp(pulse * 0.72, 0.0, 0.76));
+        float alpha = mix(uAlphaMin, uAlphaMax, vStrength) * (0.54 + 0.42 * core);
+        alpha = clamp(alpha + pulse * 0.34, 0.0, 0.96) * vEndFade * uPlaneWeight;
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(col, alpha);
       }
@@ -298,6 +300,73 @@ function clearAndDisposeGroup(group, sharedGeos = null) {
   }
 }
 
+const _samplePos = new THREE.Vector3();
+const _sampleTan = new THREE.Vector3();
+
+function sampleArcAtFrac(geoData, tFrac, outPos, outTan) {
+  const { pts, tangents, arc, totalArc, closed } = geoData;
+  const n = pts.length;
+  if (n < 2) return false;
+  const clamped = closed ? (((tFrac % 1) + 1) % 1) : THREE.MathUtils.clamp(tFrac, 0, 1);
+  const targetLen = clamped * totalArc;
+  let lo = 0;
+  let hi = closed ? n : n - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arc[mid] <= targetLen) lo = mid;
+    else hi = mid;
+  }
+  const i0 = lo % n;
+  const i1 = closed ? ((lo + 1) % n) : Math.min(n - 1, lo + 1);
+  const span = Math.max(1e-6, arc[lo + 1] - arc[lo]);
+  const f = THREE.MathUtils.clamp((targetLen - arc[lo]) / span, 0, 1);
+  outPos.lerpVectors(pts[i0], pts[i1], f);
+  outTan.lerpVectors(tangents[i0], tangents[i1], f);
+  if (outTan.lengthSq() < 1e-10) outTan.copy(tangents[i0]);
+  else outTan.normalize();
+  return true;
+}
+
+function glideChevrons(chevrons, bFlowTime, animate, dirSign = 1, speed = 0.20) {
+  const s = dirSign >= 0 ? 1 : -1;
+  for (let i = 0; i < chevrons.length; i++) {
+    const ch = chevrons[i];
+    if (!ch || !ch.userData) continue;
+    const gd = ch.userData.geoData;
+    const baseT = ch.userData.baseT ?? 0;
+    const baseScale = ch.userData.baseScale ?? 1;
+    if (!gd) continue;
+    if (!animate) {
+      if (sampleArcAtFrac(gd, baseT, _samplePos, _sampleTan)) {
+        ch.position.copy(_samplePos);
+        orientChevron(ch, _sampleTan, s);
+      }
+      ch.scale.setScalar(baseScale);
+      continue;
+    }
+    if (gd.closed) {
+      const t = (((baseT + bFlowTime * speed * s) % 1) + 1) % 1;
+      if (sampleArcAtFrac(gd, t, _samplePos, _sampleTan)) {
+        ch.position.copy(_samplePos);
+        orientChevron(ch, _sampleTan, s);
+      }
+      ch.scale.setScalar(baseScale);
+    } else {
+      const u = (((baseT + bFlowTime * speed * s) % 1) + 1) % 1;
+      const t = 0.06 + u * 0.88;
+      const fade = Math.min(
+        THREE.MathUtils.smoothstep(u, 0.0, 0.12),
+        THREE.MathUtils.smoothstep(1.0 - u, 0.0, 0.12)
+      );
+      if (sampleArcAtFrac(gd, t, _samplePos, _sampleTan)) {
+        ch.position.copy(_samplePos);
+        orientChevron(ch, _sampleTan, s);
+      }
+      ch.scale.setScalar(baseScale * (0.35 + 0.65 * fade));
+    }
+  }
+}
+
 function makeChevronAtArc(geoData, tTarget, chevGeo, mat, scale = 1.0, dir = 1) {
   const { pts, tangents, arc, totalArc } = geoData;
   const targetLen = THREE.MathUtils.clamp(tTarget, 0, 1) * totalArc;
@@ -311,10 +380,13 @@ function makeChevronAtArc(geoData, tTarget, chevGeo, mat, scale = 1.0, dir = 1) 
   m.scale.setScalar(scale);
   m.renderOrder = 6;
   m.userData.baseTangent = tangents[idx].clone();
+  m.userData.geoData = geoData;
+  m.userData.baseT = tTarget;
+  m.userData.baseScale = scale;
   return m;
 }
 
-function makeChevronAtNearest(pts, tangents, pred, chevGeo, mat, scale = 1.0, filterFn = null, dir = 1) {
+function makeChevronAtNearest(pts, tangents, pred, chevGeo, mat, scale = 1.0, filterFn = null, dir = 1, geoData = null) {
   let bestIdx = -1;
   let bestScore = Infinity;
   for (let i = 0; i < pts.length; i++) {
@@ -332,16 +404,21 @@ function makeChevronAtNearest(pts, tangents, pred, chevGeo, mat, scale = 1.0, fi
   m.scale.setScalar(scale);
   m.renderOrder = 6;
   m.userData.baseTangent = tangents[bestIdx].clone();
+  m.userData.baseScale = scale;
+  if (geoData && geoData.arc && geoData.totalArc > 0) {
+    m.userData.geoData = geoData;
+    m.userData.baseT = THREE.MathUtils.clamp(geoData.arc[Math.min(bestIdx, geoData.arc.length - 1)] / geoData.totalArc, 0, 1);
+  }
   return m;
 }
 
-function applyPulseToMaterials(materials, flowTime, animate, speed = 0.24, baseAmps = null) {
+function applyPulseToMaterials(materials, flowTime, animate, speed = 0.58, baseAmps = null) {
   for (let i = 0; i < materials.length; i++) {
     const m = materials[i];
     if (!m || !m.uniforms) continue;
     if (animate) {
       m.uniforms.uPhase.value = flowTime * speed + i * 0.11;
-      m.uniforms.uPulseAmp.value = baseAmps ? baseAmps[i] : 0.48;
+      m.uniforms.uPulseAmp.value = baseAmps ? baseAmps[i] : 0.72;
     } else {
       m.uniforms.uPulseAmp.value = 0.0;
     }
@@ -394,7 +471,7 @@ export function createStraightWireField() {
       phase: idx * 0.14,
     });
     materials.push(mat);
-    baseAmps.push(0.46);
+    baseAmps.push(0.72);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 4;
     group.add(mesh);
@@ -403,7 +480,7 @@ export function createStraightWireField() {
     const cMat = new THREE.MeshBasicMaterial({
       color: sp.s > 0.5 ? FLUX_COLORS.B_ARROW : FLUX_COLORS.B,
       transparent: true,
-      opacity: 0.46 + 0.5 * sp.s,
+      opacity: 0.52 + 0.44 * sp.s,
       toneMapped: false,
     });
     const cScale = 0.72 + 0.36 * sp.s;
@@ -419,6 +496,7 @@ export function createStraightWireField() {
   return {
     group,
     ringMeshes,
+    chevrons,
     materials,
     setDirection(sign) {
       const s = sign >= 0 ? 1 : -1;
@@ -427,8 +505,9 @@ export function createStraightWireField() {
       for (const m of materials) m.uniforms.uFlowDir.value = s;
       for (const ch of chevrons) orientChevron(ch, ch.userData.baseTangent, s);
     },
-    updatePulse(flowTime, animate) {
-      applyPulseToMaterials(materials, flowTime, animate, 0.28, baseAmps);
+    updatePulse(bFlowTime, animate) {
+      applyPulseToMaterials(materials, bFlowTime, animate, 0.58, baseAmps);
+      glideChevrons(chevrons, bFlowTime, animate, curSign, 0.22);
     },
     dispose() {
       disposeGroupGeometries(group);
@@ -574,13 +653,17 @@ export function createCircularCoilField(coilRadius = 0.85) {
         pts, geo.userData.tangents,
         (p) => Math.abs(p.z),
         chevGeo, cMatMain, 0.92,
-        (p, t) => Math.hypot(p.x, p.y) < R && t.z > 0.5
+        (p, t) => Math.hypot(p.x, p.y) < R && t.z > 0.5,
+        1,
+        geo.userData
       );
       const cOut = makeChevronAtNearest(
         pts, geo.userData.tangents,
         (p) => Math.abs(p.z),
         chevGeo, cMatMain, 0.88 - sIdx * 0.08,
-        (p, t) => Math.hypot(p.x, p.y) > R && t.z < -0.5
+        (p, t) => Math.hypot(p.x, p.y) > R && t.z < -0.5,
+        1,
+        geo.userData
       );
       if (cIn) { group.add(cIn); chevrons.push(cIn); }
       if (cOut) { group.add(cOut); chevrons.push(cOut); }
@@ -599,7 +682,9 @@ export function createCircularCoilField(coilRadius = 0.85) {
         pts, geo.userData.tangents,
         (p) => Math.abs(p.z),
         chevGeo, cMatDepth, 0.78,
-        (p, t) => Math.hypot(p.x, p.y) > R && t.z < -0.5
+        (p, t) => Math.hypot(p.x, p.y) > R && t.z < -0.5,
+        1,
+        geo.userData
       );
       if (cOut) { group.add(cOut); chevrons.push(cOut); }
     }
@@ -626,7 +711,7 @@ export function createCircularCoilField(coilRadius = 0.85) {
 
   let curSign = 1;
   const materials = [primaryMat, depthMat];
-  const baseAmps = [0.50, 0.35];
+  const baseAmps = [0.72, 0.52];
   return {
     group,
     materials,
@@ -637,8 +722,9 @@ export function createCircularCoilField(coilRadius = 0.85) {
       for (const m of materials) m.uniforms.uFlowDir.value = s;
       for (const ch of chevrons) orientChevron(ch, ch.userData.baseTangent, s);
     },
-    updatePulse(flowTime, animate) {
-      applyPulseToMaterials(materials, flowTime, animate, 0.28, baseAmps);
+    updatePulse(bFlowTime, animate) {
+      applyPulseToMaterials(materials, bFlowTime, animate, 0.56, baseAmps);
+      glideChevrons(chevrons, bFlowTime, animate, curSign, 0.20);
     },
     dispose() {
       disposeGroupGeometries(group);
@@ -770,7 +856,8 @@ export function createSolenoidFieldController() {
         chevGeo, isPrimary ? chevMatOuter : chevMatDepth,
         isPrimary ? (1.02 - sIdx * 0.08) : 0.78,
         (p, t) => Math.hypot(p.y, p.z) > 0.56 && t.x < -0.5,
-        curSign
+        curSign,
+        geo.userData
       );
       if (cOut) { item.add(cOut); allChevrons.push(cOut); }
 
@@ -781,14 +868,16 @@ export function createSolenoidFieldController() {
             (p) => Math.abs(p.x - (halfL + 0.18)),
             chevGeo, chevMatOuter, 0.84,
             (p, t) => p.x > halfL * 0.96 && Math.hypot(p.y, p.z) > 0.34 && t.y * (phi === 0 ? 1 : -1) > 0.15,
-            curSign
+            curSign,
+            geo.userData
           );
           const cEntry = makeChevronAtNearest(
             pts, tangents,
             (p) => Math.abs(p.x + (halfL + 0.18)),
             chevGeo, chevMatOuter, 0.84,
             (p, t) => p.x < -halfL * 0.96 && Math.hypot(p.y, p.z) > 0.34 && t.y * (phi === 0 ? 1 : -1) < -0.15,
-            curSign
+            curSign,
+            geo.userData
           );
           if (cExit) { item.add(cExit); allChevrons.push(cExit); }
           if (cEntry) { item.add(cEntry); allChevrons.push(cEntry); }
@@ -799,7 +888,8 @@ export function createSolenoidFieldController() {
           (p) => Math.abs(p.x - xStag),
           chevGeo, chevMatPrimary, 0.90,
           (p, t) => Math.hypot(p.y, p.z) < 0.44 && t.x > 0.65,
-          curSign
+          curSign,
+          geo.userData
         );
         if (cIn) { item.add(cIn); allChevrons.push(cIn); }
       }
@@ -930,9 +1020,10 @@ export function createSolenoidFieldController() {
       curSoftIron = Boolean(opts.softIron);
       sync(opts);
     },
-    updatePulse(flowTime, animate) {
-      const amps = curSoftIron ? [0.54, 0.36] : [0.28, 0.18];
-      applyPulseToMaterials(materials, flowTime, animate, curSoftIron ? 0.28 : 0.20, amps);
+    updatePulse(bFlowTime, animate) {
+      const amps = curSoftIron ? [0.78, 0.52] : [0.55, 0.34];
+      applyPulseToMaterials(materials, bFlowTime, animate, curSoftIron ? 0.62 : 0.48, amps);
+      glideChevrons(allChevrons, bFlowTime, animate, curSign, curSoftIron ? 0.20 : 0.15);
     },
     dispose() {
       clearAndDisposeGroup(group);
@@ -947,11 +1038,12 @@ export function createSolenoidFieldController() {
 export function createSingleWireUniformField() {
   const group = new THREE.Group();
   group.name = 's2SingleUniformFieldViz';
-  const mat = createFluxShaderMaterial({ alphaMin: 0.28, alphaMax: 0.78, pulseFreq: 3.0, pulseAmp: 0.42 });
+  const mat = createFluxShaderMaterial({ alphaMin: 0.28, alphaMax: 0.78, pulseFreq: 3.0, pulseAmp: 0.70 });
   const chevGeo = createConeChevronGeo(0.025, 0.095);
   const cMat = new THREE.MeshBasicMaterial({ color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.88, toneMapped: false });
 
   const lines = [];
+  const chevrons = [];
   for (const [idx, z] of [-0.55, 0, 0.55].entries()) {
     const lg = new THREE.Group();
     const pts = [];
@@ -966,7 +1058,11 @@ export function createSingleWireUniformField() {
     mesh.renderOrder = 3;
     lg.add(mesh);
     const tList = idx === 1 ? [0.28, 0.72] : [0.34, 0.66];
-    for (const tf of tList) lg.add(makeChevronAtArc(geo.userData, tf, chevGeo, cMat, 0.92, 1));
+    for (const tf of tList) {
+      const cm = makeChevronAtArc(geo.userData, tf, chevGeo, cMat, 0.92, 1);
+      lg.add(cm);
+      chevrons.push(cm);
+    }
     group.add(lg);
     lines.push(lg);
   }
@@ -974,12 +1070,14 @@ export function createSingleWireUniformField() {
   return {
     group,
     lines,
+    chevrons,
     materials: [mat],
     setDirection(dirSign) {
       group.rotation.y = dirSign < 0 ? Math.PI : 0;
     },
-    updatePulse(flowTime, animate) {
-      applyPulseToMaterials([mat], flowTime, animate, 0.24, [0.42]);
+    updatePulse(bFlowTime, animate) {
+      applyPulseToMaterials([mat], bFlowTime, animate, 0.56, [0.70]);
+      glideChevrons(chevrons, bFlowTime, animate, 1, 0.30);
     },
     dispose() {
       disposeGroupGeometries(group);
@@ -992,15 +1090,30 @@ export function createSingleWireUniformField() {
 // ===========================================================================
 export function createCatapultSharedAssets() {
   return {
-    fluxMat: createFluxShaderMaterial({ alphaMin: 0.22, alphaMax: 0.94, pulseFreq: 3.0, pulseAmp: 0.44 }),
+    fluxMat: createFluxShaderMaterial({ alphaMin: 0.22, alphaMax: 0.94, pulseFreq: 3.0, pulseAmp: 0.72 }),
     chevGeo: createConeChevronGeo(0.024, 0.095),
     pocket: createRadialGlowDisc(1.72, 0.54, 'rgba(34,211,238,0.24)', 'rgba(14,165,233,0.08)'),
+    chevrons: [],
   };
+}
+
+export function updateCatapultPulse(shared, bFlowTime, animate) {
+  if (!shared || !shared.fluxMat) return;
+  if (animate) {
+    shared.fluxMat.uniforms.uPhase.value = bFlowTime * 0.58;
+    shared.fluxMat.uniforms.uPulseAmp.value = 0.72;
+  } else {
+    shared.fluxMat.uniforms.uPulseAmp.value = 0.0;
+  }
+  if (shared.chevrons && shared.chevrons.length > 0) {
+    glideChevrons(shared.chevrons, bFlowTime, animate, 1, 0.28);
+  }
 }
 
 export function updateCatapultFieldGroup(linesGroup, shared, bVis, kVis) {
   const sharedGeos = new Set([shared.chevGeo]);
   clearAndDisposeGroup(linesGroup, sharedGeos);
+  shared.chevrons = [];
 
   const bSign = bVis >= 0 ? 1 : -1;
   const netSign = Math.sign(bVis * kVis) || 1; // +1 = dense below (force UP), -1 = dense above (force DOWN)
@@ -1062,6 +1175,7 @@ export function updateCatapultFieldGroup(linesGroup, shared, bVis, kVis) {
     mL.userData.ownsMat = true;
     mR.userData.ownsMat = true;
     linesGroup.add(mL, mR);
+    shared.chevrons.push(mL, mR);
   });
 }
 
@@ -1079,6 +1193,7 @@ export function createParallelWiresFieldController() {
   const chevMatMain = new THREE.MeshBasicMaterial({ color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.92, toneMapped: false });
 
   let cacheKey = '';
+  let chevrons = [];
 
   const evalField = (x, z, half, I1, I2) => {
     const dx1 = x + half;
@@ -1136,6 +1251,7 @@ export function createParallelWiresFieldController() {
     cacheKey = key;
 
     clearAndDisposeGroup(group, sharedGeos);
+    chevrons = [];
 
     const w1 = has1 ? s1 * 1.0 : 0;
     const w2 = has2 ? s2 * (has1 ? THREE.MathUtils.clamp(ratio, 0.25, 2.5) : 1.0) : 0;
@@ -1224,7 +1340,9 @@ export function createParallelWiresFieldController() {
         if (withChevrons) {
           const nChev = geo.userData.totalArc > 4.0 ? 4 : 2;
           for (let k = 0; k < nChev; k++) {
-            group.add(makeChevronAtArc(geo.userData, (k + 0.18) / nChev, chevGeo, chevMatMain, 0.88, 1));
+            const cm = makeChevronAtArc(geo.userData, (k + 0.18) / nChev, chevGeo, chevMatMain, 0.88, 1);
+            group.add(cm);
+            chevrons.push(cm);
           }
         }
       });
@@ -1239,8 +1357,9 @@ export function createParallelWiresFieldController() {
     group,
     materials: [mainMat, echoMat],
     update,
-    updatePulse(flowTime, animate) {
-      applyPulseToMaterials([mainMat, echoMat], flowTime, animate, 0.28, [0.45, 0.30]);
+    updatePulse(bFlowTime, animate) {
+      applyPulseToMaterials([mainMat, echoMat], bFlowTime, animate, 0.58, [0.72, 0.48]);
+      glideChevrons(chevrons, bFlowTime, animate, 1, 0.18);
     },
     dispose() {
       clearAndDisposeGroup(group);
@@ -1255,11 +1374,12 @@ export function createParallelWiresFieldController() {
 export function createChargeUniformField() {
   const group = new THREE.Group();
   group.name = 's2ChargeFieldViz';
-  const mat = createFluxShaderMaterial({ alphaMin: 0.24, alphaMax: 0.72, pulseFreq: 2.5, pulseAmp: 0.42 });
+  const mat = createFluxShaderMaterial({ alphaMin: 0.24, alphaMax: 0.72, pulseFreq: 2.5, pulseAmp: 0.70 });
   const chevGeo = createConeChevronGeo(0.022, 0.088);
   const cMat = new THREE.MeshBasicMaterial({ color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.84, toneMapped: false });
 
   const streams = [];
+  const chevrons = [];
   for (let ix = -1; ix <= 1; ix++) {
     for (let iz = -1; iz <= 1; iz++) {
       const sg = new THREE.Group();
@@ -1276,8 +1396,10 @@ export function createChargeUniformField() {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = 3;
       sg.add(mesh);
-      sg.add(makeChevronAtArc(geo.userData, 0.32, chevGeo, cMat, 0.88, 1));
-      sg.add(makeChevronAtArc(geo.userData, 0.72, chevGeo, cMat, 0.88, 1));
+      const c1 = makeChevronAtArc(geo.userData, 0.32, chevGeo, cMat, 0.88, 1);
+      const c2 = makeChevronAtArc(geo.userData, 0.72, chevGeo, cMat, 0.88, 1);
+      sg.add(c1, c2);
+      chevrons.push(c1, c2);
       group.add(sg);
       streams.push(sg);
     }
@@ -1286,9 +1408,11 @@ export function createChargeUniformField() {
   return {
     group,
     streams,
+    chevrons,
     materials: [mat],
-    updatePulse(flowTime, animate) {
-      applyPulseToMaterials([mat], flowTime, animate, 0.24, [0.42]);
+    updatePulse(bFlowTime, animate) {
+      applyPulseToMaterials([mat], bFlowTime, animate, 0.56, [0.70]);
+      glideChevrons(chevrons, bFlowTime, animate, 1, 0.30);
     },
     dispose() {
       disposeGroupGeometries(group);
@@ -1306,9 +1430,9 @@ export function createMachineAirGapFields() {
   radialGroup.name = 'machineRadialFieldViz';
 
   const chevGeo = createConeChevronGeo(0.022, 0.088);
-  const uMat = createFluxShaderMaterial({ alphaMin: 0.24, alphaMax: 0.72, pulseFreq: 3.0, pulseAmp: 0.42 });
-  const rGapMat = createFluxShaderMaterial({ alphaMin: 0.42, alphaMax: 0.88, pulseFreq: 2.0, pulseAmp: 0.48 });
-  const rCoreMat = createFluxShaderMaterial({ alphaMin: 0.10, alphaMax: 0.26, planeWeight: 0.55, pulseFreq: 3.0, pulseAmp: 0.24 });
+  const uMat = createFluxShaderMaterial({ alphaMin: 0.24, alphaMax: 0.72, pulseFreq: 3.0, pulseAmp: 0.68 });
+  const rGapMat = createFluxShaderMaterial({ alphaMin: 0.42, alphaMax: 0.88, pulseFreq: 2.0, pulseAmp: 0.74 });
+  const rCoreMat = createFluxShaderMaterial({ alphaMin: 0.10, alphaMax: 0.26, planeWeight: 0.55, pulseFreq: 3.0, pulseAmp: 0.36 });
   const cMatGap = new THREE.MeshBasicMaterial({ color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.90, toneMapped: false });
   const cMatU = new THREE.MeshBasicMaterial({ color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.80, toneMapped: false });
 
@@ -1385,8 +1509,9 @@ export function createMachineAirGapFields() {
       for (const m of materials) m.uniforms.uFlowDir.value = s;
       for (const ch of chevrons) orientChevron(ch, ch.userData.baseTangent, s);
     },
-    updatePulse(flowTime, animate) {
-      applyPulseToMaterials(materials, flowTime, animate, 0.24, [0.42, 0.48, 0.22]);
+    updatePulse(bFlowTime, animate) {
+      applyPulseToMaterials(materials, bFlowTime, animate, 0.54, [0.68, 0.74, 0.36]);
+      glideChevrons(chevrons, bFlowTime, animate, curSign, 0.32);
     },
     dispose() {
       disposeGroupGeometries(uniformGroup);
@@ -1403,8 +1528,8 @@ export function createTransformerFluxController() {
   group.name = 's5TransformerFluxViz';
 
   const chevGeo = createConeChevronGeo(0.025, 0.095);
-  const frontMat = createFluxShaderMaterial({ alphaMin: 0.34, alphaMax: 0.88, pulseFreq: 4.0, pulseAmp: 0.56 });
-  const backMat = createFluxShaderMaterial({ alphaMin: 0.18, alphaMax: 0.48, planeWeight: 0.42, pulseFreq: 4.0, pulseAmp: 0.38, phase: 0.25 });
+  const frontMat = createFluxShaderMaterial({ alphaMin: 0.34, alphaMax: 0.88, pulseFreq: 4.0, pulseAmp: 0.74 });
+  const backMat = createFluxShaderMaterial({ alphaMin: 0.18, alphaMax: 0.48, planeWeight: 0.42, pulseFreq: 4.0, pulseAmp: 0.50, phase: 0.25 });
   const chevMat = new THREE.MeshBasicMaterial({ color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.90, toneMapped: false });
 
   const makeRoundedRectPts = (hx, hy, r, z, stepsPerCorner = 10) => {
@@ -1453,7 +1578,8 @@ export function createTransformerFluxController() {
     group.add(bMesh);
   });
 
-  let lastSign = 1;
+  let lastPhase = null;
+  let fluxArcShift = 0;
   return {
     group,
     materials: [frontMat, backMat],
@@ -1467,24 +1593,35 @@ export function createTransformerFluxController() {
       frontMat.uniforms.uAlphaMin.value = 0.20 + 0.18 * mag;
       frontMat.uniforms.uAlphaMax.value = 0.35 + 0.56 * mag;
       backMat.uniforms.uAlphaMax.value = 0.18 + 0.30 * mag;
-      chevMat.opacity = mag < 0.1 ? 0.15 : 0.38 + 0.56 * mag;
-
-      if (sign !== lastSign) {
-        lastSign = sign;
-        frontMat.uniforms.uFlowDir.value = sign;
-        backMat.uniforms.uFlowDir.value = sign;
-        for (const ch of chevrons) orientChevron(ch, ch.userData.baseTangent, sign);
-      }
-      for (const ch of chevrons) ch.scale.setScalar(0.75 + 0.25 * visScale);
+      chevMat.opacity = mag < 0.1 ? 0.20 : 0.42 + 0.54 * mag;
 
       if (animate) {
-        frontMat.uniforms.uPhase.value = phaseRad * 0.35;
-        backMat.uniforms.uPhase.value = phaseRad * 0.35 + 0.2;
-        frontMat.uniforms.uPulseAmp.value = 0.52 * mag;
-        backMat.uniforms.uPulseAmp.value = 0.36 * mag;
+        if (lastPhase === null || Math.abs(phaseRad - lastPhase) > 1.5) {
+          lastPhase = phaseRad;
+        }
+        const dPhase = phaseRad - lastPhase;
+        lastPhase = phaseRad;
+        fluxArcShift += dPhase * sign * 0.18 * (0.28 + 0.72 * mag);
       } else {
-        frontMat.uniforms.uPulseAmp.value = 0.0;
-        backMat.uniforms.uPulseAmp.value = 0.0;
+        lastPhase = phaseRad;
+      }
+
+      frontMat.uniforms.uFlowDir.value = 1;
+      backMat.uniforms.uFlowDir.value = 1;
+      frontMat.uniforms.uPhase.value = fluxArcShift * 4.0;
+      backMat.uniforms.uPhase.value = fluxArcShift * 4.0 + 0.2;
+      frontMat.uniforms.uPulseAmp.value = animate ? 0.72 * (0.35 + 0.65 * mag) : 0.0;
+      backMat.uniforms.uPulseAmp.value = animate ? 0.50 * (0.35 + 0.65 * mag) : 0.0;
+
+      for (let i = 0; i < chevrons.length; i++) {
+        const ch = chevrons[i];
+        const gd = ch.userData.geoData;
+        const t = animate ? (((ch.userData.baseT + fluxArcShift) % 1) + 1) % 1 : ch.userData.baseT;
+        if (gd && sampleArcAtFrac(gd, t, _samplePos, _sampleTan)) {
+          ch.position.copy(_samplePos);
+          orientChevron(ch, _sampleTan, sign);
+        }
+        ch.scale.setScalar((ch.userData.baseScale ?? 0.96) * (0.75 + 0.25 * visScale));
       }
     },
     dispose() {

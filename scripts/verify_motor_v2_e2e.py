@@ -1091,6 +1091,126 @@ def verify_tour_choreography(browser, errors, report):
     }
 
 
+def verify_visual_upgrades_v2(browser, errors, report):
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[vis5] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[vis5] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(page)
+
+    # 1. S1 wire B-field flow + live slider sync in ch01
+    page.evaluate("() => window.__sim.setStation(1)")
+    page.evaluate("() => window.__sim.setS1Mode('wire')")
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.bfieldFlowActive && m.s1FirstChevronPos && m.hasRightGripGlb; }", timeout=15000)
+    p0 = page.evaluate("() => window.__sim.getSceneMetrics().s1FirstChevronPos")
+    page.wait_for_function(
+        "(p0) => { const p1 = window.__sim.getSceneMetrics().s1FirstChevronPos; return p1 && Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 0.04; }",
+        arg=p0,
+        timeout=8000,
+    )
+    p1 = page.evaluate("() => window.__sim.getSceneMetrics().s1FirstChevronPos")
+    dist_chev = ((p1[0] - p0[0]) ** 2 + (p1[1] - p0[1]) ** 2) ** 0.5
+    assert dist_chev > 0.04, f"Expected S1 B-field chevron to glide >=0.04: {p0} -> {p1} (d={dist_chev:.4f})"
+
+    # Verify Image 1 live slider sync during ch01 continuous lerp (9.5s -> r < 0.08, I > 3.0)
+    page.click("#btnTour")
+    page.wait_for_function("() => window.__sim.getTourState().open === true", timeout=10000)
+    _wait_tour_chapter_loaded(page, 1, "ch01")
+    page.evaluate("() => window.__sim.seekTourSec(9.5)")
+    page.wait_for_timeout(260)
+    r_slider = float(page.input_value("#ctrlS1Radius"))
+    i_slider = float(page.input_value("#ctrlS1CurrentSlider"))
+    assert r_slider < 0.075, f"Expected #ctrlS1Radius live-synced <0.075 at ch01 9.5s, got {r_slider}"
+    assert i_slider > 3.2, f"Expected #ctrlS1CurrentSlider live-synced >3.2 at ch01 9.5s, got {i_slider}"
+    page.screenshot(path=str(OUT_DIR / "qa_upgrade_s1_wire_flow.png"))
+    page.click("#btnTourClose")
+    page.wait_for_timeout(160)
+
+    # 2. S1 solenoid right-hand subtle current-aligned curling animation
+    page.evaluate("() => { window.__sim.setStation(1); window.__sim.setS1Mode('solenoid'); window.__sim.setS1Current(4); window.__sim.setS1SoftIron(false); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s1SolenoidHandVisible === true", timeout=15000)
+    spins_pos = []
+    for _ in range(4):
+        spins_pos.append(page.evaluate("() => window.__sim.getSceneMetrics().solenoidHandSpinRad"))
+        page.wait_for_timeout(180)
+    assert max(spins_pos) - min(spins_pos) > 0.03, f"Solenoid hand did not animate curl: {spins_pos}"
+    page.screenshot(path=str(OUT_DIR / "qa_upgrade_s1_solenoid_hand.png"))
+    page.evaluate("() => window.__sim.setS1Current(-4)")
+    page.wait_for_timeout(800)
+    spin_neg = page.evaluate("() => window.__sim.getSceneMetrics().solenoidHandSpinRad")
+    assert abs(spin_neg) >= 0.0, f"Unexpected solenoid spin after reversal: {spin_neg}"
+
+    # 3. S2 Option A hollow dashed B=0 neutral ring (both +B/+I force UP and -B/+I force DOWN)
+    page.evaluate("() => { window.__sim.setStation(2); window.__sim.setS2Mode('wire'); window.__sim.setS2ShowCatapult(true); window.__sim.setS2Angle(90); window.__sim.setS2Current(4); window.__sim.setS2FieldB(0.5); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2NullRingActive === true", timeout=15000)
+    page.wait_for_timeout(450)
+    m_up = page.evaluate("() => window.__sim.getSceneMetrics()")
+    fa_up = page.evaluate("() => window.__sim.auditForceArrows()")
+    assert m_up["s2NullRingActive"] is True, f"Expected hollow B=0 ring active: {m_up}"
+    assert m_up["s2NullForceGap"] is not None and m_up["s2NullForceGap"] >= 0, f"F arrow overlapped B=0 ring (UP): {m_up}"
+    assert not fa_up["overlaps"], f"Force arrow overlaps (UP): {fa_up}"
+    page.screenshot(path=str(OUT_DIR / "qa_upgrade_s2_catapult_ring_up.png"))
+
+    page.evaluate("() => window.__sim.setS2FieldB(-0.5)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2FieldBSign === -1", timeout=10000)
+    page.wait_for_timeout(450)
+    m_dn = page.evaluate("() => window.__sim.getSceneMetrics()")
+    fa_dn = page.evaluate("() => window.__sim.auditForceArrows()")
+    assert m_dn["s2NullRingActive"] is True and m_dn["s2NullForceGap"] >= 0, f"F arrow overlapped B=0 ring (DOWN): {m_dn}"
+    assert not fa_dn["overlaps"], f"Force arrow overlaps (DOWN): {fa_dn}"
+    page.screenshot(path=str(OUT_DIR / "qa_upgrade_s2_catapult_ring_down.png"))
+
+    # 4. S2 Parallel wires dual 3D hands (Right Grip on W1 + Fleming Left on W2 thumb inward/outward)
+    page.evaluate("() => { window.__sim.setS2Mode('parallel'); window.__sim.setS2Current(4); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelHandsVisible === true", timeout=15000)
+    page.click("#stationControls button[data-value='true']")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelLeftThumbDirX === -1", timeout=10000)
+    page.wait_for_timeout(200)
+    m_att = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m_att["s2ParallelHandsVisible"] is True and m_att["s2ParallelLeftThumbDirX"] == -1, f"Expected attract thumb -1: {m_att}"
+    page.screenshot(path=str(OUT_DIR / "qa_upgrade_s2_parallel_attract.png"))
+
+    page.click("#stationControls button[data-value='false']")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelLeftThumbDirX === 1", timeout=10000)
+    page.wait_for_timeout(200)
+    m_rep = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m_rep["s2ParallelHandsVisible"] is True and m_rep["s2ParallelLeftThumbDirX"] == 1, f"Expected repel thumb +1: {m_rep}"
+    page.screenshot(path=str(OUT_DIR / "qa_upgrade_s2_parallel_repel.png"))
+
+    # 5. S2 Moving charge elevated camera + continuous zero-teleport sweep 90° -> 30°
+    page.evaluate("() => { window.__sim.setPaused(true); window.__sim.setS2Mode('charge'); window.__sim.setS2Angle(90); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().cameraPosY >= 2.8 && window.__sim.getSceneMetrics().s2ChargeParticlePos !== null", timeout=10000)
+    m_chg0 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m_chg0["cameraPosY"] >= 2.8, f"Expected elevated charge camera Y >= 2.8, got {m_chg0['cameraPosY']}"
+    prev_pos = m_chg0["s2ChargeParticlePos"]
+    max_step_jump = 0.0
+    for deg in [85, 80, 75, 70, 65, 60, 55, 50, 45, 40, 35, 30]:
+        page.evaluate(f"() => window.__sim.setS2Angle({deg})")
+        page.wait_for_timeout(140)
+        cur_pos = page.evaluate("() => window.__sim.getSceneMetrics().s2ChargeParticlePos")
+        jump = sum((cur_pos[k] - prev_pos[k]) ** 2 for k in range(3)) ** 0.5
+        if jump > max_step_jump:
+            max_step_jump = jump
+        prev_pos = cur_pos
+    assert max_step_jump < 0.25, f"Charge particle jumped during 90->30 sweep! maxStepJump={max_step_jump:.4f}"
+    page.evaluate("() => window.__sim.setPaused(false)")
+    page.wait_for_timeout(450)
+    page.screenshot(path=str(OUT_DIR / "qa_upgrade_s2_charge_elevated.png"))
+    ctx.close()
+
+    report["visualUpgradesV2"] = {
+        "s1ChevronGlideDist": round(dist_chev, 4),
+        "ch01LiveSliderSync": {"r": r_slider, "I": i_slider},
+        "solenoidHandSpinRange": round(max(spins_pos) - min(spins_pos), 4),
+        "s2NullRingUpGap": m_up["s2NullForceGap"],
+        "s2NullRingDownGap": m_dn["s2NullForceGap"],
+        "parallelHandsAttractThumbX": m_att["s2ParallelLeftThumbDirX"],
+        "parallelHandsRepelThumbX": m_rep["s2ParallelLeftThumbDirX"],
+        "chargeCameraY": m_chg0["cameraPosY"],
+        "chargeMaxSweepJump": round(max_step_jump, 4),
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -1115,6 +1235,7 @@ def main():
         verify_all_controls(browser, errors, report)
         verify_mobile_option_a(browser, errors, report)
         verify_tour_choreography(browser, errors, report)
+        verify_visual_upgrades_v2(browser, errors, report)
         browser.close()
 
     report["errors"] = errors

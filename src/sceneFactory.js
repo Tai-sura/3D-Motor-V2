@@ -33,6 +33,7 @@ import {
   createSingleWireUniformField,
   createCatapultSharedAssets,
   updateCatapultFieldGroup,
+  updateCatapultPulse,
   createParallelWiresFieldController,
   createChargeUniformField,
   createMachineAirGapFields,
@@ -158,6 +159,7 @@ function createAngleProtractor3D({
   });
   const sectorMesh = new THREE.Mesh(sectorGeo, sectorMat);
   sectorMesh.renderOrder = renderOrder;
+  sectorMesh.frustumCulled = false;
 
   const arcPts = new Float32Array((segs + 1) * 3);
   const arcGeo = new THREE.BufferGeometry();
@@ -171,6 +173,7 @@ function createAngleProtractor3D({
   });
   const arcLine = new THREE.Line(arcGeo, arcMat);
   arcLine.renderOrder = renderOrder + 1;
+  arcLine.frustumCulled = false;
 
   const refPts = new Float32Array([0, 0, 0, refLen, 0, 0]);
   const refGeo = new THREE.BufferGeometry();
@@ -186,6 +189,7 @@ function createAngleProtractor3D({
     })
   );
   refLine.renderOrder = renderOrder;
+  refLine.frustumCulled = false;
 
   const badgeCv = document.createElement('canvas');
   badgeCv.width = 240;
@@ -202,6 +206,7 @@ function createAngleProtractor3D({
   const badge = new THREE.Sprite(badgeMat);
   badge.scale.set(0.46, 0.146, 1);
   badge.renderOrder = renderOrder + 4;
+  badge.frustumCulled = false;
 
   let lastLabel = '';
   const drawBadge = (text) => {
@@ -630,8 +635,10 @@ export class EmSceneEngine {
     this.flemingLeftA = null;
     this.flemingLeftB = null;
     this.flemingLeftS2 = null;
+    this.flemingLeftParallel = null;
     this.flemingRightA = null;
     this.rightGripHand = null;
+    this.rightGripParallel = null;
     this.handBonesUrls = {};
     this.handBonesLoading = new Set();
     this.handBonesLoaded = new Set();
@@ -645,6 +652,11 @@ export class EmSceneEngine {
     // Independent animation clocks
     this.pulseTime = 0; // Decoupled directional flux/motion clock (pauses when paused)
     this.flowTime = 0; // Independent conventional-current flow clock (animates even while paused!)
+    this.bFlowTime = 0; // Always-legible B-field flow clock (decoupled from 0.25x mechanical slowdown)
+    this._chargeU = 0.32;
+    this._chargeBaseA = 0;
+    this._chargeLastDeltaA = Math.PI * 2;
+    this._chargeLastPulseTime = 0;
     this.lastRenderMs = performance.now();
     this._lastDt = 0.016;
     this.activeStation = 3;
@@ -786,6 +798,14 @@ export class EmSceneEngine {
             this.flemingLeftS2.group.scale.setScalar(0.68);
             this.s2.flemingLeftSlot.add(this.flemingLeftS2.group);
           }
+          if (this.s2.parallelLeftSlot && !this.flemingLeftParallel) {
+            this.flemingLeftParallel = new FlemingHandRig(leftTpl, {
+              handedness: 'left',
+              mirrorFromLeft: false,
+            });
+            this.flemingLeftParallel.group.scale.setScalar(0.68);
+            this.s2.parallelLeftSlot.add(this.flemingLeftParallel.group);
+          }
         }
         if (rightTpl) {
           this.flemingRightGlb = rightTpl;
@@ -813,6 +833,12 @@ export class EmSceneEngine {
             this.rightGripSolenoid.setAxisDirection(new THREE.Vector3(1, 0, 0));
             this.rightGripSolenoid.group.scale.setScalar(isTripo ? 1.18 : 0.96);
             this.s1.solGripSlot.add(this.rightGripSolenoid.group);
+          }
+          if (this.s2.parallelGripSlot && !this.rightGripParallel) {
+            this.rightGripParallel = new RightGripHandRig(gripTpl);
+            this.rightGripParallel.setAxisDirection(new THREE.Vector3(0, 1, 0));
+            this.rightGripParallel.group.scale.setScalar(isTripo ? 0.78 : 0.64);
+            this.s2.parallelGripSlot.add(this.rightGripParallel.group);
           }
         }
         this.flemingLoading = false;
@@ -1304,40 +1330,90 @@ export class EmSceneEngine {
     catapultGroup.add(catapultShared.pocket, catapultLines);
 
     const nullMarker = new THREE.Group();
-    const nullMat = new THREE.MeshStandardMaterial({
-      color: 0xf43f5e,
-      emissive: 0xf43f5e,
-      emissiveIntensity: 0.82,
-      roughness: 0.25,
+    nullMarker.userData.isHollowRing = true;
+    const nullRingMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x67e8f9,
+      emissiveIntensity: 0.78,
+      roughness: 0.24,
+      transparent: true,
+      opacity: 0.94,
     });
-    const nBarGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.13, 10);
-    const nb1 = makeMesh(nBarGeo, nullMat, { cast: false });
-    const nb2 = makeMesh(nBarGeo, nullMat, { cast: false });
-    nb1.rotation.z = Math.PI / 4;
-    nb2.rotation.z = -Math.PI / 4;
+    const nullSegGeo = new THREE.TorusGeometry(0.082, 0.0085, 8, 5, ((Math.PI * 2) / 12) * 0.56);
+    for (let k = 0; k < 12; k++) {
+      const seg = makeMesh(nullSegGeo, nullRingMat, { cast: false });
+      seg.rotation.z = (k * Math.PI * 2) / 12;
+      seg.renderOrder = 12;
+      nullMarker.add(seg);
+    }
+    const nullCoreMesh = makeMesh(
+      new THREE.RingGeometry(0.056, 0.080, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x67e8f9,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+      { cast: false }
+    );
+    nullCoreMesh.renderOrder = 11;
+    const nullLeader = makeMesh(
+      new THREE.PlaneGeometry(0.10, 0.008),
+      new THREE.MeshBasicMaterial({
+        color: 0x67e8f9,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+      { cast: false }
+    );
+    nullLeader.position.set(0.135, 0, 0.01);
+    nullLeader.renderOrder = 12;
+
     const nullCv = document.createElement('canvas');
-    nullCv.width = 160;
+    nullCv.width = 256;
     nullCv.height = 64;
     const nctx = nullCv.getContext('2d');
-    nctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
-    nctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
-    nctx.lineWidth = 4;
-    nctx.fillRect(6, 6, 148, 52);
-    nctx.strokeRect(6, 6, 148, 52);
-    nctx.fillStyle = '#fda4af';
-    nctx.font = 'bold 34px system-ui, sans-serif';
-    nctx.textAlign = 'center';
-    nctx.textBaseline = 'middle';
-    nctx.fillText('B = 0', 80, 34);
     const nullTex = new THREE.CanvasTexture(nullCv);
     nullTex.colorSpace = THREE.SRGBColorSpace;
+    let lastNullZh = null;
+    const setNullMarkerLang = (zh) => {
+      const flag = Boolean(zh);
+      if (lastNullZh === flag) return;
+      lastNullZh = flag;
+      nctx.clearRect(0, 0, 256, 64);
+      nctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
+      nctx.strokeStyle = 'rgba(103, 232, 249, 0.90)';
+      nctx.lineWidth = 4;
+      if (typeof nctx.roundRect === 'function') {
+        nctx.beginPath();
+        nctx.roundRect(6, 6, 244, 52, 16);
+        nctx.fill();
+        nctx.stroke();
+      } else {
+        nctx.fillRect(6, 6, 244, 52);
+        nctx.strokeRect(6, 6, 244, 52);
+      }
+      nctx.fillStyle = '#e0f2fe';
+      nctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
+      nctx.textAlign = 'center';
+      nctx.textBaseline = 'middle';
+      nctx.fillText(flag ? 'B = 0 中性點' : 'B = 0 Null', 128, 33);
+      nullTex.needsUpdate = true;
+    };
+    setNullMarkerLang(true);
+
     const nullLbl = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: nullTex, transparent: true, depthWrite: false, depthTest: false })
     );
     nullLbl.renderOrder = 14;
-    nullLbl.scale.set(0.40, 0.16, 1);
-    nullLbl.position.set(0.32, 0.0, 0.04);
-    nullMarker.add(nb1, nb2, nullLbl);
+    nullLbl.scale.set(0.48, 0.12, 1);
+    nullLbl.position.set(0.42, 0.0, 0.04);
+    nullMarker.add(nullCoreMesh, nullLeader, nullLbl);
     catapultGroup.add(nullMarker);
     catapultGroup.visible = false;
     single.add(catapultGroup);
@@ -1374,7 +1450,13 @@ export class EmSceneEngine {
       pBeads1.push(b1);
       pBeads2.push(b2);
     }
-    parallel.add(w1, w2, parallelField.group, pF1, pF2);
+    const parallelGripSlot = new THREE.Group();
+    parallelGripSlot.position.set(-0.68, 0.78, 0);
+    parallelGripSlot.visible = false;
+    const parallelLeftSlot = new THREE.Group();
+    parallelLeftSlot.position.set(1.04, 0.76, 0.28);
+    parallelLeftSlot.visible = false;
+    parallel.add(w1, w2, parallelField.group, pF1, pF2, parallelGripSlot, parallelLeftSlot);
 
     // Sub-mode 3: Moving Charge Cyclotron / Oblique Helix (F = BQv sin θ)
     const charge = new THREE.Group();
@@ -1395,6 +1477,7 @@ export class EmSceneEngine {
       new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.90, toneMapped: false })
     );
     helixLine.visible = false;
+    helixLine.frustumCulled = false;
     charge.add(helixLine);
 
     const straightGeo = new THREE.BufferGeometry().setFromPoints([
@@ -1406,6 +1489,7 @@ export class EmSceneEngine {
       new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78, toneMapped: false })
     );
     straightLine.visible = false;
+    straightLine.frustumCulled = false;
     charge.add(straightLine);
 
     const chargeField = createChargeUniformField();
@@ -1445,6 +1529,8 @@ export class EmSceneEngine {
       catapultShared,
       catapultLines,
       nullMarker,
+      nullY: 0.42,
+      setNullMarkerLang,
       wirePivot,
       wireEndBadgeFront,
       sBeads,
@@ -1459,6 +1545,8 @@ export class EmSceneEngine {
       pF2,
       pBeads1,
       pBeads2,
+      parallelGripSlot,
+      parallelLeftSlot,
       charge,
       chargeField,
       track,
@@ -2903,6 +2991,9 @@ export class EmSceneEngine {
     this.labels.clear();
     this.currentLang = lang;
     this.partLabelsMap = partCopy || {};
+    if (this.s2 && typeof this.s2.setNullMarkerLang === 'function') {
+      this.s2.setNullMarkerLang(lang === 'zh');
+    }
     if (station === 0 || station === 3 || station === 4) {
       const m = this.machine;
       const defs = [
@@ -3012,6 +3103,8 @@ export class EmSceneEngine {
     if (p.animateCurrent !== false && !this._prefersReducedMotion) {
       const flowSpd = p.paused ? Math.min(0.65, p.speed || 0.25) : (p.speed || 0.25);
       this.flowTime += clampedDt * flowSpd;
+      const bSpd = p.paused ? 0.45 : Math.max(0.75, Math.min(2.2, (p.speed || 0.25) * 1.4 + 0.45));
+      this.bFlowTime += clampedDt * bSpd;
     }
 
     // Station visibility
@@ -3030,25 +3123,24 @@ export class EmSceneEngine {
       );
       this._syncMachine(state);
       if (this.machine.machineAirGap) {
-        this.machine.machineAirGap.updatePulse(this.flowTime, animAllowed);
+        this.machine.machineAirGap.updatePulse(this.bFlowTime, animAllowed);
       }
     } else if (state.station === 1) {
       this.picker.setParts([]);
       this.labels.setEnabled(false);
       this._syncS1(s, p);
-      if (this.s1.straightField) this.s1.straightField.updatePulse(this.flowTime, animAllowed);
-      if (this.s1.coilField) this.s1.coilField.updatePulse(this.flowTime, animAllowed);
-      if (this.s1.solFieldCtrl) this.s1.solFieldCtrl.updatePulse(this.flowTime, animAllowed);
+      if (this.s1.straightField) this.s1.straightField.updatePulse(this.bFlowTime, animAllowed);
+      if (this.s1.coilField) this.s1.coilField.updatePulse(this.bFlowTime, animAllowed);
+      if (this.s1.solFieldCtrl) this.s1.solFieldCtrl.updatePulse(this.bFlowTime, animAllowed);
     } else if (state.station === 2) {
       this.picker.setParts([]);
       this.labels.setEnabled(false);
       this._syncS2(s, p);
-      if (this.s2.singleField) this.s2.singleField.updatePulse(this.flowTime, animAllowed);
-      if (this.s2.parallelField) this.s2.parallelField.updatePulse(this.flowTime, animAllowed);
-      if (this.s2.chargeField) this.s2.chargeField.updatePulse(this.flowTime, animAllowed);
-      if (this.s2.catapultShared && this.s2.catapultShared.fluxMat) {
-        this.s2.catapultShared.fluxMat.uniforms.uPhase.value = this.flowTime * 0.28;
-        this.s2.catapultShared.fluxMat.uniforms.uPulseAmp.value = animAllowed ? 0.44 : 0.0;
+      if (this.s2.singleField) this.s2.singleField.updatePulse(this.bFlowTime, animAllowed);
+      if (this.s2.parallelField) this.s2.parallelField.updatePulse(this.bFlowTime, animAllowed);
+      if (this.s2.chargeField) this.s2.chargeField.updatePulse(this.bFlowTime, animAllowed);
+      if (this.s2.catapultShared) {
+        updateCatapultPulse(this.s2.catapultShared, this.bFlowTime, animAllowed);
       }
     } else if (state.station === 5) {
       this.picker.setParts([]);
@@ -3084,9 +3176,13 @@ export class EmSceneEngine {
     if (this._catapultCacheKey === key) return;
     this._catapultCacheKey = key;
 
-    // Null point sits at (0, kVis / bVis), clamped cleanly inside horseshoe gap (between yoke -0.43 & top 0.56)
-    const yNull = THREE.MathUtils.clamp(kVis / bVis, -0.34, 0.46);
-    o.nullMarker.position.set(0, yNull, 0.10);
+    // Option A hollow ring neutral point (stays clear of wire & purple F arrowhead, and above -0.43 yoke)
+    const rawYNull = kVis / bVis;
+    const yNull = rawYNull >= 0
+      ? THREE.MathUtils.clamp(rawYNull, 0.40, 0.48)
+      : THREE.MathUtils.clamp(rawYNull, -0.36, -0.32);
+    o.nullY = yNull;
+    o.nullMarker.position.set(0, yNull, 0.08);
 
     updateCatapultFieldGroup(o.catapultLines, o.catapultShared, bVis, kVis);
   }
@@ -3352,8 +3448,11 @@ export class EmSceneEngine {
         this.rightGripSolenoid.updateMotion(this._lastDt, {
           sign,
           followB: false,
+          curlPulse: true,
           reduceMotion: !animFlow,
         });
+        const ang = (this.rightGripSolenoid.spinGroup.rotation.y || 0) * 0.45;
+        o.solGripSlot.position.set(0, -0.04 - Math.sin(ang) * 0.09, 0.64 + (Math.cos(ang) - 1) * 0.06);
       } else {
         o.solGripSlot.visible = false;
       }
@@ -3437,13 +3536,23 @@ export class EmSceneEngine {
       });
       o.forceArrow.visible = showV && hasB && sinT > 0.03 && hasI && fSign !== 0;
       if (fSign !== 0) {
-        o.forceArrow.position.set(0, fSign > 0 ? 0.062 : -0.062, 0);
+        const fStartOff = 0.062;
+        o.forceArrow.position.set(0, fSign > 0 ? fStartOff : -fStartOff, 0);
         o.forceArrow.rotation.z = fSign > 0 ? 0 : Math.PI;
-        o.forceArrow.setLength(
-          fSign > 0
-            ? THREE.MathUtils.clamp(0.24 + 0.56 * sinT * (Math.abs(s.s2Current) / 8), 0.22, 0.80)
-            : THREE.MathUtils.clamp(0.28 + 0.095 * sinT * (Math.abs(s.s2Current) / 8), 0.28, 0.375)
-        );
+        let fLen = fSign > 0
+          ? THREE.MathUtils.clamp(0.24 + 0.56 * sinT * (Math.abs(s.s2Current) / 8), 0.22, 0.80)
+          : THREE.MathUtils.clamp(0.24 + 0.14 * sinT * (Math.abs(s.s2Current) / 8), 0.20, 0.36);
+        if (catapultOn) {
+          // Stop arrowhead cleanly before the Option A hollow B=0 ring outer rim (radius 0.082 + ~0.018 gap)
+          const maxBeforeNull = Math.max(0.14, Math.abs(o.nullY || 0.34) - fStartOff - 0.10);
+          fLen = Math.min(fLen, maxBeforeNull);
+        }
+        o.forceArrow.setLength(fLen);
+        this._lastS2NullForceGap = catapultOn
+          ? Number((Math.abs(o.nullY || 0.34) - 0.082 - (fStartOff + fLen)).toFixed(4))
+          : null;
+      } else {
+        this._lastS2NullForceGap = null;
       }
       if (o.wireThetaRig) {
         const degInt = Math.round(s.s2AngleDeg);
@@ -3521,6 +3630,46 @@ export class EmSceneEngine {
       o.pF2.setLength(fLen);
       const s1Sign = s.s2Current >= 0 ? 1 : -1;
       const s2Sign = s.s2SameDir ? s1Sign : -s1Sign;
+
+      // Dual 3D hand guides: Right-Hand Grip on Wire 1 (finds B₁) + Fleming Left-Hand at Wire 2 (thumb points F)
+      if (showH && !hideI && (hasI1 || hasI2)) {
+        this.ensureHandsLoaded();
+      }
+      if (p && p.viewMode === 'xray') {
+        if (this.handBonesUrls.grip && this.rightGripParallel) {
+          this.ensureHandBonesLoaded('grip', [this.rightGripParallel]);
+        }
+        if (this.handBonesUrls.left && this.flemingLeftParallel) {
+          this.ensureHandBonesLoaded('left', [this.flemingLeftParallel]);
+        }
+      }
+      const showGrip1 = showH && !hideI && hasI1 && Boolean(this.rightGripParallel);
+      o.parallelGripSlot.visible = showGrip1;
+      if (showGrip1) {
+        o.parallelGripSlot.position.set(-half, 0.78, 0);
+        this.rightGripParallel.setAxisDirection(new THREE.Vector3(0, 1, 0));
+        this.rightGripParallel.updateMotion(this._lastDt, {
+          sign: s1Sign,
+          curlPulse: true,
+          reduceMotion: !animFlow,
+        });
+        this.rightGripParallel.setXRay(Boolean(p && p.viewMode === 'xray'));
+      }
+      const showLeft2 = showH && !hideI && hasF && Boolean(this.flemingLeftParallel);
+      o.parallelLeftSlot.visible = showLeft2;
+      if (showLeft2) {
+        o.parallelLeftSlot.position.set(half + 0.56, 0.72, 0.16);
+        const bAt2 = new THREE.Vector3(0, 0, -s1Sign);
+        const i2Vec = new THREE.Vector3(0, s2Sign, 0);
+        const f2Vec = new THREE.Vector3(attract ? -1 : 1, 0, 0);
+        this.flemingLeftParallel.orientTo(bAt2, i2Vec, f2Vec);
+        this.flemingLeftParallel.setVectorsVisible({ B: showB, F: showV, I: !hideI });
+        this.flemingLeftParallel.setXRay(Boolean(p && p.viewMode === 'xray'));
+        this._lastParallelThumbDirX = attract ? -1 : 1;
+      } else {
+        this._lastParallelThumbDirX = 0;
+      }
+
       const spd1 = 0.22 + Math.abs(s.s2Current) * 0.06;
       const spd2 = 0.22 + Math.abs(s.s2Current2) * 0.06;
       const flow1 = animFlow ? this.flowTime * spd1 * s1Sign : 0;
@@ -3549,13 +3698,21 @@ export class EmSceneEngine {
       const basisMat = new THREE.Matrix4();
       const zOut = new THREE.Vector3();
 
+      // Continuous incremental phase integration prevents teleport/jitter when θ sweeps dynamically
+      if (this.pulseTime < this._chargeLastPulseTime) {
+        this._chargeLastPulseTime = this.pulseTime;
+      }
+      const dtCharge = Math.max(0, Math.min(0.1, this.pulseTime - this._chargeLastPulseTime));
+      this._chargeLastPulseTime = this.pulseTime;
+      const omegaVis = 1.1 + s.fieldB * 1.6;
+
       if (Math.abs(sinT) < 0.025) {
         // Case 1: Straight uniform motion parallel / anti-parallel to B (-Y) -> F = 0
         o.track.visible = false;
         o.helixLine.visible = false;
         o.straightLine.visible = true;
-        const u = ((this.pulseTime * 0.55) % 1 + 1) % 1;
-        const yPos = cosT >= 0 ? 0.74 - u * 1.48 : -0.74 + u * 1.48;
+        this._chargeU = (this._chargeU + dtCharge * 0.55) % 1;
+        const yPos = cosT >= 0 ? 0.74 - this._chargeU * 1.48 : -0.74 + this._chargeU * 1.48;
         o.particle.position.set(0, yPos, 0);
         o.vArr.visible = showVecs;
         o.vArr.position.copy(o.particle.position);
@@ -3586,7 +3743,9 @@ export class EmSceneEngine {
         const rScale = THREE.MathUtils.clamp((0.25 / Math.max(0.05, s.fieldB)) * Math.abs(sinT), 0.42, 1.32);
         const rCur = o.orbitR * rScale;
         o.track.scale.setScalar(rScale);
-        const a = this.pulseTime * (1.1 + s.fieldB * 1.6);
+        this._chargeU = 0.5;
+        this._chargeBaseA = (this._chargeBaseA + dtCharge * omegaVis) % (Math.PI * 2);
+        const a = this._chargeBaseA + this._chargeU * this._chargeLastDeltaA;
         const px = Math.cos(a) * rCur;
         const pz = Math.sin(a) * rCur;
         o.particle.position.set(px, 0, pz);
@@ -3621,26 +3780,32 @@ export class EmSceneEngine {
         o.helixLine.visible = true;
         const rScale = THREE.MathUtils.clamp((0.25 / Math.max(0.05, s.fieldB)) * Math.abs(sinT), 0.34, 1.25);
         const rCur = o.orbitR * rScale;
-        const omegaVis = 1.1 + s.fieldB * 1.6;
         const yStart = cosT > 0 ? 0.74 : -0.74;
         const yEnd = -yStart;
         const tSpan = 1.48 / Math.max(0.18, 1.15 * Math.abs(cosT));
         const deltaA = THREE.MathUtils.clamp(omegaVis * tSpan, Math.PI * 1.8, Math.PI * 5.8);
-        const helixKey = `${rCur.toFixed(3)}|${deltaA.toFixed(3)}|${yStart}`;
+        if (Math.abs(deltaA - this._chargeLastDeltaA) > 1e-6) {
+          const aNow = this._chargeBaseA + this._chargeU * this._chargeLastDeltaA;
+          this._chargeBaseA = aNow - this._chargeU * deltaA;
+          this._chargeLastDeltaA = deltaA;
+        }
+        this._chargeU = (this._chargeU + (dtCharge * omegaVis) / deltaA) % 1;
+        const uCur = this._chargeU;
+        const helixKey = `${rCur.toFixed(3)}|${deltaA.toFixed(3)}|${this._chargeBaseA.toFixed(3)}|${yStart}`;
         if (o._lastHelixKey !== helixKey) {
           o._lastHelixKey = helixKey;
           const posArr = o.helixLine.geometry.attributes.position.array;
           for (let i = 0; i <= 180; i++) {
             const u = i / 180;
-            const ang = u * deltaA;
+            const ang = this._chargeBaseA + u * deltaA;
             posArr[i * 3] = Math.cos(ang) * rCur;
             posArr[i * 3 + 1] = yStart + u * (yEnd - yStart);
             posArr[i * 3 + 2] = Math.sin(ang) * rCur;
           }
           o.helixLine.geometry.attributes.position.needsUpdate = true;
+          o.helixLine.geometry.computeBoundingSphere();
         }
-        const uCur = (((this.pulseTime * omegaVis) / deltaA) % 1 + 1) % 1;
-        const a = uCur * deltaA;
+        const a = this._chargeBaseA + uCur * deltaA;
         const px = Math.cos(a) * rCur;
         const py = yStart + uCur * (yEnd - yStart);
         const pz = Math.sin(a) * rCur;
@@ -4143,7 +4308,7 @@ export class EmSceneEngine {
     if (o.sBuilt) o.sBuilt.rebuildTurns(sVisTurns, sHalfH);
 
     // Alternating main magnetic flux Φ(t) linking primary & secondary (hidden during explode >= 0.22)
-    const acPhase = animFlow ? this.flowTime * 2.1 : 0.7;
+    const acPhase = animFlow ? this.bFlowTime * 1.65 : 0.7;
     if (o.txFlux) {
       const showFlux = p.showBField !== false && !(p.quizHideMask && p.quizHideMask.B) && p.explode < 0.22;
       o.txFlux.updateAC(acPhase, animFlow, showFlux);
@@ -4337,6 +4502,14 @@ export class EmSceneEngine {
       hasRightGripGlb: Boolean(this.rightGripGlb),
       skinSssShaderActive: isSkinSssShaderActive(),
       bfieldShaderActive: true,
+      bfieldFlowActive: true,
+      s1FirstChevronPos: (s1.straightField && s1.straightField.chevrons && s1.straightField.chevrons[0])
+        ? [
+            Number(s1.straightField.chevrons[0].position.x.toFixed(4)),
+            Number(s1.straightField.chevrons[0].position.z.toFixed(4)),
+          ]
+        : null,
+      solenoidHandSpinRad: Number((this.rightGripSolenoid && this.rightGripSolenoid.spinGroup ? this.rightGripSolenoid.spinGroup.rotation.y : 0).toFixed(4)),
       pbrStudioEnvActive: true,
       s5FluxVisible: Boolean(s5.txFlux && s5.txFlux.group && s5.txFlux.group.visible),
       s1BFieldVisible: Boolean(
@@ -4351,7 +4524,33 @@ export class EmSceneEngine {
       s1SolenoidSceneLen: Number(s1.solSceneLen || 0),
       s1SolenoidActiveArrows: Number(s1.solActiveArrows || 0),
       s1SolenoidActiveLoops: Number(s1.solActiveLoops || 0),
-      s2CatapultVisible: Boolean(s2.catapultGroup && s2.catapultGroup.visible),
+      s2CatapultVisible: Boolean(this.stageS2 && this.stageS2.visible && s2.single && s2.single.visible && s2.catapultGroup && s2.catapultGroup.visible),
+      s2NullRingActive: Boolean(
+        this.stageS2 && this.stageS2.visible &&
+        s2.single && s2.single.visible &&
+        s2.catapultGroup && s2.catapultGroup.visible &&
+        s2.nullMarker && s2.nullMarker.visible && s2.nullMarker.userData.isHollowRing
+      ),
+      s2NullForceGap: (this.stageS2 && this.stageS2.visible && s2.single && s2.single.visible && s2.catapultGroup && s2.catapultGroup.visible)
+        ? (this._lastS2NullForceGap ?? null)
+        : null,
+      s2ParallelHandsVisible: Boolean(
+        this.stageS2 && this.stageS2.visible &&
+        s2.parallel && s2.parallel.visible &&
+        s2.parallelGripSlot && s2.parallelGripSlot.visible &&
+        s2.parallelLeftSlot && s2.parallelLeftSlot.visible
+      ),
+      s2ParallelLeftThumbDirX: (this.stageS2 && this.stageS2.visible && s2.parallel && s2.parallel.visible && s2.parallelLeftSlot && s2.parallelLeftSlot.visible)
+        ? Number(this._lastParallelThumbDirX || 0)
+        : 0,
+      s2ChargeParticlePos: (this.stageS2 && this.stageS2.visible && s2.charge && s2.charge.visible && s2.particle)
+        ? [
+            Number(s2.particle.position.x.toFixed(4)),
+            Number(s2.particle.position.y.toFixed(4)),
+            Number(s2.particle.position.z.toFixed(4)),
+          ]
+        : null,
+      cameraPosY: Number(this.camera.position.y.toFixed(3)),
       s2BFieldVisible: Boolean(
         (s2.single && s2.single.visible && s2.singleField && s2.singleField.group.visible) ||
         (s2.single && s2.single.visible && s2.catapultGroup && s2.catapultGroup.visible) ||

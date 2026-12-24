@@ -354,7 +354,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         cam: 'iso',
         apply: () => {},
         lerp: (s, u) => {
-          s.sci.s2AngleDeg = Math.round(90 - 60 * u);
+          s.sci.s2AngleDeg = Number((90 - 60 * u).toFixed(1));
         },
       },
       {
