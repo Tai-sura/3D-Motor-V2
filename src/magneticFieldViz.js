@@ -1077,15 +1077,21 @@ export function createParallelWiresFieldController() {
   const evalField = (x, z, half, I1, I2) => {
     const dx1 = x + half;
     const dx2 = x - half;
-    const r1sq = Math.max(0.015, dx1 * dx1 + z * z);
-    const r2sq = Math.max(0.015, dx2 * dx2 + z * z);
+    const r1sq = Math.max(0.004, dx1 * dx1 + z * z);
+    const r2sq = Math.max(0.004, dx2 * dx2 + z * z);
     // Wire along +Y -> CCW from +Y: tangent is (z, -dx) / r^2
     const Bx = (I1 * z) / r1sq + (I2 * z) / r2sq;
     const Bz = (-I1 * dx1) / r1sq - (I2 * dx2) / r2sq;
     return { Bx, Bz, Bmag: Math.hypot(Bx, Bz) };
   };
 
-  const traceLoop = (sx, sz, half, I1, I2, ds = 0.038, maxSteps = 320) => {
+  const evalPsi = (x, z, half, w1, w2) => {
+    const d1 = Math.max(1e-4, (x + half) * (x + half) + z * z);
+    const d2 = Math.max(1e-4, (x - half) * (x - half) + z * z);
+    return 0.5 * w1 * Math.log(d1) + 0.5 * w2 * Math.log(d2);
+  };
+
+  const traceLoop = (sx, sz, half, I1, I2, ds = 0.028, maxSteps = 440) => {
     let x = sx;
     let z = sz;
     const pts = [[x, z]];
@@ -1100,8 +1106,8 @@ export function createParallelWiresFieldController() {
       if (f2.Bmag < 0.02) break;
       x += (f2.Bx / f2.Bmag) * ds;
       z += (f2.Bz / f2.Bmag) * ds;
-      if (Math.hypot(x, z) > 2.9) break;
-      if (i > 14 && Math.hypot(x - sx, z - sz) < ds * 1.45) {
+      if (Math.hypot(x, z) > 2.95) break;
+      if (i > 18 && Math.hypot(x - sx, z - sz) < ds * 1.55) {
         closed = true;
         break;
       }
@@ -1127,39 +1133,77 @@ export function createParallelWiresFieldController() {
 
     const w1 = has1 ? s1 * 1.0 : 0;
     const w2 = has2 ? s2 * (has1 ? THREE.MathUtils.clamp(ratio, 0.25, 2.5) : 1.0) : 0;
-    const seedSpecs = !has1 && has2
-      ? [
-          { sx: half + 0.28, sz: 0 },
-          { sx: half + 0.56, sz: 0 },
-          { sx: half + 0.88, sz: 0 },
-        ]
-      : has1 && !has2
-        ? [
-            { sx: -half - 0.28, sz: 0 },
-            { sx: -half - 0.56, sz: 0 },
-            { sx: -half - 0.88, sz: 0 },
-          ]
-        : sameDir
-          ? [
-              { sx: -half - 0.28, sz: 0 },
-              { sx: half + 0.28, sz: 0 },
-              { sx: -half - 0.62, sz: 0 },
-              { sx: -half - 0.96, sz: 0 },
-            ]
-          : [
-              { sx: -half + 0.24, sz: 0 },
-              { sx: -half + 0.42, sz: 0 },
-              { sx: -half - 0.56, sz: 0 },
-              { sx: half - 0.24, sz: 0 },
-              { sx: half - 0.42, sz: 0 },
-              { sx: half + 0.56, sz: 0 },
-            ];
+    let seedSpecs;
+    if (!has1 && has2) {
+      seedSpecs = [
+        { sx: half + 0.28, sz: 0 },
+        { sx: half + 0.56, sz: 0 },
+        { sx: half + 0.88, sz: 0 },
+      ];
+    } else if (has1 && !has2) {
+      seedSpecs = [
+        { sx: -half - 0.28, sz: 0 },
+        { sx: -half - 0.56, sz: 0 },
+        { sx: -half - 0.88, sz: 0 },
+      ];
+    } else if (sameDir) {
+      const a1 = Math.abs(w1);
+      const a2 = Math.abs(w2);
+      const xSaddle = (half * (a1 - a2)) / (a1 + a2);
+      const psiSaddle = evalPsi(xSaddle, 0, half, a1, a2);
+      let sxOuter = -half - Math.max(0.24, half * 0.45);
+      for (let guard = 0; guard < 60 && evalPsi(sxOuter, 0, half, a1, a2) <= psiSaddle + 0.08; guard++) {
+        sxOuter -= 0.04;
+      }
+      seedSpecs = [
+        { sx: -half + 0.44 * (xSaddle + half), sz: 0 },
+        { sx: half - 0.44 * (half - xSaddle), sz: 0 },
+        { sx: sxOuter, sz: 0 },
+        { sx: sxOuter - 0.34, sz: 0 },
+        { sx: sxOuter - 0.72, sz: 0 },
+      ];
+    } else {
+      const outOff = Math.max(0.42, half * 0.62);
+      seedSpecs = [
+        { sx: -half + half * 0.34, sz: 0 },
+        { sx: -half + half * 0.68, sz: 0 },
+        { sx: -half - outOff, sz: 0 },
+        { sx: half - half * 0.34, sz: 0 },
+        { sx: half - half * 0.68, sz: 0 },
+        { sx: half + outOff, sz: 0 },
+      ];
+    }
+
+    const minDistSq = 0.075 * 0.075;
+    const isTooCloseToAccepted = (tr, accepted) => {
+      for (const prev of accepted) {
+        for (let i = 0; i < tr.pts.length; i += 4) {
+          const px = tr.pts[i][0];
+          const pz = tr.pts[i][1];
+          for (let j = 0; j < prev.pts.length; j += 4) {
+            const dx = px - prev.pts[j][0];
+            const dz = pz - prev.pts[j][1];
+            if (dx * dx + dz * dz < minDistSq) return true;
+          }
+        }
+        const sx = tr.pts[0][0];
+        const sz = tr.pts[0][1];
+        for (let j = 0; j < prev.pts.length; j += 4) {
+          const dx = sx - prev.pts[j][0];
+          const dz = sz - prev.pts[j][1];
+          if (dx * dx + dz * dz < minDistSq) return true;
+        }
+      }
+      return false;
+    };
 
     const loops = [];
     for (const sp of seedSpecs) {
       if (Math.abs(sp.sx + half) < 0.09 || Math.abs(sp.sx - half) < 0.09) continue;
       const tr = traceLoop(sp.sx, sp.sz, half, w1, w2);
-      if (tr.closed && tr.pts.length >= 16) loops.push(tr);
+      if (tr.closed && tr.pts.length >= 16 && !isTooCloseToAccepted(tr, loops)) {
+        loops.push(tr);
+      }
     }
 
     const bMaxRef = Math.max(2.0, ...loops.flatMap((l) => l.bVals));
@@ -1180,9 +1224,9 @@ export function createParallelWiresFieldController() {
       });
     };
 
-    addPlane(0.12, mainMat, true, 0.0085, 0.0175);
-    addPlane(0.68, echoMat, false, 0.0065, 0.0115);
-    addPlane(-0.44, echoMat, false, 0.0065, 0.0115);
+    addPlane(0.15, mainMat, true, 0.0085, 0.0175);
+    addPlane(0.70, echoMat, false, 0.0065, 0.0115);
+    addPlane(-0.46, echoMat, false, 0.0065, 0.0115);
   };
 
   return {
@@ -1311,8 +1355,8 @@ export function createMachineAirGapFields() {
       const a = (angDeg * Math.PI) / 180;
       const dx = Math.cos(a);
       const dy = Math.sin(a);
-      const pNOut = new THREE.Vector3(-dx * 0.63, -dy * 0.63, z);
-      const pNIn = new THREE.Vector3(-dx * 0.49, -dy * 0.49, z);
+      const pNOut = new THREE.Vector3(-dx * 0.63, dy * 0.63, z);
+      const pNIn = new THREE.Vector3(-dx * 0.49, dy * 0.49, z);
       const pSIn = new THREE.Vector3(dx * 0.49, dy * 0.49, z);
       const pSOut = new THREE.Vector3(dx * 0.63, dy * 0.63, z);
       const showChev = angDeg % 35 === 0 || angDeg === 0 || Math.abs(angDeg) === 52;

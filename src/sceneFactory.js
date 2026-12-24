@@ -109,7 +109,7 @@ function createVectorArrow(colorHex, shaftR = 0.042, headR = 0.11, headLen = 0.2
   shaftGeo.translate(0, 0.5, 0);
   const shaft = new THREE.Mesh(shaftGeo, mat);
   const headGeo = new THREE.ConeGeometry(headR, headLen, 18);
-  headGeo.translate(0, 1 + headLen * 0.45, 0);
+  headGeo.translate(0, headLen * 0.5, 0);
   const head = new THREE.Mesh(headGeo, mat);
   g.add(shaft, head);
   g.userData._head = head;
@@ -117,9 +117,12 @@ function createVectorArrow(colorHex, shaftR = 0.042, headR = 0.11, headLen = 0.2
   g.userData._headLen = headLen;
   g.setLength = (len) => {
     const safe = Math.max(0.08, len);
-    const bodyLen = Math.max(0.05, safe - headLen * 0.65);
-    shaft.scale.set(1, bodyLen, 1);
-    head.position.set(0, bodyLen - 1, 0);
+    const hScale = Math.min(1, safe / (headLen * 1.65));
+    const effHeadLen = headLen * hScale;
+    const bodyLen = Math.max(0.02, safe - effHeadLen * 0.92);
+    shaft.scale.set(hScale, bodyLen, hScale);
+    head.scale.setScalar(hScale);
+    head.position.set(0, bodyLen - effHeadLen * 0.08, 0);
   };
   g.setLength(0.8);
   return g;
@@ -1156,8 +1159,8 @@ export class EmSceneEngine {
     w1.position.x = -0.68;
     w2.position.x = 0.68;
     const parallelField = createParallelWiresFieldController();
-    const pF1 = createVectorArrow(VEC_COLORS.F, 0.05, 0.12, 0.24);
-    const pF2 = createVectorArrow(VEC_COLORS.F, 0.05, 0.12, 0.24);
+    const pF1 = createVectorArrow(VEC_COLORS.F, 0.044, 0.105, 0.21);
+    const pF2 = createVectorArrow(VEC_COLORS.F, 0.044, 0.105, 0.21);
     pF1.position.set(-0.68, 0, 0);
     pF2.position.set(0.68, 0, 0);
     const pBeads1 = [];
@@ -3076,8 +3079,13 @@ export class EmSceneEngine {
         lg.visible = showB && (!catapultOn || idx !== 1);
       });
       o.forceArrow.visible = showV && sinT > 0.03 && hasI;
+      o.forceArrow.position.set(0, s.s2Current >= 0 ? 0.062 : -0.062, 0);
       o.forceArrow.rotation.z = s.s2Current >= 0 ? 0 : Math.PI;
-      o.forceArrow.setLength(0.28 + 0.72 * sinT * (Math.abs(s.s2Current) / 8));
+      o.forceArrow.setLength(
+        s.s2Current >= 0
+          ? THREE.MathUtils.clamp(0.24 + 0.56 * sinT * (Math.abs(s.s2Current) / 8), 0.22, 0.80)
+          : THREE.MathUtils.clamp(0.18 + 0.17 * sinT * (Math.abs(s.s2Current) / 8), 0.18, 0.35)
+      );
       if (this.flemingLeftS2) {
         const showHand = showH && !hideI && sinT > 0.03 && hasI;
         this.flemingLeftS2.group.visible = showHand;
@@ -3129,11 +3137,15 @@ export class EmSceneEngine {
       o.pF1.visible = showV && hasF;
       o.pF2.visible = showV && hasF;
       const attract = res.interaction === 'attract';
-      o.pF1.position.x = -half;
-      o.pF2.position.x = half;
+      const wireOff = 0.068;
+      o.pF1.position.set(-half + (attract ? wireOff : -wireOff), 0, 0);
+      o.pF2.position.set(half + (attract ? -wireOff : wireOff), 0, 0);
       o.pF1.rotation.z = attract ? -Math.PI / 2 : Math.PI / 2;
       o.pF2.rotation.z = attract ? Math.PI / 2 : -Math.PI / 2;
-      const fLen = THREE.MathUtils.clamp(0.26 + res.F_uN * 0.004, 0.25, 0.85);
+      const rawLen = 0.18 + 0.62 * (1 - Math.exp(-res.F_uN / 85));
+      const centerGap = Math.max(0.09, half * 0.16);
+      const maxAttractLen = Math.max(0.14, half - wireOff - centerGap * 0.5);
+      const fLen = attract ? Math.min(rawLen, maxAttractLen) : Math.min(rawLen, 0.78);
       o.pF1.setLength(fLen);
       o.pF2.setLength(fLen);
       const s1Sign = s.s2Current >= 0 ? 1 : -1;
@@ -3188,7 +3200,10 @@ export class EmSceneEngine {
         o.fArr.visible = showV;
         o.fArr.position.copy(o.particle.position);
         o.fArr.quaternion.setFromUnitVectors(up, fDir);
-        o.fArr.setLength(THREE.MathUtils.clamp(0.35 + s.fieldB * 0.7 * sinT, 0.35, 0.72));
+        const rawFLen = THREE.MathUtils.clamp(0.32 + s.fieldB * 0.65 * sinT, 0.26, 0.68);
+        const maxCentripetal = Math.max(0.16, rCur - 0.08);
+        o.fArr.setLength(Math.min(rawFLen, maxCentripetal));
+        o.fArr.userData._curLen = Math.min(rawFLen, maxCentripetal);
       }
     }
   }
@@ -3362,8 +3377,10 @@ export class EmSceneEngine {
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
       const rA = 0.45;
-      m.vArrowA.position.set(-rA * cosT, rA * sinT, 0);
-      m.vArrowB.position.set(rA * cosT, -rA * sinT, 0);
+      const xA = -rA * cosT;
+      const yA = rA * sinT;
+      m.vArrowA.position.set(xA, yA, -0.04);
+      m.vArrowB.position.set(-xA, -yA, -0.04);
       m.vArrowA.rotation.z = -theta; // tangent CW at Left is +Y
       m.vArrowB.rotation.z = -theta + Math.PI;
       m.vArrowA.setLength(0.45 + s.genOmega * 0.03);
@@ -3371,11 +3388,15 @@ export class EmSceneEngine {
       m.vArrowA.visible = showOverlays && p.showVectors && s.genOmega > 0.05;
       m.vArrowB.visible = showOverlays && p.showVectors && s.genOmega > 0.05;
 
-      m.fArrowA.position.set(-rA * cosT, rA * sinT, 0.14);
-      m.fArrowB.position.set(rA * cosT, -rA * sinT, 0.14);
-      m.fArrowA.rotation.z = gs.fLenzA_sign >= 0 ? 0 : Math.PI;
-      m.fArrowB.rotation.z = gs.fLenzA_sign >= 0 ? Math.PI : 0;
-      const fLen = THREE.MathUtils.clamp(0.2 + gs.lenzTorque * 4.5, 0.22, 0.72);
+      m.fArrowA.position.set(xA, yA, 0.16);
+      m.fArrowB.position.set(-xA, -yA, 0.16);
+      const fDirY = gs.fLenzA_sign >= 0 ? 1 : -1;
+      m.fArrowA.rotation.z = fDirY >= 0 ? 0 : Math.PI;
+      m.fArrowB.rotation.z = fDirY >= 0 ? Math.PI : 0;
+      let fLen = THREE.MathUtils.clamp(0.2 + gs.lenzTorque * 4.5, 0.22, 0.72);
+      if (Math.abs(2 * xA) < 0.30 && yA * fDirY < 0) {
+        fLen = Math.min(fLen, Math.max(0.16, Math.abs(yA) - 0.14));
+      }
       m.fArrowA.setLength(fLen);
       m.fArrowB.setLength(fLen);
       m.fArrowA.visible = showOverlays && p.showVectors && !mask.F && s.genLoadConnected && gs.fLenzA_sign !== 0;
@@ -3502,11 +3523,15 @@ export class EmSceneEngine {
       const xB = rA * cosT;
       const yB = -rA * sinT;
 
-      m.fArrowA.position.set(xA, yA, 0);
-      m.fArrowB.position.set(xB, yB, 0);
-      m.fArrowA.rotation.z = ms.fA_sign >= 0 ? 0 : Math.PI;
-      m.fArrowB.rotation.z = ms.fA_sign >= 0 ? Math.PI : 0;
-      const fLen = THREE.MathUtils.clamp(0.26 + Math.abs(ms.torque) * 32.0, 0.24, 0.82);
+      m.fArrowA.position.set(xA, yA, 0.08);
+      m.fArrowB.position.set(xB, yB, 0.08);
+      const fDirY = ms.fA_sign >= 0 ? 1 : -1;
+      m.fArrowA.rotation.z = fDirY >= 0 ? 0 : Math.PI;
+      m.fArrowB.rotation.z = fDirY >= 0 ? Math.PI : 0;
+      let fLen = THREE.MathUtils.clamp(0.26 + Math.abs(ms.torque) * 32.0, 0.24, 0.78);
+      if (Math.abs(xA - xB) < 0.30 && yA * fDirY < 0) {
+        fLen = Math.min(fLen, Math.max(0.16, Math.abs(yA) - 0.14));
+      }
       m.fArrowA.setLength(fLen);
       m.fArrowB.setLength(fLen);
       m.fArrowA.visible = showOverlays && p.showVectors && !mask.F && ms.fA_sign !== 0 && state.station !== 0;
@@ -3742,6 +3767,53 @@ export class EmSceneEngine {
         max: [r3(e.box.max.x), r3(e.box.max.y), r3(e.box.max.z)],
       })),
     };
+  }
+
+  auditForceArrows() {
+    this.scene.updateMatrixWorld(true);
+    const checks = {};
+    const overlaps = [];
+    const boxGap = (a, b) => {
+      const ox = Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x);
+      const oy = Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y);
+      const oz = Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z);
+      if (ox > 1e-4 && oy > 1e-4 && oz > 1e-4) {
+        return { overlapping: true, gap: -Number(Math.min(ox, oy, oz).toFixed(4)) };
+      }
+      return { overlapping: false, gap: Number(Math.max(-ox, -oy, -oz).toFixed(4)) };
+    };
+
+    if (this.activeStation === 2 && this.s2) {
+      if (this.s2.parallel.visible && this.s2.pF1.visible && this.s2.pF2.visible) {
+        const b1 = new THREE.Box3().setFromObject(this.s2.pF1);
+        const b2 = new THREE.Box3().setFromObject(this.s2.pF2);
+        const r = boxGap(b1, b2);
+        checks.s2Parallel = { gap: r.gap, b1MaxX: Number(b1.max.x.toFixed(4)), b2MinX: Number(b2.min.x.toFixed(4)) };
+        if (r.overlapping) overlaps.push({ pair: 'pF1:pF2', gap: r.gap });
+      }
+      if (this.s2.single.visible && this.s2.forceArrow.visible) {
+        const ba = new THREE.Box3().setFromObject(this.s2.forceArrow);
+        const yokeGap = Number((ba.min.y - (-0.44)).toFixed(4));
+        checks.s2SingleYokeGap = yokeGap;
+        if (yokeGap < 0) overlaps.push({ pair: 'forceArrow:yoke', gap: yokeGap });
+      }
+      if (this.s2.charge.visible && this.s2.fArr.visible) {
+        const rCur = Math.hypot(this.s2.particle.position.x, this.s2.particle.position.z);
+        const fLen = Number(this.s2.fArr.userData._curLen || 0);
+        const centerGap = Number((rCur - fLen).toFixed(4));
+        checks.s2ChargeCenterGap = centerGap;
+        if (centerGap < 0) overlaps.push({ pair: 'fArr:center', gap: centerGap });
+      }
+    } else if ((this.activeStation === 3 || this.activeStation === 4) && this.machine) {
+      if (this.machine.fArrowA.visible && this.machine.fArrowB.visible) {
+        const ba = new THREE.Box3().setFromObject(this.machine.fArrowA);
+        const bb = new THREE.Box3().setFromObject(this.machine.fArrowB);
+        const r = boxGap(ba, bb);
+        checks.machineForces = { gap: r.gap };
+        if (r.overlapping) overlaps.push({ pair: 'fArrowA:fArrowB', gap: r.gap });
+      }
+    }
+    return { station: this.activeStation, checks, overlaps };
   }
 
   getMetrics() {

@@ -2495,6 +2495,7 @@ window.__sim = {
   pickPart: (id) => { state.learn.selectedPart = id; engine.labels.setFocus(id); renderInspector(); updateMobileCaption(id); },
   setCamPreset,
   auditExplodeOverlaps: () => engine.auditExplodeOverlaps(),
+  auditForceArrows: () => engine.auditForceArrows(),
   getSceneMetrics: () => engine.getMetrics(),
   getPhysicsSnapshot,
   getUiMetrics: () => {

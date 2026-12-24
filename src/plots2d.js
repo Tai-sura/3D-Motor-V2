@@ -370,15 +370,19 @@ export function renderCrossSection2D(canvas, state) {
     );
     if (s.s2Mode === 'parallel') {
       const res = computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d: s.s2Sep, sameDirection: s.s2SameDir });
-      const off = unit * 0.65;
+      const sepNorm = Math.max(0, Math.min(1, ((s.s2Sep || 0.04) - 0.015) / 0.085));
+      const off = unit * (0.58 + 0.34 * sepNorm);
       const s1 = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
       const s2 = Math.abs(s.s2Current2) < 1e-6 ? 0 : s.s2SameDir ? s1 : -s1;
       drawBadge(ctx, cx - off, cy, 12, mask.I ? 0 : s1, C.gold);
       drawBadge(ctx, cx + off, cy, 12, mask.I ? 0 : s2, C.gold);
       if (!mask.F && res.interaction !== 'zero') {
         const sgn = res.interaction === 'attract' ? 1 : -1;
-        drawArrow2D(ctx, cx - off + sgn * 14, cy, cx - off + sgn * 44, cy, C.violet, 2.6);
-        drawArrow2D(ctx, cx + off - sgn * 14, cy, cx + off - sgn * 44, cy, C.violet, 2.6);
+        const rawPx = 14 + 26 * (1 - Math.exp(-res.F_uN / 85));
+        const maxInPx = Math.max(10, off - 21); // 14px badge gap + >= 14px center gap between arrowheads
+        const arrowPx = res.interaction === 'attract' ? Math.min(rawPx, maxInPx) : Math.min(rawPx, Math.max(14, cx - off - 18));
+        drawArrow2D(ctx, cx - off + sgn * 14, cy, cx - off + sgn * (14 + arrowPx), cy, C.violet, 2.6);
+        drawArrow2D(ctx, cx + off - sgn * 14, cy, cx + off - sgn * (14 + arrowPx), cy, C.violet, 2.6);
       }
       ctx.fillStyle = C.muted;
       ctx.font = '10px system-ui';
@@ -485,7 +489,9 @@ export function renderCrossSection2D(canvas, state) {
       drawBadge(ctx, cx, cy, 11.5, mask.I ? 0 : iSign, C.gold);
       if (!mask.F && !res.isParallel && iSign !== 0) {
         const dir = iSign > 0 ? -1 : 1; // +Z x +X = +Y (canvas -Y is up)
-        drawArrow2D(ctx, cx, cy + dir * 13, cx, cy + dir * (22 + 34 * Math.abs(res.sinTheta)), C.violet, 2.8);
+        const rawEnd = cy + dir * (22 + 34 * Math.abs(res.sinTheta));
+        const clampedEnd = Math.max(cy - unit * 0.80, Math.min(cy + unit * 0.80, rawEnd));
+        drawArrow2D(ctx, cx, cy + dir * 13, cx, clampedEnd, C.violet, 2.8);
       }
       ctx.fillStyle = C.muted;
       ctx.font = '10px system-ui';
@@ -528,8 +534,9 @@ export function renderCrossSection2D(canvas, state) {
         ctx.stroke();
         const px = cx;
         const py = cy - rPlot;
+        const fArrowPx = Math.min(26, Math.max(12, rPlot - 4));
         drawArrow2D(ctx, px, py, px + 32, py, C.green, 2.2);
-        drawArrow2D(ctx, px, py, px, py + 26, C.violet, 2.2);
+        drawArrow2D(ctx, px, py, px, py + fArrowPx, C.violet, 2.2);
         ctx.fillStyle = C.gold;
         ctx.beginPath();
         ctx.arc(px, py, 6.5, 0, Math.PI * 2);
@@ -709,7 +716,10 @@ export function renderCrossSection2D(canvas, state) {
     drawBadge(ctx, ax, ay, badgeR, iA, '#fb923c');
     drawBadge(ctx, bx, by, badgeR, iB, '#38bdf8');
     if (s.genLoadConnected && gs.fLenzA_sign !== 0) {
-      drawArrow2D(ctx, ax, ay, ax, ay - gs.fLenzA_sign * fLenPx * 0.9, C.violet, 2);
+      const dirYA = -gs.fLenzA_sign;
+      const inwardClamp = Math.abs(ax - bx) < 20 && (ay - cy) * dirYA < 0 ? Math.max(10, Math.abs(ay - cy) - 8) : fLenPx * 0.9;
+      drawArrow2D(ctx, ax, ay, ax, ay + dirYA * inwardClamp, C.violet, 2);
+      drawArrow2D(ctx, bx, by, bx, by - dirYA * inwardClamp, C.violet, 2);
     }
   } else {
     const ms = computeMotorState({
@@ -895,8 +905,10 @@ export function renderCrossSection2D(canvas, state) {
     const bundleCount = !isPractical && s.simpleTurns === 4 ? 4 : 1;
     const fScale = bundleCount === 4 ? 1.12 : 0.85;
     if (ms.fA_sign !== 0) {
-      drawArrow2D(ctx, ax, ay, ax, ay - ms.fA_sign * fLenPx * fScale, C.violet, 2.4);
-      drawArrow2D(ctx, bx, by, bx, by - ms.fB_sign * fLenPx * fScale, C.violet, 2.4);
+      const dirYA = -ms.fA_sign;
+      const inwardClamp = Math.abs(ax - bx) < 20 && (ay - cy) * dirYA < 0 ? Math.max(10, Math.abs(ay - cy) - 8) : fLenPx * fScale;
+      drawArrow2D(ctx, ax, ay, ax, ay + dirYA * inwardClamp, C.violet, 2.4);
+      drawArrow2D(ctx, bx, by, bx, by - dirYA * inwardClamp, C.violet, 2.4);
     }
 
     const drawBundle = (wx, wy, iVal, col) => {
