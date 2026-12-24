@@ -332,7 +332,7 @@ export class EmSceneEngine {
       window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     );
 
-    this.camera = new THREE.PerspectiveCamera(36, 1, 0.08, 90);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.16, 65);
     this.camera.position.set(2.85, 2.05, 4.35);
 
     this.controls = new OrbitControls(this.camera, canvas);
@@ -367,7 +367,8 @@ export class EmSceneEngine {
       near: 0.5,
       far: 24,
     });
-    key.shadow.bias = -0.0004;
+    key.shadow.bias = -0.0002;
+    key.shadow.normalBias = 0.025;
     key.shadow.radius = 2.5;
     this.keyLight = key;
     this.scene.add(key);
@@ -390,6 +391,9 @@ export class EmSceneEngine {
         color: 0x0c1322,
         roughness: 0.88,
         metalness: 0.15,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
       })
     );
     floor.rotation.x = -Math.PI / 2;
@@ -398,7 +402,7 @@ export class EmSceneEngine {
     this.scene.add(floor);
 
     const grid = new THREE.GridHelper(20, 40, 0x1e334d, 0x111d30);
-    grid.position.y = -1.315;
+    grid.position.y = -1.308;
     this.scene.add(grid);
 
     // Procedural PBR textures cache (zero external assets; tuned sizes for instant cold boot)
@@ -692,7 +696,7 @@ export class EmSceneEngine {
     const straightPulseGeo = createCurrentPulseGeo(0.095, 0.22);
     const coilPulseGeo = createCurrentPulseGeo(0.108, 0.23);
     const solPulseGeo = createCurrentPulseGeo(0.058, 0.16);
-    const beadMat = createCurrentPulseMaterial(1.3);
+    const beadMat = createCurrentPulseMaterial(0.52);
 
     const makePoleSprite = (label, bgHex) => {
       const cv = document.createElement('canvas');
@@ -741,8 +745,12 @@ export class EmSceneEngine {
         metalness: 0.08,
         transparent: true,
         opacity: 0.86,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
       })
     );
+    paper.renderOrder = 0;
     straight.add(paper);
 
     const straightField = createStraightWireField();
@@ -751,6 +759,7 @@ export class EmSceneEngine {
     const straightBeads = [];
     for (let i = 0; i < 6; i++) {
       const b = makeMesh(straightPulseGeo, beadMat, { cast: false });
+      b.renderOrder = 6;
       straight.add(b);
       straightBeads.push(b);
     }
@@ -778,10 +787,13 @@ export class EmSceneEngine {
     // Near-cap 3D ⊙/⊗ + breathing halo + 4 outward-tilted end-view arrows for paper-front / paper-back views
     const paperCueGroup = new THREE.Group();
     const cueMat = new THREE.MeshStandardMaterial({
-      color: VEC_COLORS.I,
-      emissive: VEC_COLORS.I,
-      emissiveIntensity: 0.55,
-      roughness: 0.25,
+      color: 0xfef3c7,
+      emissive: 0xfde68a,
+      emissiveIntensity: 0.45,
+      roughness: 0.22,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
     });
     const cueRing = makeMesh(new THREE.TorusGeometry(0.145, 0.02, 12, 36), cueMat, { cast: false });
     cueRing.rotation.x = Math.PI / 2;
@@ -794,9 +806,9 @@ export class EmSceneEngine {
     b2.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, -1).normalize());
     cueCross.add(b1, b2);
     const paperHaloMat = new THREE.MeshBasicMaterial({
-      color: VEC_COLORS.I,
+      color: 0xfde68a,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.36,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -804,7 +816,19 @@ export class EmSceneEngine {
     paperHalo.rotation.x = -Math.PI / 2;
     const paperFlowArrows = [];
     for (let i = 0; i < 4; i++) {
-      const a = createVectorArrow(VEC_COLORS.I, 0.016, 0.044, 0.105);
+      const a = createVectorArrow(0xfde68a, 0.016, 0.044, 0.105);
+      a.traverse((ch) => {
+        if (ch.isMesh && ch.material) {
+          ch.material = ch.material.clone();
+          ch.material.color.setHex(0xfef3c7);
+          ch.material.emissive.setHex(0xfde68a);
+          ch.material.emissiveIntensity = 0.42;
+          ch.material.transparent = true;
+          ch.material.opacity = 0.72;
+          ch.material.depthWrite = false;
+          ch.renderOrder = 6;
+        }
+      });
       a.setLength(0.24);
       paperFlowArrows.push(a);
       paperCueGroup.add(a);
@@ -829,6 +853,7 @@ export class EmSceneEngine {
     const coilBeads = [];
     for (let i = 0; i < 8; i++) {
       const b = makeMesh(coilPulseGeo, beadMat, { cast: false });
+      b.renderOrder = 6;
       coilGrp.add(b);
       coilBeads.push(b);
     }
@@ -862,6 +887,7 @@ export class EmSceneEngine {
       })
     );
     ironCore.position.x = 0;
+    ironCore.renderOrder = 1;
     solStretchGroup.add(ironCore);
 
     const solFieldCtrl = createSolenoidFieldController();
@@ -870,6 +896,7 @@ export class EmSceneEngine {
     const solBeads = [];
     for (let i = 0; i < 12; i++) {
       const b = makeMesh(solPulseGeo, beadMat, { cast: false });
+      b.renderOrder = 6;
       solStretchGroup.add(b);
       solBeads.push(b);
     }
@@ -960,7 +987,7 @@ export class EmSceneEngine {
     });
     const singlePulseGeo = createCurrentPulseGeo(0.086, 0.21);
     const parallelPulseGeo = createCurrentPulseGeo(0.095, 0.22);
-    const beadMat = createCurrentPulseMaterial(1.3);
+    const beadMat = createCurrentPulseMaterial(0.52);
     const w1CopperMat = copperMat.clone();
     const w2CopperMat = copperMat.clone();
 
@@ -1002,16 +1029,32 @@ export class EmSceneEngine {
     sShoe.position.set(0.88, 0, 0);
     const nDecal = makeMesh(
       new THREE.PlaneGeometry(0.42, 0.42),
-      new THREE.MeshStandardMaterial({ map: this.tex.decalN, roughness: 0.55, metalness: 0.1 })
+      new THREE.MeshStandardMaterial({
+        map: this.tex.decalN,
+        roughness: 0.55,
+        metalness: 0.1,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      { cast: false, recv: true }
     );
-    nDecal.position.set(-1.12, 0, 0.905);
+    nDecal.position.set(-1.12, 0, 0.916);
     const sDecal = makeMesh(
       new THREE.PlaneGeometry(0.42, 0.42),
-      new THREE.MeshStandardMaterial({ map: this.tex.decalS, roughness: 0.55, metalness: 0.1 })
+      new THREE.MeshStandardMaterial({
+        map: this.tex.decalS,
+        roughness: 0.55,
+        metalness: 0.1,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      { cast: false, recv: true }
     );
-    sDecal.position.set(1.12, 0, 0.905);
+    sDecal.position.set(1.12, 0, 0.916);
     const yoke = makeMesh(
-      new RoundedBoxGeometry(2.69, 0.28, 1.8, 3, 0.04),
+      new RoundedBoxGeometry(2.67, 0.28, 1.77, 3, 0.04),
       new THREE.MeshStandardMaterial({
         color: 0x334155,
         normalMap: this.tex.castIron.normalMap,
@@ -1020,7 +1063,7 @@ export class EmSceneEngine {
         roughness: 0.42,
       })
     );
-    yoke.position.set(0, -0.57, 0);
+    yoke.position.set(0, -0.58, 0);
     single.add(nPole, sPole, nShoe, sShoe, nDecal, sDecal, yoke);
 
     const singleField = createSingleWireUniformField();
@@ -1036,6 +1079,7 @@ export class EmSceneEngine {
     const sBeads = [];
     for (let i = 0; i < 5; i++) {
       const b = makeMesh(singlePulseGeo, beadMat, { cast: false });
+      b.renderOrder = 6;
       wirePivot.add(b);
       sBeads.push(b);
     }
@@ -1121,6 +1165,8 @@ export class EmSceneEngine {
     for (let i = 0; i < 6; i++) {
       const b1 = makeMesh(parallelPulseGeo, beadMat, { cast: false });
       const b2 = makeMesh(parallelPulseGeo, beadMat, { cast: false });
+      b1.renderOrder = 6;
+      b2.renderOrder = 6;
       parallel.add(b1, b2);
       pBeads1.push(b1);
       pBeads2.push(b2);
@@ -1318,8 +1364,8 @@ export class EmSceneEngine {
       );
       return es;
     };
-    const frontShield = buildEndShield('frontShield', 0.88, 1, 3.56);
-    const rearShield = buildEndShield('rearShield', -0.88, -1, -1.42);
+    const frontShield = buildEndShield('frontShield', 0.884, 1, 3.56);
+    const rearShield = buildEndShield('rearShield', -0.884, -1, -1.42);
 
     // 3. COOLING FAN & SHROUD (both stage 0 so rearShield never passes through coolingFan)
     const fanCover = makePart('fanCover', { shell: true, stage: 0, explode: [0, 0, -3.45] });
@@ -1358,7 +1404,7 @@ export class EmSceneEngine {
     const buildBearing = (id, zPos, explodeZ) => {
       const b = makePart(id, { stage: 1, explode: [0, 0, explodeZ] });
       const sm = mkSteelMat(0.18, 0.96);
-      b.add(makeMesh(latheZ([[0.21, zPos - 0.05], [0.26, zPos - 0.05], [0.26, zPos + 0.05], [0.21, zPos + 0.05], [0.21, zPos - 0.05]], 36), sm));
+      b.add(makeMesh(latheZ([[0.21, zPos - 0.05], [0.254, zPos - 0.05], [0.254, zPos + 0.05], [0.21, zPos + 0.05], [0.21, zPos - 0.05]], 36), sm));
       b.add(makeMesh(latheZ([[0.125, zPos - 0.05], [0.165, zPos - 0.05], [0.165, zPos + 0.05], [0.125, zPos + 0.05], [0.125, zPos - 0.05]], 36), sm));
       b.add(
         makeInstanced(new THREE.SphereGeometry(0.032, 12, 10), sm, 9, (i, p) => {
@@ -1394,22 +1440,25 @@ export class EmSceneEngine {
       clearcoat: 0.28,
       clearcoatRoughness: 0.42,
     });
+    const mkPoleDecalMat = (map) =>
+      new THREE.MeshStandardMaterial({
+        map,
+        roughness: 0.55,
+        metalness: 0.1,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
     const flatLeft = new THREE.Group();
     const flatRight = new THREE.Group();
     const nFlat = makeMesh(new RoundedBoxGeometry(0.24, 0.88, 1.02, 3, 0.03), nMat);
     nFlat.position.set(-0.79, 0, -0.14);
     const sFlat = makeMesh(new RoundedBoxGeometry(0.24, 0.88, 1.02, 3, 0.03), sMat);
     sFlat.position.set(0.79, 0, -0.14);
-    const nFlatD = makeMesh(
-      new THREE.PlaneGeometry(0.28, 0.28),
-      new THREE.MeshStandardMaterial({ map: this.tex.decalN, roughness: 0.55, metalness: 0.1 })
-    );
-    nFlatD.position.set(-0.79, 0, 0.385);
-    const sFlatD = makeMesh(
-      new THREE.PlaneGeometry(0.28, 0.28),
-      new THREE.MeshStandardMaterial({ map: this.tex.decalS, roughness: 0.55, metalness: 0.1 })
-    );
-    sFlatD.position.set(0.79, 0, 0.385);
+    const nFlatD = makeMesh(new THREE.PlaneGeometry(0.28, 0.28), mkPoleDecalMat(this.tex.decalN), { cast: false, recv: true });
+    nFlatD.position.set(-0.79, 0, 0.386);
+    const sFlatD = makeMesh(new THREE.PlaneGeometry(0.28, 0.28), mkPoleDecalMat(this.tex.decalS), { cast: false, recv: true });
+    sFlatD.position.set(0.79, 0, 0.386);
     flatLeft.add(nFlat, nFlatD);
     flatRight.add(sFlat, sFlatD);
 
@@ -1419,16 +1468,10 @@ export class EmSceneEngine {
     nCurved.position.z = -0.14;
     const sCurved = makeMesh(createCurvedPoleGeometry(0.61, 0.91, Math.PI * 0.68, 1.02, false), sMat);
     sCurved.position.z = -0.14;
-    const nCurvedD = makeMesh(
-      new THREE.PlaneGeometry(0.26, 0.26),
-      new THREE.MeshStandardMaterial({ map: this.tex.decalN, roughness: 0.55, metalness: 0.1 })
-    );
-    nCurvedD.position.set(-0.76, 0, 0.385);
-    const sCurvedD = makeMesh(
-      new THREE.PlaneGeometry(0.26, 0.26),
-      new THREE.MeshStandardMaterial({ map: this.tex.decalS, roughness: 0.55, metalness: 0.1 })
-    );
-    sCurvedD.position.set(0.76, 0, 0.385);
+    const nCurvedD = makeMesh(new THREE.PlaneGeometry(0.26, 0.26), mkPoleDecalMat(this.tex.decalN), { cast: false, recv: true });
+    nCurvedD.position.set(-0.76, 0, 0.398);
+    const sCurvedD = makeMesh(new THREE.PlaneGeometry(0.26, 0.26), mkPoleDecalMat(this.tex.decalS), { cast: false, recv: true });
+    sCurvedD.position.set(0.76, 0, 0.398);
     curvedLeft.add(nCurved, nCurvedD);
     curvedRight.add(sCurved, sCurvedD);
     statorPoleLeft.add(flatLeft, curvedLeft);
@@ -1524,12 +1567,14 @@ export class EmSceneEngine {
     });
 
     // Front current badges anchored on coilSpin so both 1-turn and 4-turn simple builds show live odot/otimes/open
-    const badgeA = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.odot, depthTest: true }));
+    const badgeA = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.odot, depthTest: true, depthWrite: false }));
     badgeA.scale.set(0.22, 0.22, 1);
-    badgeA.position.set(-0.45, 0, 0.39);
-    const badgeB = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.otimes, depthTest: true }));
+    badgeA.position.set(-0.45, 0, 0.47);
+    badgeA.renderOrder = 8;
+    const badgeB = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex.otimes, depthTest: true, depthWrite: false }));
     badgeB.scale.set(0.22, 0.22, 1);
-    badgeB.position.set(0.45, 0, 0.39);
+    badgeB.position.set(0.45, 0, 0.47);
+    badgeB.renderOrder = 8;
     coilSpin.add(badgeA, badgeB);
 
     const multiCoilDrum = new THREE.Group();
@@ -1551,11 +1596,49 @@ export class EmSceneEngine {
       multiCoilDrum.add(cg);
     }
 
+    // Full closed-loop paths for simple (1/4-turn) and practical (multi-slot k=0) copper coil current flow
+    const simpleCoilFlowCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0.18, 0, 0.43),
+        new THREE.Vector3(0.45, 0, 0.30),
+        new THREE.Vector3(0.45, 0, -0.14),
+        new THREE.Vector3(0.45, 0, -0.58),
+        new THREE.Vector3(0, 0, -0.68),
+        new THREE.Vector3(-0.45, 0, -0.58),
+        new THREE.Vector3(-0.45, 0, -0.14),
+        new THREE.Vector3(-0.45, 0, 0.30),
+        new THREE.Vector3(-0.18, 0, 0.43),
+      ],
+      false,
+      'centripetal',
+      0.25
+    );
+    const practicalCoilFlowCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0.465, 0, 0.30),
+        new THREE.Vector3(0.465, 0, -0.14),
+        new THREE.Vector3(0.465, 0, -0.58),
+        new THREE.Vector3(0.32, 0.30, -0.65),
+        new THREE.Vector3(0, 0.44, -0.66),
+        new THREE.Vector3(-0.32, 0.30, -0.65),
+        new THREE.Vector3(-0.465, 0, -0.58),
+        new THREE.Vector3(-0.465, 0, -0.14),
+        new THREE.Vector3(-0.465, 0, 0.30),
+        new THREE.Vector3(-0.32, 0.30, 0.38),
+        new THREE.Vector3(0, 0.44, 0.39),
+        new THREE.Vector3(0.32, 0.30, 0.38),
+      ],
+      true,
+      'centripetal',
+      0.3
+    );
+
     const currentBeads = [];
-    const cBeadGeo = createCurrentPulseGeo(0.048, 0.14);
-    const cBeadMat = createCurrentPulseMaterial(1.32);
-    for (let i = 0; i < 8; i++) {
+    const cBeadGeo = createCurrentPulseGeo(0.062, 0.145);
+    const cBeadMat = createCurrentPulseMaterial(0.55);
+    for (let i = 0; i < 12; i++) {
       const b = makeMesh(cBeadGeo, cBeadMat, { cast: false });
+      b.renderOrder = 6;
       coilSpin.add(b);
       currentBeads.push(b);
     }
@@ -1602,7 +1685,7 @@ export class EmSceneEngine {
 
     // Split-ring (Red half = Side A, Blue half = Side B, visible dark mica gap at 90/270 deg)
     const splitRing2 = new THREE.Group();
-    const coreHub = makeMesh(new THREE.CylinderGeometry(0.195, 0.195, 0.29, 28).rotateX(Math.PI / 2), micaMat);
+    const coreHub = makeMesh(new THREE.CylinderGeometry(0.190, 0.190, 0.29, 28).rotateX(Math.PI / 2), micaMat);
     coreHub.position.z = 0.6;
     const halfLeft = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, Math.PI * 0.54, Math.PI * 0.92, redRingMat);
     halfLeft.position.z = 0.6;
@@ -1612,7 +1695,7 @@ export class EmSceneEngine {
 
     // 12-segment multi-coil copper commutator
     const multiComm = new THREE.Group();
-    const mHub = makeMesh(new THREE.CylinderGeometry(0.198, 0.198, 0.3, 32).rotateX(Math.PI / 2), micaMat);
+    const mHub = makeMesh(new THREE.CylinderGeometry(0.190, 0.190, 0.3, 32).rotateX(Math.PI / 2), micaMat);
     mHub.position.z = 0.6;
     multiComm.add(mHub);
     for (let s = 0; s < 12; s++) {
@@ -1744,17 +1827,18 @@ export class EmSceneEngine {
       clearcoatRoughness: 0.18,
     });
 
-    // Dual lab binding posts: Left (red) -> side screw shell; Right (blue) -> bottom contact tip
+    // Dual lab binding posts: neutral anodized slate collar + brass cap (non-polarized lamp load)
+    const neutralCollarMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.48, metalness: 0.35 });
     const bulbTermAnchorL = new THREE.Object3D();
     bulbTermAnchorL.position.set(-0.23, -0.04, 0.08);
     const bulbTermAnchorR = new THREE.Object3D();
     bulbTermAnchorR.position.set(0.23, -0.04, 0.08);
-    for (const [tx, collarMat] of [[-0.23, wireMat], [0.23, wireMatNeg]]) {
-      const collar = makeMesh(new THREE.CylinderGeometry(0.042, 0.046, 0.045, 16), collarMat, { cast: false });
+    for (const tx of [-0.23, 0.23]) {
+      const collar = makeMesh(new THREE.CylinderGeometry(0.042, 0.046, 0.045, 16), neutralCollarMat, { cast: false });
       collar.position.set(tx, -0.118, 0.08);
       const post = makeMesh(new THREE.CylinderGeometry(0.028, 0.028, 0.068, 16), bulbBrassMat, { cast: false });
       post.position.set(tx, -0.078, 0.08);
-      const cap = makeMesh(new THREE.CylinderGeometry(0.038, 0.038, 0.028, 16), collarMat, { cast: false });
+      const cap = makeMesh(new THREE.CylinderGeometry(0.038, 0.038, 0.028, 16), bulbBrassMat, { cast: false });
       cap.position.set(tx, -0.046, 0.08);
       bulbAssembly.add(collar, post, cap);
     }
@@ -1881,12 +1965,14 @@ export class EmSceneEngine {
     const extPlugEndL = makeMesh(plugGeo, brassMat, { cast: false });
     const extPlugEndR = makeMesh(plugGeo, brassMat, { cast: false });
     const extPulseGeo = createCurrentPulseGeo(0.044, 0.125);
-    const extPulseMat = createCurrentPulseMaterial(1.35);
+    const extPulseMat = createCurrentPulseMaterial(0.52);
     const extBeadsL = [];
     const extBeadsR = [];
     for (let i = 0; i < 7; i++) {
       const bl = makeMesh(extPulseGeo, extPulseMat, { cast: false });
       const br = makeMesh(extPulseGeo, extPulseMat, { cast: false });
+      bl.renderOrder = 6;
+      br.renderOrder = 6;
       bl.visible = false;
       br.visible = false;
       externalLeadsGroup.add(bl, br);
@@ -1916,6 +2002,8 @@ export class EmSceneEngine {
     for (let i = 0; i < 6; i++) {
       const ba = makeMesh(directPulseGeo, extPulseMat, { cast: false });
       const bb = makeMesh(directPulseGeo, extPulseMat, { cast: false });
+      ba.renderOrder = 6;
+      bb.renderOrder = 6;
       ba.visible = false;
       bb.visible = false;
       directLeadsGroup.add(ba, bb);
@@ -2032,6 +2120,8 @@ export class EmSceneEngine {
       badgeA,
       badgeB,
       currentBeads,
+      simpleCoilFlowCurve,
+      practicalCoilFlowCurve,
       commutatorRig,
       commSpin,
       splitRing2,
@@ -2337,7 +2427,7 @@ export class EmSceneEngine {
     // Corner steel clamp channels + brass hex tie-bolts + mounting baseplate
     const clampGeo = new RoundedBoxGeometry(2.12, 0.12, 0.04, 2, 0.01);
     for (const sy of [-0.74, 0.74]) {
-      for (const sz of [-0.25, 0.25]) {
+      for (const sz of [-0.253, 0.253]) {
         const ch = makeMesh(clampGeo, steelMat);
         ch.position.set(0, sy, sz);
         coreGrp.add(ch);
@@ -2372,7 +2462,7 @@ export class EmSceneEngine {
     // Build real superellipse wound coils on insulated bobbins + Kapton band + Nₚ/Nₛ silkscreen + terminal binding posts + AC current pulses
     const txPulseGeo = createCurrentPulseGeo(0.036, 0.11);
     const txLeadPulseGeo = createCurrentPulseGeo(0.030, 0.095);
-    const txPulseMat = createCurrentPulseMaterial(1.32);
+    const txPulseMat = createCurrentPulseMaterial(0.52);
 
     const makeCoilTagTex = (text, borderHex, textHex) => {
       const cv = document.createElement('canvas');
@@ -2420,15 +2510,24 @@ export class EmSceneEngine {
 
       const tag = makeMesh(
         new THREE.PlaneGeometry(0.29, 0.12),
-        new THREE.MeshBasicMaterial({ map: tagTex, transparent: true }),
+        new THREE.MeshBasicMaterial({
+          map: tagTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        }),
         { cast: false, recv: false }
       );
-      tag.position.set(0, 0.02, 0.382);
+      tag.position.set(0, 0.02, 0.388);
+      tag.renderOrder = 5;
       body.add(tag);
 
       const windingPulses = [];
       for (let i = 0; i < nWindPulses; i++) {
         const pm = makeMesh(txPulseGeo, txPulseMat, { cast: false });
+        pm.renderOrder = 6;
         body.add(pm);
         windingPulses.push(pm);
       }
@@ -2459,6 +2558,7 @@ export class EmSceneEngine {
         const pGroup = [];
         for (let k = 0; k < 2; k++) {
           const lp = makeMesh(txLeadPulseGeo, txPulseMat, { cast: false });
+          lp.renderOrder = 6;
           root.add(lp);
           pGroup.push(lp);
         }
@@ -3118,6 +3218,7 @@ export class EmSceneEngine {
     m.radialField.visible = isPractical && (isGen || s.magnetEnabled);
     m.fieldGroup.visible = p.showBField && !mask.B && (isGen || s.magnetEnabled) && showOverlays;
     m.lamCoreMesh.visible = s.softIronCore;
+    this.labels.setItemVisible('rotorCore', m.lamCoreMesh.visible);
     m.simpleCoil1.visible = !isPractical && s.simpleTurns !== 4;
     m.simpleCoil4.visible = !isPractical && s.simpleTurns === 4;
     m.multiCoilDrum.visible = isPractical;
@@ -3217,8 +3318,8 @@ export class EmSceneEngine {
       // Exact external current (A.C. slip alternates +/- every 180 deg; D.C. commutator exits + right brush consistently!)
       const iExt = s.genLoadConnected ? gs.I_ind : 0;
       const extActive = !mask.I && Math.abs(iExt) > 1e-4;
-      m.leadMatPos.emissiveIntensity = extActive ? 0.28 : 0.0;
-      m.leadMatNeg.emissiveIntensity = extActive ? 0.28 : 0.0;
+      m.leadMatPos.emissiveIntensity = extActive ? 0.16 : 0.0;
+      m.leadMatNeg.emissiveIntensity = extActive ? 0.16 : 0.0;
       const dirR = isDcGen ? (s.polesSwapped ? -1 : 1) : (iExt < 0 ? 1 : -1);
       const dirL = -dirR;
       const extSpd = THREE.MathUtils.clamp(0.32 + Math.abs(iExt) * 3.8, 0.25, 2.2);
@@ -3239,20 +3340,22 @@ export class EmSceneEngine {
         });
       }
 
-      // Badges (open dashed when open-circuit!) & directional armature current chevrons
+      // Badges (open dashed when open-circuit!) & directional armature current chevrons along full copper coil loop
       const iDir = s.genLoadConnected ? gs.iA_sign : 0;
       m.badgeA.visible = showOverlays && p.showVectors && !mask.I && !isPractical;
       m.badgeB.visible = showOverlays && p.showVectors && !mask.I && !isPractical;
       m.badgeA.material.map = iDir > 0 ? this.tex.odot : iDir < 0 ? this.tex.otimes : this.tex.open;
       m.badgeB.material.map = iDir > 0 ? this.tex.otimes : iDir < 0 ? this.tex.odot : this.tex.open;
-      const armFlow = animFlow ? this.flowTime * 0.8 * Math.sign(iDir) : 0;
+      const activeCurve = isPractical ? m.practicalCoilFlowCurve : m.simpleCoilFlowCurve;
+      const coilDir = Math.sign(iDir);
+      const beadScale = !isPractical && s.simpleTurns === 4 ? 1.28 : isPractical ? 0.96 : 1.0;
+      const coilFlow = animFlow ? this.flowTime * 0.28 * coilDir : 0;
       m.currentBeads.forEach((b, idx) => {
-        b.visible = showOverlays && !mask.I && iDir !== 0;
+        b.visible = showOverlays && !mask.I && iDir !== 0 && Boolean(activeCurve);
         if (!b.visible) return;
-        const side = idx < 4 ? -1 : 1;
-        const t = ((armFlow + idx / m.currentBeads.length) % 1 + 1) % 1;
-        const zPos = side < 0 ? -0.58 + t * 0.88 : 0.3 - t * 0.88;
-        orientPulseOnDirection(b, side * 0.45, 0, zPos, 0, 0, side < 0 ? Math.sign(iDir) : -Math.sign(iDir));
+        const u = ((coilFlow + idx / m.currentBeads.length) % 1 + 1) % 1;
+        orientPulseOnCurve(b, activeCurve, u, coilDir);
+        b.scale.setScalar(beadScale);
       });
 
       // Velocity arrows (emerald v) & Lenz opposing force arrows (violet F)
@@ -3337,8 +3440,8 @@ export class EmSceneEngine {
       m.leadLeft.material = leadsOpen ? m.leadMatOpen : (s.batteryReversed ? m.leadMatPos : m.leadMatNeg);
 
       const extActive = !leadsOpen && !mask.I && state.station !== 0;
-      m.leadMatPos.emissiveIntensity = extActive ? 0.28 : 0.0;
-      m.leadMatNeg.emissiveIntensity = extActive ? 0.28 : 0.0;
+      m.leadMatPos.emissiveIntensity = extActive ? 0.16 : 0.0;
+      m.leadMatNeg.emissiveIntensity = extActive ? 0.16 : 0.0;
       // Normal battery (false): termP (+, Right) -> extLeadR (pEndR->pStartR, dirR=-1) -> coil -> extLeadL (pStartL->pEndL, dirL=+1) -> termN (-, Left)
       const dirR = s.batteryReversed ? 1 : -1;
       const dirL = -dirR;
@@ -3379,14 +3482,16 @@ export class EmSceneEngine {
       m.badgeB.visible = showOverlays && p.showVectors && !mask.I && !isPractical && state.station !== 0;
       m.badgeA.material.map = iDir > 0 ? this.tex.odot : iDir < 0 ? this.tex.otimes : this.tex.open;
       m.badgeB.material.map = iDir > 0 ? this.tex.otimes : iDir < 0 ? this.tex.odot : this.tex.open;
-      const armFlow = animFlow ? this.flowTime * spd * Math.sign(iDir) : 0;
+      const activeCurve = isPractical ? m.practicalCoilFlowCurve : m.simpleCoilFlowCurve;
+      const coilDir = Math.sign(iDir);
+      const beadScale = !isPractical && s.simpleTurns === 4 ? 1.28 : isPractical ? 0.96 : 1.0;
+      const coilFlow = animFlow ? this.flowTime * Math.min(0.75, 0.14 + s.motorCurrent * 0.08) * coilDir : 0;
       m.currentBeads.forEach((b, idx) => {
-        b.visible = showOverlays && !mask.I && iDir !== 0;
+        b.visible = showOverlays && !mask.I && iDir !== 0 && Boolean(activeCurve);
         if (!b.visible) return;
-        const side = idx < 4 ? -1 : 1;
-        const t = ((armFlow + idx / m.currentBeads.length) % 1 + 1) % 1;
-        const zPos = side < 0 ? -0.58 + t * 0.88 : 0.3 - t * 0.88;
-        orientPulseOnDirection(b, side * 0.45, 0, zPos, 0, 0, side < 0 ? Math.sign(iDir) : -Math.sign(iDir));
+        const u = ((coilFlow + idx / m.currentBeads.length) % 1 + 1) % 1;
+        orientPulseOnCurve(b, activeCurve, u, coilDir);
+        b.scale.setScalar(beadScale);
       });
 
       const cosT = Math.cos(theta);
@@ -3690,6 +3795,9 @@ export class EmSceneEngine {
       currentChevronsActive: true,
       s5PrimaryVisTurns: Number((s5.pBuilt && s5.pBuilt.visTurns) || 0),
       s5SecondaryVisTurns: Number((s5.sBuilt && s5.sBuilt.visTurns) || 0),
+      lamCoreVisible: Boolean(this.machine && this.machine.lamCoreMesh && this.machine.lamCoreMesh.visible),
+      armaturePulsesVisible: Boolean(this.machine && this.machine.currentBeads && this.machine.currentBeads.some((b) => b.visible)),
+      currentPulseOpacity: Number(this.s1 && this.s1.straightBeads && this.s1.straightBeads[0] ? this.s1.straightBeads[0].material.opacity : 1),
     };
   }
 }

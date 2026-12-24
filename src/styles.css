@@ -1132,6 +1132,17 @@ input[type="range"] {
   appearance: none;
   cursor: pointer;
 }
+.curr-range:focus-visible {
+  outline: none;
+}
+.curr-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+.curr-range:focus-visible::-moz-range-thumb {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
 .curr-range::-webkit-slider-runnable-track {
   height: 6px;
   background: transparent;
@@ -1207,6 +1218,10 @@ input[type="range"] {
 .curr-zero-btn:hover {
   border-color: #cbd5e1;
   color: #f8fafc;
+}
+.curr-zero-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
 }
 .curr-slider-wrap[data-sign="zero"] .curr-zero-btn {
   border-color: #94a3b8;
@@ -1863,6 +1878,7 @@ input[type="range"] {
   .seg-btn,
   .ctrl-switch,
   .kf-btn,
+  .curr-zero-btn,
   .part-picker,
   .btn-primary,
   .btn-secondary,
@@ -1872,6 +1888,10 @@ input[type="range"] {
     padding: 0 9px;
   }
   input[type="range"] {
+    height: 36px;
+  }
+  .curr-track-box,
+  .curr-range {
     height: 36px;
   }
   .topbar-actions #btnLang {

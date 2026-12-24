@@ -72,6 +72,7 @@ export class Xray {
     this.seen = new Set();
     this.register(root);
     this.on = false;
+    this._lastOpacity = null;
   }
 
   register(root) {
@@ -102,10 +103,14 @@ export class Xray {
   }
 
   set(on, opacity = 0.14) {
-    this.on = Boolean(on);
+    const nextOn = Boolean(on);
+    if (nextOn === this.on && (!nextOn || this._lastOpacity === opacity)) return;
+    this.on = nextOn;
+    this._lastOpacity = opacity;
     for (const m of this.mats) {
       const orig = this.saved.get(m);
       if (!orig) continue;
+      const prevTrans = m.transparent;
       if (this.on) {
         m.transparent = true;
         m.opacity = opacity;
@@ -117,7 +122,7 @@ export class Xray {
         if (m.color && orig.colorHex !== null) m.color.setHex(orig.colorHex);
         if (m.emissive && orig.emissiveHex !== null) m.emissive.setHex(orig.emissiveHex);
       }
-      m.needsUpdate = true;
+      if (m.transparent !== prevTrans) m.needsUpdate = true;
     }
   }
 
@@ -242,6 +247,7 @@ export class Labels {
       el,
       line,
       anchor: new THREE.Vector3(...anchor),
+      hidden: false,
       focus: false,
       sx: 0,
       sy: 0,
@@ -251,6 +257,18 @@ export class Labels {
     };
     this.items.push(item);
     return item;
+  }
+
+  setItemVisible(id, visible) {
+    const hide = !visible;
+    for (const it of this.items) {
+      if (it.id !== id) continue;
+      it.hidden = hide;
+      if (hide) {
+        it.el.style.display = 'none';
+        it.line.style.display = 'none';
+      }
+    }
   }
 
   setEnabled(on) {
@@ -291,7 +309,7 @@ export class Labels {
           break;
         }
       }
-      if (!ancestorVisible) {
+      if (it.hidden || !ancestorVisible) {
         it.el.style.display = 'none';
         it.line.style.display = 'none';
         continue;

@@ -357,7 +357,8 @@ export function createStraightWireField() {
 
   const glowDisc = createRadialGlowDisc(3.04, 3.04, 'rgba(34,211,238,0.28)', 'rgba(34,211,238,0.11)');
   glowDisc.rotation.x = -Math.PI / 2;
-  glowDisc.position.y = 0.022;
+  glowDisc.position.y = 0.026;
+  glowDisc.renderOrder = 2;
   group.add(glowDisc);
 
   const ringSpecs = [
@@ -1381,7 +1382,7 @@ export function createTransformerFluxController() {
   ];
 
   loopSpecs.forEach((sp) => {
-    const fPts = makeRoundedRectPts(sp.hx, sp.hy, sp.r, 0.245);
+    const fPts = makeRoundedRectPts(sp.hx, sp.hy, sp.r, 0.276);
     const fGeo = buildStreamlineTube(fPts, fPts.map(() => sp.s), { rMin: 0.008, rMax: 0.015, radialSegs: 8, closed: true });
     const fMesh = new THREE.Mesh(fGeo, frontMat);
     fMesh.renderOrder = 6;
@@ -1395,7 +1396,7 @@ export function createTransformerFluxController() {
       }
     }
 
-    const bPts = makeRoundedRectPts(sp.hx, sp.hy, sp.r, -0.245);
+    const bPts = makeRoundedRectPts(sp.hx, sp.hy, sp.r, -0.276);
     const bGeo = buildStreamlineTube(bPts, bPts.map(() => sp.s * 0.7), { rMin: 0.007, rMax: 0.012, radialSegs: 8, closed: true });
     const bMesh = new THREE.Mesh(bGeo, backMat);
     bMesh.renderOrder = 2;
@@ -1465,21 +1466,24 @@ export function createCurrentPulseGeo(radius = 0.046, length = 0.14) {
     new THREE.Vector2(radius * 0.48, half * 0.56),
     new THREE.Vector2(0.001, half),
   ];
-  return new THREE.LatheGeometry(pts, 10);
+  return new THREE.LatheGeometry(pts, 14);
 }
 
 /**
- * Glowing V2 amber-gold (#f59e0b) material for conventional current chevrons.
- * Distinct from electric cyan B-field (#22d3ee) and violet force (#a855f7).
+ * Soft semi-transparent champagne-gold material for conventional current chevrons.
+ * Reveals underlying PBR brushed/enamel copper highlights while keeping flow unmistakable.
  */
-export function createCurrentPulseMaterial(emissiveIntensity = 1.25) {
+export function createCurrentPulseMaterial(emissiveIntensity = 0.52) {
   return new THREE.MeshStandardMaterial({
-    color: 0xfde047,
-    emissive: 0xf59e0b,
-    emissiveIntensity,
-    roughness: 0.22,
-    metalness: 0.1,
-    toneMapped: false,
+    color: 0xfffbeb,
+    emissive: 0xfde68a,
+    emissiveIntensity: Math.min(0.62, emissiveIntensity),
+    roughness: 0.18,
+    metalness: 0.04,
+    transparent: true,
+    opacity: 0.70,
+    depthWrite: false,
+    toneMapped: true,
   });
 }
 

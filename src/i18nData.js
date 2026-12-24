@@ -456,28 +456,28 @@ export const TOUR_CHAPTERS = [
     station: 3,
     zh: { title: '3. 簡易直流摩打與 90° 死點', subtitle: '分瓣換向器每半圈反轉線圈電流，保持同一方向力矩。', narration: '如果誤裝雙滑環，過咗九十度力矩就會倒轉，線圈只會喺原地震盪。' },
     en: { title: '3. Simple DC Motor & Split-Ring', subtitle: 'The split-ring commutator reverses coil current every half-turn for continuous rotation.', narration: 'With slip rings instead, torque reverses past 90 degrees and the coil only oscillates.' },
-    apply: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; },
+    apply: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; },
   },
   {
     id: 'ch4',
     station: 3,
     zh: { title: '4. 爆炸拆解實務工業摩打', subtitle: '弧形磁極＋疊層矽鋼鐵芯＋多槽繞組＋12 片換向器，消滅死點並壓平力矩紋波。', narration: '拖動爆炸滑桿睇真內部：弧形磁極提供徑向磁場，多組線圈令轉動又順又大力。' },
     en: { title: '4. Exploding the Real Industrial Motor', subtitle: 'Curved pole shoes, laminated silicon-steel core, and 6-coil windings eliminate dead spots.', narration: 'Explode the frame to inspect curved poles, laminated teeth, and the 12-segment commutator.' },
-    apply: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 1.0; s.pres.showLabels = true; },
+    apply: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.sci.softIronCore = true; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 1.0; s.pres.showLabels = true; },
   },
   {
     id: 'ch5',
     station: 4,
     zh: { title: '5. 同體反轉：A.C. 發電機與 90° 相位差', subtitle: '水平位置 Φ=0 但切割磁力線最快，感生電動勢 |ε| 達到頂峰！', narration: '記住呢條必考陷阱：磁通量最大嗰刻，變化率反而係零，電動勢亦係零。' },
     en: { title: '5. AC Generator & 90° Quadrature', subtitle: 'At horizontal plane Φ = 0, flux cuts fastest so |ε| peaks; at vertical Φ peaks and ε = 0.', narration: 'Watch the dual scope: maximum flux corresponds to zero rate of change and zero e.m.f.' },
-    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.explode = 0; },
+    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.explode = 0; },
   },
   {
     id: 'ch6',
     station: 4,
     zh: { title: '6. D.C. 發電機與楞次定律負載阻力', subtitle: '換回分瓣換向器作機械整流；接通燈泡後，阻力矩隨輸出功率上升。', narration: '開關燈泡瞬間，紫色楞次阻力箭頭即刻出現，證明電能一定源自機械做功。' },
     en: { title: '6. DC Generator & Lenz Braking', subtitle: 'Split-ring commutator rectifies output to DC; loading the bulb creates opposing torque.', narration: 'Switch the bulb on to see the violet Lenz drag arrows obey conservation of energy.' },
-    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.genRingType = 'commutator'; s.sci.genLoadConnected = true; s.pres.showVectors = true; },
+    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.genRingType = 'commutator'; s.sci.genLoadConnected = true; s.pres.showVectors = true; },
   },
   {
     id: 'ch7',
@@ -582,7 +582,7 @@ export const QUIZ_QUESTIONS = [
       exp: '[1M] Coil current fails to reverse every half-turn so torque flips past 90°. [1A] Under damping, oscillates and stalls vertically.',
     },
     ans: 2,
-    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'slip'; s.sci.thetaRad = (125 * Math.PI) / 180; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.motorRingType = 'slip'; s.sci.thetaRad = (125 * Math.PI) / 180; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
   },
   {
     id: 'q6',
@@ -619,7 +619,7 @@ export const QUIZ_QUESTIONS = [
       exp: '[1M] Radial magnetic field keeps perpendicular force arm over a wider angle. [1A] Stronger, smoother torque.',
     },
     ans: 1,
-    demo: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.sci.softIronCore = true; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
   },
   {
     id: 'q8',
@@ -637,7 +637,7 @@ export const QUIZ_QUESTIONS = [
       exp: '[1M] Torque is zero and brushes cross the mica/air insulating gap. [1A] Inertia carries it past 90°.',
     },
     ans: 1,
-    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.motorRingType = 'commutator'; s.sci.thetaRad = Math.PI / 2; s.pres.paused = true; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
+    demo: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.motorRingType = 'commutator'; s.sci.thetaRad = Math.PI / 2; s.pres.paused = true; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
   },
   {
     id: 'q9',
@@ -655,7 +655,7 @@ export const QUIZ_QUESTIONS = [
       exp: '[1M] Faraday law ε = −N ΔΦ/Δt. [1A] Φ = 0 yet cutting rate is steepest so |ε| peaks.',
     },
     ans: 2,
-    demo: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.paused = true; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
+    demo: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.paused = true; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
   },
   {
     id: 'q10',
@@ -710,7 +710,7 @@ export const QUIZ_QUESTIONS = [
       exp: '[1M] Sinusoidal V_rms = V₀ / √2. [1A] 10.0 / √2 = 7.07 V.',
     },
     ans: 1,
-    demo: (s) => { s.station = 4; s.sci.genRingType = 'slip'; s.sci.machineBuild = 'simple'; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
+    demo: (s) => { s.station = 4; s.sci.genRingType = 'slip'; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
   },
   {
     id: 'q13',

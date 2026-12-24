@@ -1003,7 +1003,7 @@ function renderStationControls() {
         s.machineBuild,
         (v) => {
           s.machineBuild = v;
-          if (v === 'practical') s.softIronCore = true;
+          s.softIronCore = v === 'practical';
           renderStationControls();
           renderStudyDrawer();
           updateTelemetry();
@@ -2406,7 +2406,7 @@ window.__sim = {
   setLang: (lang) => { state.prefs.lang = lang === 'en' ? 'en' : 'zh'; saveLang(state.prefs.lang); updateStaticCopy(); },
   setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); syncS0OverlayVisibility(); renderStationControls(); snapCamForStation(state.station); },
   setViewMode: (vm) => { if (['exterior', 'cutaway', 'xray'].includes(vm)) { state.pres.viewMode = vm; syncS0OverlayVisibility(); renderStationControls(); } },
-  setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; if (b === 'practical') state.sci.softIronCore = true; renderStationControls(); renderStudyDrawer(); updateTelemetry(); } },
+  setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; state.sci.softIronCore = b === 'practical'; renderStationControls(); renderStudyDrawer(); updateTelemetry(); } },
   setSimpleTurns: (n) => { state.sci.simpleTurns = Number(n) === 4 ? 4 : 1; renderStationControls(); updateTelemetry(); },
   setHandMode: (m) => { if (['none', 'left', 'right', 'both'].includes(m)) { state.pres.handMode = m; state.pres.showHand = m !== 'none'; renderStationControls(); updateTransportUI(); } },
   setShowEye: (v) => { state.pres.showEye = Boolean(v); renderStationControls(); },

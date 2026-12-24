@@ -211,7 +211,10 @@ export function applyAllowlistedDeepLinks(state, search = window.location.search
   }
   if (q.has('build')) {
     const b = q.get('build');
-    if (VALID_BUILD.has(b)) state.sci.machineBuild = b;
+    if (VALID_BUILD.has(b)) {
+      state.sci.machineBuild = b;
+      state.sci.softIronCore = b === 'practical';
+    }
   }
   if (q.has('turns')) {
     const tv = Number(q.get('turns'));
