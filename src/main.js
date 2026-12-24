@@ -467,16 +467,12 @@ function mkSegGroup(label, options, currentVal, onSelect, accentClass = 'active'
   return wrap;
 }
 
-function mkSlider(label, { min, max, step, value, format }, onInput) {
+function mkSlider(label, { min, max, step, value, format, current }, onInput) {
   const wrap = document.createElement('div');
   const head = document.createElement('div');
   head.className = 'ctrl-label';
   const nameSpan = document.createElement('span');
   nameSpan.textContent = label;
-  const valSpan = document.createElement('span');
-  valSpan.className = 'ctrl-val';
-  valSpan.textContent = format(value);
-  head.append(nameSpan, valSpan);
 
   const input = document.createElement('input');
   input.type = 'range';
@@ -485,13 +481,120 @@ function mkSlider(label, { min, max, step, value, format }, onInput) {
   input.step = String(step);
   input.value = String(value);
   input.setAttribute('aria-label', label);
+
+  if (!current) {
+    const valSpan = document.createElement('span');
+    valSpan.className = 'ctrl-val';
+    valSpan.textContent = format(value);
+    head.append(nameSpan, valSpan);
+    input.addEventListener('input', () => {
+      const v = Number(input.value);
+      valSpan.textContent = format(v);
+      onInput(v);
+    });
+    wrap.append(head, input);
+    return wrap;
+  }
+
+  wrap.className = 'curr-slider-wrap';
+  const valGroup = document.createElement('span');
+  valGroup.className = 'curr-val-group';
+  const badge = document.createElement('span');
+  badge.className = 'curr-badge';
+  const valSpan = document.createElement('span');
+  valSpan.className = 'ctrl-val curr-val';
+  valGroup.append(badge, valSpan);
+  head.append(nameSpan, valGroup);
+
+  const trackBox = document.createElement('div');
+  trackBox.className = 'curr-track-box';
+  const track = document.createElement('div');
+  track.className = 'curr-track';
+  const fill = document.createElement('div');
+  fill.className = 'curr-fill';
+  track.appendChild(fill);
+  trackBox.appendChild(track);
+  if (current.bipolar) {
+    const tick = document.createElement('div');
+    tick.className = 'curr-zero-tick';
+    trackBox.appendChild(tick);
+  }
+  input.className = 'curr-range';
+  trackBox.appendChild(input);
+
+  const badges = current.badgeLabels || {};
+  const span = Math.max(1e-9, max - min);
+  const zeroPct = current.bipolar ? ((0 - min) / span) * 100 : 0;
+
+  const paintCurrentState = (v) => {
+    const sign = current.signOverride
+      ? current.signOverride(v)
+      : Math.abs(v) <= 0.05
+        ? 'zero'
+        : v > 0
+          ? 'pos'
+          : 'neg';
+    wrap.dataset.sign = sign;
+    const rawTxt = format(v);
+    const displayTxt =
+      current.bipolar && sign === 'pos' && !rawTxt.startsWith('+')
+        ? `+${rawTxt}`
+        : Math.abs(v) <= 1e-6
+          ? rawTxt.replace(/^-/, '')
+          : rawTxt;
+    valSpan.textContent = displayTxt;
+    const lbl = badges[sign] || (sign === 'pos' ? '+ FWD' : sign === 'neg' ? '− REV' : '0 OFF');
+    badge.textContent = lbl;
+
+    const pct = Math.max(0, Math.min(100, ((v - min) / span) * 100));
+    if (sign === 'zero') {
+      fill.style.left = `${zeroPct}%`;
+      fill.style.width = '0%';
+    } else if (current.bipolar) {
+      if (pct >= zeroPct) {
+        fill.style.left = `${zeroPct}%`;
+        fill.style.width = `${pct - zeroPct}%`;
+      } else {
+        fill.style.left = `${pct}%`;
+        fill.style.width = `${zeroPct - pct}%`;
+      }
+    } else {
+      fill.style.left = '0%';
+      fill.style.width = `${pct}%`;
+    }
+  };
+
+  paintCurrentState(value);
   input.addEventListener('input', () => {
     const v = Number(input.value);
-    valSpan.textContent = format(v);
+    paintCurrentState(v);
     onInput(v);
   });
 
-  wrap.append(head, input);
+  wrap.append(head, trackBox);
+
+  if (current.bipolar) {
+    const scale = document.createElement('div');
+    scale.className = 'curr-scale';
+    const negLbl = document.createElement('span');
+    negLbl.className = 'curr-scale-neg';
+    negLbl.textContent = `${min} A`;
+    const zeroBtn = document.createElement('button');
+    zeroBtn.type = 'button';
+    zeroBtn.className = 'curr-zero-btn';
+    zeroBtn.textContent = current.zeroBtnLabel || '0 (OFF)';
+    zeroBtn.addEventListener('click', () => {
+      input.value = '0';
+      paintCurrentState(0);
+      onInput(0);
+    });
+    const posLbl = document.createElement('span');
+    posLbl.className = 'curr-scale-pos';
+    posLbl.textContent = `+${max} A`;
+    scale.append(negLbl, zeroBtn, posLbl);
+    wrap.appendChild(scale);
+  }
+
   return wrap;
 }
 
@@ -616,7 +719,20 @@ function renderStationControls() {
     grp.appendChild(
       mkSlider(
         zh ? '電流 I (負值反方向)' : 'Current I (negative flips)',
-        { min: -8, max: 8, step: 0.2, value: s.s1Current, format: (v) => `${formatSigFigs(v, 3)} A` },
+        {
+          min: -8,
+          max: 8,
+          step: 0.2,
+          value: s.s1Current,
+          format: (v) => `${formatSigFigs(v, 3)} A`,
+          current: {
+            bipolar: true,
+            badgeLabels: zh
+              ? { pos: '+ 正向', neg: '− 反向', zero: '0 斷電' }
+              : { pos: '+ FWD', neg: '− REV', zero: '0 OFF' },
+            zeroBtnLabel: zh ? '0 (斷電)' : '0 (OFF)',
+          },
+        },
         (v) => { s.s1Current = v; updateTelemetry(); }
       )
     );
@@ -750,14 +866,39 @@ function renderStationControls() {
       grp.appendChild(
         mkSlider(
           zh ? '導線 1 電流 I₁' : 'Wire 1 Current I₁',
-          { min: 0, max: 8, step: 0.2, value: s.s2Current, format: (v) => `${formatSigFigs(v, 3)} A` },
+          {
+            min: 0,
+            max: 8,
+            step: 0.2,
+            value: s.s2Current,
+            format: (v) => `${formatSigFigs(v, 3)} A`,
+            current: {
+              bipolar: false,
+              badgeLabels: zh
+                ? { pos: '+ 通電', zero: '0 無電流' }
+                : { pos: '+ ON', zero: '0 OFF' },
+            },
+          },
           (v) => { s.s2Current = v; updateTelemetry(); }
         )
       );
       grp.appendChild(
         mkSlider(
           zh ? '導線 2 電流 I₂' : 'Wire 2 Current I₂',
-          { min: 0, max: 8, step: 0.2, value: s.s2Current2, format: (v) => `${formatSigFigs(v, 3)} A` },
+          {
+            min: 0,
+            max: 8,
+            step: 0.2,
+            value: s.s2Current2,
+            format: (v) => `${formatSigFigs(v, 3)} A`,
+            current: {
+              bipolar: false,
+              signOverride: (v) => (Math.abs(v) <= 0.05 ? 'zero' : s.s2SameDir ? 'pos' : 'neg'),
+              badgeLabels: zh
+                ? { pos: '+ 同向', neg: '− 反向', zero: '0 無電流' }
+                : { pos: '+ SAME', neg: '− OPP', zero: '0 OFF' },
+            },
+          },
           (v) => { s.s2Current2 = v; updateTelemetry(); }
         )
       );
@@ -765,7 +906,20 @@ function renderStationControls() {
       grp.appendChild(
         mkSlider(
           zh ? '電流 I' : 'Current I',
-          { min: -8, max: 8, step: 0.2, value: s.s2Current, format: (v) => `${formatSigFigs(v, 3)} A` },
+          {
+            min: -8,
+            max: 8,
+            step: 0.2,
+            value: s.s2Current,
+            format: (v) => `${formatSigFigs(v, 3)} A`,
+            current: {
+              bipolar: true,
+              badgeLabels: zh
+                ? { pos: '+ 正向', neg: '− 反向', zero: '0 斷電' }
+                : { pos: '+ FWD', neg: '− REV', zero: '0 OFF' },
+              zeroBtnLabel: zh ? '0 (斷電)' : '0 (OFF)',
+            },
+          },
           (v) => { s.s2Current = v; updateTelemetry(); }
         )
       );
@@ -995,7 +1149,20 @@ function renderStationControls() {
       grp.appendChild(
         mkSlider(
           zh ? '電流 I' : 'Current I',
-          { min: 0.2, max: 6, step: 0.2, value: s.motorCurrent, format: (v) => `${formatSigFigs(v, 3)} A` },
+          {
+            min: 0.2,
+            max: 6,
+            step: 0.2,
+            value: s.motorCurrent,
+            format: (v) => `${formatSigFigs(v, 3)} A`,
+            current: {
+              bipolar: false,
+              signOverride: () => (!s.circuitClosed ? 'zero' : s.batteryReversed ? 'neg' : 'pos'),
+              badgeLabels: zh
+                ? { pos: '+ 正接', neg: '⇄ 反接', zero: '開關斷開' }
+                : { pos: '+ NORM', neg: '⇄ REV', zero: 'OPEN' },
+            },
+          },
           (v) => { s.motorCurrent = v; updateTelemetry(); }
         )
       );

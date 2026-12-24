@@ -585,10 +585,31 @@ export function renderCrossSection2D(canvas, state) {
         ctx.stroke();
       }
     }
-    ctx.fillStyle = C.gold;
-    ctx.fillRect(cx - bw / 2 - 5, cy - bh * 0.28, limb + 10, bh * 0.56);
-    ctx.fillStyle = '#d97706';
-    ctx.fillRect(cx + bw / 2 - limb - 5, cy - bh * 0.22, limb + 10, bh * 0.44);
+    const pFrac = Math.max(0.24, Math.min(0.84, 0.24 + (((Number(s.txNp) || 1000) - 100) / 1900) * 0.60));
+    const sFrac = Math.max(0.24, Math.min(0.84, 0.24 + (((Number(s.txNs) || 50) - 20) / 1980) * 0.60));
+    const drawCoil2D = (x, coilH, turnsVal, maxT, fillCol, tagText, tagX, align) => {
+      const yTop = cy - coilH / 2;
+      ctx.fillStyle = fillCol;
+      ctx.fillRect(x, yTop, limb + 10, coilH);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+      ctx.lineWidth = 1.2;
+      const nLines = Math.max(3, Math.min(14, Math.round(3 + (turnsVal / maxT) * 11)));
+      for (let i = 1; i < nLines; i++) {
+        const ly = yTop + (coilH * i) / nLines;
+        ctx.beginPath();
+        ctx.moveTo(x, ly);
+        ctx.lineTo(x + limb + 10, ly);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.strokeRect(x, yTop, limb + 10, coilH);
+      ctx.fillStyle = align === 'right' ? '#fde68a' : '#cffafe';
+      ctx.font = 'bold 10px system-ui';
+      ctx.textAlign = align;
+      ctx.fillText(tagText, tagX, cy + 3);
+    };
+    drawCoil2D(cx - bw / 2 - 5, bh * pFrac, Number(s.txNp) || 1000, 2000, C.gold, 'Nₚ', cx - bw / 2 - 10, 'right');
+    drawCoil2D(cx + bw / 2 - limb - 5, bh * sFrac, Number(s.txNs) || 50, 2000, '#0ea5e9', 'Nₛ', cx + bw / 2 + 10, 'left');
     ctx.fillStyle = C.muted;
     ctx.font = '10px system-ui';
     ctx.textAlign = 'center';

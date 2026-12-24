@@ -2369,52 +2369,62 @@ export class EmSceneEngine {
     }
     coreGrp.add(eddyRings);
 
-    // Build real superellipse wound coils on insulated bobbins + Kapton band + terminal binding posts + AC current pulses
+    // Build real superellipse wound coils on insulated bobbins + Kapton band + Nₚ/Nₛ silkscreen + terminal binding posts + AC current pulses
     const txPulseGeo = createCurrentPulseGeo(0.036, 0.11);
     const txLeadPulseGeo = createCurrentPulseGeo(0.030, 0.095);
     const txPulseMat = createCurrentPulseMaterial(1.32);
 
-    const buildRealCoil = (cx, turns, wireR, partId, explodeX, nWindPulses) => {
+    const makeCoilTagTex = (text, borderHex, textHex) => {
+      const cv = document.createElement('canvas');
+      cv.width = 160;
+      cv.height = 68;
+      const c = cv.getContext('2d');
+      c.fillStyle = 'rgba(9, 13, 22, 0.92)';
+      c.strokeStyle = borderHex;
+      c.lineWidth = 4;
+      c.fillRect(4, 4, 152, 60);
+      c.strokeRect(4, 4, 152, 60);
+      c.fillStyle = textHex;
+      c.font = 'bold 40px "Noto Sans HK", system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(text, 80, 36);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+    const tagPrimaryTex = makeCoilTagTex('Nₚ', '#f59e0b', '#fde68a');
+    const tagSecondaryTex = makeCoilTagTex('Nₛ', '#22d3ee', '#cffafe');
+
+    const buildRealCoil = (cx, partId, explodeX, nWindPulses, tagTex) => {
       const root = new THREE.Group();
       root.name = partId;
       root.userData = { partId, stage: 0, explode: [explodeX, 0, 0] };
 
       const body = new THREE.Group();
       body.position.set(cx, 0, 0);
-      for (const fy of [-0.40, 0.40]) {
-        const fl = makeMesh(new RoundedBoxGeometry(0.68, 0.042, 0.76, 2, 0.012), darkInsulMat);
-        fl.position.y = fy;
-        body.add(fl);
-      }
+      const flangeGeo = new RoundedBoxGeometry(0.68, 0.042, 0.76, 2, 0.012);
+      const flBot = makeMesh(flangeGeo, darkInsulMat);
+      const flTop = makeMesh(flangeGeo, darkInsulMat);
+      body.add(flBot, flTop);
+
       const coreWrap = makeMesh(new RoundedBoxGeometry(0.56, 0.75, 0.64, 3, 0.04), fineWindingMat);
       body.add(coreWrap);
 
-      const pts = [];
-      const loopSegs = 28;
-      const hx = 0.295;
-      const hz = 0.335;
-      const ySpan = 0.70;
-      const total = turns * loopSegs;
-      for (let i = 0; i <= total; i++) {
-        const u = i / total;
-        const a = u * turns * Math.PI * 2;
-        const ca = Math.cos(a);
-        const sa = Math.sin(a);
-        const ex = Math.sign(ca) * Math.pow(Math.abs(ca), 0.48) * hx;
-        const ez = Math.sign(sa) * Math.pow(Math.abs(sa), 0.48) * hz;
-        const ey = (u - 0.5) * ySpan;
-        pts.push(new THREE.Vector3(ex, ey, ez));
-      }
-      const coilCurve = new THREE.CatmullRomCurve3(pts);
-      const coilTube = makeMesh(
-        new THREE.TubeGeometry(coilCurve, total, wireR, 8, false),
-        drawnCopperMat
-      );
+      const coilTube = makeMesh(new THREE.BufferGeometry(), drawnCopperMat);
       body.add(coilTube);
 
       const band = makeMesh(new RoundedBoxGeometry(0.66, 0.14, 0.75, 2, 0.03), kaptonMat, { cast: false });
       band.position.y = 0.02;
       body.add(band);
+
+      const tag = makeMesh(
+        new THREE.PlaneGeometry(0.29, 0.12),
+        new THREE.MeshBasicMaterial({ map: tagTex, transparent: true }),
+        { cast: false, recv: false }
+      );
+      tag.position.set(0, 0.02, 0.382);
+      body.add(tag);
 
       const windingPulses = [];
       for (let i = 0; i < nWindPulses; i++) {
@@ -2427,8 +2437,11 @@ export class EmSceneEngine {
       // Front terminal binding posts attached cleanly to coil bobbin assembly (explode together!)
       const side = cx < 0 ? -1 : 1;
       const leadCurves = [];
+      const leadMeshes = [];
       const leadPulses = [];
-      for (const ox of [-0.14, 0.14]) {
+      const offsets = [-0.14, 0.14];
+      for (let li = 0; li < offsets.length; li++) {
+        const ox = offsets[li];
         const post = makeMesh(new THREE.CylinderGeometry(0.036, 0.036, 0.10, 16), brassMat, { cast: false });
         post.position.set(cx + ox, -0.78, 0.36);
         const cap = makeMesh(
@@ -2439,15 +2452,10 @@ export class EmSceneEngine {
           { cast: false }
         );
         cap.position.set(cx + ox, -0.72, 0.36);
-        const leadPts = [
-          new THREE.Vector3(cx + ox * 1.35, ox < 0 ? -0.34 : 0.28, 0.33),
-          new THREE.Vector3(cx + ox + side * 0.04, -0.52, 0.41),
-          new THREE.Vector3(cx + ox, -0.72, 0.36),
-        ];
-        const lCurve = new THREE.CatmullRomCurve3(leadPts);
-        leadCurves.push(lCurve);
-        const lead = makeMesh(new THREE.TubeGeometry(lCurve, 16, 0.014, 8, false), drawnCopperMat, { cast: false });
+        const lead = makeMesh(new THREE.BufferGeometry(), drawnCopperMat, { cast: false });
         root.add(post, cap, lead);
+        leadMeshes.push(lead);
+        leadCurves.push(null);
         const pGroup = [];
         for (let k = 0; k < 2; k++) {
           const lp = makeMesh(txLeadPulseGeo, txPulseMat, { cast: false });
@@ -2457,11 +2465,72 @@ export class EmSceneEngine {
         leadPulses.push(pGroup);
       }
 
-      return { root, body, coilCurve, windingPulses, leadCurves, leadPulses };
+      const built = {
+        root,
+        body,
+        coilCurve: null,
+        windingPulses,
+        leadCurves,
+        leadPulses,
+        visTurns: 0,
+        _key: '',
+        rebuildTurns(visTurns, halfH) {
+          const tCount = Math.max(3, Math.min(22, Math.round(visTurns)));
+          const hh = THREE.MathUtils.clamp(halfH, 0.18, 0.435);
+          const key = `${tCount}|${hh.toFixed(3)}`;
+          if (this._key === key) return;
+          this._key = key;
+          this.visTurns = tCount;
+
+          const ySpan = Math.max(0.22, (hh - 0.04) * 2);
+          const hx = 0.295;
+          const hz = 0.335;
+          const loopSegs = 24;
+          const total = tCount * loopSegs;
+          const pts = [];
+          for (let i = 0; i <= total; i++) {
+            const u = i / total;
+            const a = u * tCount * Math.PI * 2;
+            const ca = Math.cos(a);
+            const sa = Math.sin(a);
+            const ex = Math.sign(ca) * Math.pow(Math.abs(ca), 0.48) * hx;
+            const ez = Math.sign(sa) * Math.pow(Math.abs(sa), 0.48) * hz;
+            const ey = (u - 0.5) * ySpan;
+            pts.push(new THREE.Vector3(ex, ey, ez));
+          }
+          const wireR = THREE.MathUtils.clamp((ySpan / tCount) * 0.42, 0.015, 0.032);
+          const newCurve = new THREE.CatmullRomCurve3(pts);
+          coilTube.geometry.dispose();
+          coilTube.geometry = new THREE.TubeGeometry(newCurve, total, wireR, 8, false);
+          this.coilCurve = newCurve;
+
+          flBot.position.y = -hh;
+          flTop.position.y = hh;
+          coreWrap.scale.y = Math.max(0.25, (hh * 2 - 0.04) / 0.75);
+          band.scale.y = THREE.MathUtils.clamp(hh / 0.38, 0.55, 1.05);
+
+          for (let li = 0; li < offsets.length; li++) {
+            const ox = offsets[li];
+            const anchorY = ox < 0 ? -hh + 0.05 : hh - 0.06;
+            const leadPts = [
+              new THREE.Vector3(cx + ox * 1.35, anchorY, 0.33),
+              new THREE.Vector3(cx + ox + side * 0.04, (anchorY - 0.72) * 0.5, 0.41),
+              new THREE.Vector3(cx + ox, -0.72, 0.36),
+            ];
+            const lCurve = new THREE.CatmullRomCurve3(leadPts);
+            leadMeshes[li].geometry.dispose();
+            leadMeshes[li].geometry = new THREE.TubeGeometry(lCurve, 16, 0.014, 8, false);
+            this.leadCurves[li] = lCurve;
+          }
+        },
+      };
+      return built;
     };
 
-    const pBuilt = buildRealCoil(-0.82, 16, 0.022, 'txPrimary', -0.95, 10);
-    const sBuilt = buildRealCoil(0.82, 9, 0.030, 'txSecondary', 0.95, 8);
+    const pBuilt = buildRealCoil(-0.82, 'txPrimary', -0.95, 10, tagPrimaryTex);
+    const sBuilt = buildRealCoil(0.82, 'txSecondary', 0.95, 8, tagSecondaryTex);
+    pBuilt.rebuildTurns(12, 0.30);
+    sBuilt.rebuildTurns(4, 0.20);
 
     const txAssembly = new THREE.Group();
     txAssembly.add(coreGrp, pBuilt.root, sBuilt.root);
@@ -3118,8 +3187,14 @@ export class EmSceneEngine {
     // Compute exact SSOT physics state
     if (isGen) {
       m.inertiaGroup.visible = false;
-      m.leadLeft.material = s.genLoadConnected ? m.leadMatPos : m.leadMatOpen;
-      m.leadRight.material = s.genLoadConnected ? m.leadMatNeg : m.leadMatOpen;
+      const isDcGen = s.genRingType === 'commutator';
+      if (isDcGen) {
+        m.leadRight.material = s.genLoadConnected ? (s.polesSwapped ? m.leadMatNeg : m.leadMatPos) : m.leadMatOpen;
+        m.leadLeft.material = s.genLoadConnected ? (s.polesSwapped ? m.leadMatPos : m.leadMatNeg) : m.leadMatOpen;
+      } else {
+        m.leadLeft.material = s.genLoadConnected ? m.leadMatPos : m.leadMatOpen;
+        m.leadRight.material = s.genLoadConnected ? m.leadMatNeg : m.leadMatOpen;
+      }
       const gs = computeGeneratorState({
         thetaRad: theta,
         omegaRadS: s.genOmega,
@@ -3139,12 +3214,12 @@ export class EmSceneEngine {
       if (m.bulbGlowMat) m.bulbGlowMat.opacity = s.genLoadConnected ? Math.min(0.55, 0.08 + pNorm * 0.24) : 0;
       if (m.bulbGlassMat) m.bulbGlassMat.emissiveIntensity = s.genLoadConnected ? Math.min(0.45, 0.05 + pNorm * 0.20) : 0;
 
-      // Exact external current (A.C. slip alternates +/- every 180 deg; D.C. commutator is unidirectional >= 0!)
+      // Exact external current (A.C. slip alternates +/- every 180 deg; D.C. commutator exits + right brush consistently!)
       const iExt = s.genLoadConnected ? gs.I_ind : 0;
       const extActive = !mask.I && Math.abs(iExt) > 1e-4;
       m.leadMatPos.emissiveIntensity = extActive ? 0.28 : 0.0;
       m.leadMatNeg.emissiveIntensity = extActive ? 0.28 : 0.0;
-      const dirR = iExt < 0 ? 1 : -1;
+      const dirR = isDcGen ? (s.polesSwapped ? -1 : 1) : (iExt < 0 ? 1 : -1);
       const dirL = -dirR;
       const extSpd = THREE.MathUtils.clamp(0.32 + Math.abs(iExt) * 3.8, 0.25, 2.2);
       const extFlowR = animFlow ? this.flowTime * extSpd * dirR : 0;
@@ -3425,10 +3500,15 @@ export class EmSceneEngine {
     if (animFlow) {
       o.eddyRings.rotation.y = this.pulseTime * (s.s5Laminated ? 0.4 : 2.2);
     }
-    // Scale secondary winding body height without stretching front terminal binding posts
-    const yScale = THREE.MathUtils.clamp(0.55 + (tx.Ns / Math.max(100, tx.Np)) * 0.55, 0.55, 1.15);
-    if (o.sCoilBody) o.sCoilBody.scale.y = yScale;
-    else o.sCoil.scale.y = yScale;
+    // Independently update Primary (Nₚ, left) and Secondary (Nₛ, right) turns, wire gauge & bobbin height
+    const pNorm = THREE.MathUtils.clamp((tx.Np - 100) / 1900, 0, 1);
+    const sNorm = THREE.MathUtils.clamp((tx.Ns - 20) / 1980, 0, 1);
+    const pVisTurns = Math.round(3 + pNorm * 19);
+    const sVisTurns = Math.round(3 + sNorm * 19);
+    const pHalfH = 0.18 + pNorm * 0.255;
+    const sHalfH = 0.18 + sNorm * 0.255;
+    if (o.pBuilt) o.pBuilt.rebuildTurns(pVisTurns, pHalfH);
+    if (o.sBuilt) o.sBuilt.rebuildTurns(sVisTurns, sHalfH);
 
     // Alternating main magnetic flux Φ(t) linking primary & secondary (hidden during explode >= 0.22)
     const acPhase = animFlow ? this.flowTime * 2.1 : 0.7;
@@ -3608,6 +3688,8 @@ export class EmSceneEngine {
       directLeadsVisible: Boolean(this.machine && this.machine.directLeadsGroup && this.machine.directLeadsGroup.visible),
       s4BulbHolderReady: Boolean(this.machine && this.machine.bulbAssembly),
       currentChevronsActive: true,
+      s5PrimaryVisTurns: Number((s5.pBuilt && s5.pBuilt.visTurns) || 0),
+      s5SecondaryVisTurns: Number((s5.sBuilt && s5.sBuilt.visTurns) || 0),
     };
   }
 }
