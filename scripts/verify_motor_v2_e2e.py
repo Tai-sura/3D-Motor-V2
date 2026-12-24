@@ -500,7 +500,23 @@ def verify_all_controls(browser, errors, report):
     page.wait_for_function("() => window.__sim.getSceneMetrics().s2ThetaProtractorVisible === true", timeout=10000)
     m_s2w = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m_s2w["s2ThetaProtractorVisible"] is True, f"S2 wire protractor not visible at 45 deg: {m_s2w}"
+    assert m_s2w["s2WireBadgeVisible"] is True, f"S2 wire front ⊙/⊗ badge not visible: {m_s2w}"
     assert m_s2w["eyeVisible"] is False, "Eye rig must never be visible on S2"
+
+    page.evaluate("() => { window.__sim.setS2Angle(90); window.__sim.setS2Current(4); window.__sim.setS2FieldB(-0.5); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2FieldBSign === -1", timeout=10000)
+    snap_neg = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    assert snap_neg["directionSign"] == -1, f"Expected directionSign=-1 for B=-0.5, I=+4: {snap_neg}"
+    assert page.evaluate("() => window.__sim.getSceneMetrics().s2WireBadgeVisible") is True
+    fa_s2neg = page.evaluate("() => window.__sim.auditForceArrows()")
+    assert len(fa_s2neg["overlaps"]) == 0, f"S2 wire force overlaps at B=-0.5: {fa_s2neg}"
+
+    page.evaluate("() => window.__sim.setS2FieldB(0)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2FieldBSign === 0", timeout=10000)
+    assert page.evaluate("() => window.__sim.getPhysicsSnapshot().F") == 0, "Expected F=0 at B=0"
+    page.evaluate("() => window.__sim.setS2FieldB(0.25)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2FieldBSign === 1", timeout=10000)
+
     page.click("#stationControls button[data-value='charge']")
     page.wait_for_timeout(120)
     assert page.evaluate("() => window.__sim.getPhysicsSnapshot().isStraight") is False

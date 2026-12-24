@@ -453,4 +453,40 @@ test('EM-051', 'computeChargeForce oblique decomposition & formatAutoPrefix pN/f
   assert.equal(formatAutoPrefix(2.5e-11, 'N', 3), '25.0 pN');
 });
 
-console.log(`\nALL ${passed}/51 EM PHYSICS SSOT TESTS PASSED`);
+test('EM-052', 'Signed B-field & current reversals across wire force, catapult null & field', () => {
+  const posBposI = computeWireForce({ B: 0.5, I: 4, L: 0.2, angleDeg: 90 });
+  const posBnegI = computeWireForce({ B: 0.5, I: -4, L: 0.2, angleDeg: 90 });
+  const negBposI = computeWireForce({ B: -0.5, I: 4, L: 0.2, angleDeg: 90 });
+  const negBnegI = computeWireForce({ B: -0.5, I: -4, L: 0.2, angleDeg: 90 });
+  const zeroB = computeWireForce({ B: 0, I: 4, L: 0.2, angleDeg: 90 });
+
+  assert.equal(posBposI.directionSign, 1);
+  assert.equal(posBnegI.directionSign, -1);
+  assert.equal(negBposI.directionSign, -1);
+  assert.equal(negBnegI.directionSign, 1);
+  assert.equal(zeroB.F, 0);
+  assert.equal(zeroB.directionSign, 0);
+
+  const nPP = computeCatapultNull({ B_ext: 0.5, I: 4, angleDeg: 90 });
+  const nPN = computeCatapultNull({ B_ext: 0.5, I: -4, angleDeg: 90 });
+  const nNP = computeCatapultNull({ B_ext: -0.5, I: 4, angleDeg: 90 });
+  const nNN = computeCatapultNull({ B_ext: -0.5, I: -4, angleDeg: 90 });
+  const n0 = computeCatapultNull({ B_ext: 0, I: 4, angleDeg: 90 });
+
+  assert.equal(nPP.forceDirY, 1);
+  assert.equal(nPP.denseSide, 'below');
+  assert.equal(nPN.forceDirY, -1);
+  assert.equal(nPN.denseSide, 'above');
+  assert.equal(nNP.forceDirY, -1);
+  assert.equal(nNP.denseSide, 'above');
+  assert.equal(nNN.forceDirY, 1);
+  assert.equal(nNN.denseSide, 'below');
+  assert.equal(n0.hasNull, false);
+
+  const fNP = computeCatapultField({ B_vis: -1.0, k_vis: 0.4, x: 0, y: 0.4 });
+  const fNP_below = computeCatapultField({ B_vis: -1.0, k_vis: 0.4, x: 0, y: -0.4 });
+  assert.ok(fNP.Bx < -1.0, 'Negative B + positive I must reinforce negatively above wire');
+  approx(fNP_below.Bx, 0, 1e-12);
+});
+
+console.log(`\nALL ${passed}/52 EM PHYSICS SSOT TESTS PASSED`);

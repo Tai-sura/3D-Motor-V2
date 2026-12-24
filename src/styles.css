@@ -1228,6 +1228,28 @@ input[type="range"] {
   background: rgba(100, 116, 139, 0.28);
   color: #f8fafc;
 }
+.curr-slider-wrap[data-theme="field"][data-sign="pos"] .curr-val {
+  color: #67e8f9;
+}
+.curr-slider-wrap[data-theme="field"][data-sign="pos"] .curr-badge {
+  background: rgba(34, 211, 238, 0.18);
+  border-color: rgba(34, 211, 238, 0.55);
+  color: #cffafe;
+}
+.curr-slider-wrap[data-theme="field"][data-sign="pos"] .curr-fill {
+  background: linear-gradient(90deg, #0891b2, #22d3ee);
+}
+.curr-slider-wrap[data-theme="field"][data-sign="pos"] .curr-range::-webkit-slider-thumb {
+  background: #22d3ee;
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.65);
+}
+.curr-slider-wrap[data-theme="field"][data-sign="pos"] .curr-range::-moz-range-thumb {
+  background: #22d3ee;
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.65);
+}
+.curr-slider-wrap[data-theme="field"] .curr-scale-pos {
+  color: #67e8f9;
+}
 
 .seg-row {
   display: flex;

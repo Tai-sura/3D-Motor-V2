@@ -563,7 +563,7 @@ export const QUIZ_QUESTIONS = [
       exp: '[1M] F = BIl sin θ. [1A] sin 0° = 0 ⇒ 0 N.',
     },
     ans: 2,
-    demo: (s) => { s.station = 2; s.sci.s2Mode = 'wire'; s.sci.s2AngleDeg = 0; s.pres.camPreset = 'iso'; },
+    demo: (s) => { s.station = 2; s.sci.s2Mode = 'wire'; s.sci.s2FieldB = 0.25; s.sci.s2AngleDeg = 0; s.pres.camPreset = 'iso'; },
   },
   {
     id: 'q5',
@@ -807,7 +807,7 @@ export const QUIZ_QUESTIONS = [
       exp: '[1M] Wire field adds to B_ext below (dense) and opposes it above (sparse + null point). [1A] Force pushes upward (matches Fleming Left-Hand Rule).',
     },
     ans: 0,
-    demo: (s) => { s.station = 2; s.sci.s2Mode = 'wire'; s.sci.s2AngleDeg = 90; s.sci.s2Current = 5.0; s.sci.s2ShowCatapult = true; s.pres.camPreset = 'front'; },
+    demo: (s) => { s.station = 2; s.sci.s2Mode = 'wire'; s.sci.s2FieldB = 0.25; s.sci.s2AngleDeg = 90; s.sci.s2Current = 5.0; s.sci.s2ShowCatapult = true; s.pres.camPreset = 'front'; },
   },
   {
     id: 'q18',

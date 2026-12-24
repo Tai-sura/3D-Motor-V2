@@ -399,27 +399,35 @@ export function renderCrossSection2D(canvas, state) {
         h - 8
       );
     } else if (s.s2Mode === 'wire') {
+      const bVal = Number(s.s2FieldB ?? s.fieldB);
+      const hasB = Math.abs(bVal) >= 0.01;
+      const bSign = bVal >= 0 ? 1 : -1;
+      const bMag = Math.abs(bVal);
+
       const poleX = unit * 1.15;
       const poleW = 16;
-      ctx.fillStyle = 'rgba(220,38,38,0.88)';
+      const leftColor = !hasB ? 'rgba(71,85,105,0.65)' : bSign > 0 ? 'rgba(220,38,38,0.88)' : 'rgba(37,99,235,0.88)';
+      const rightColor = !hasB ? 'rgba(71,85,105,0.65)' : bSign > 0 ? 'rgba(37,99,235,0.88)' : 'rgba(220,38,38,0.88)';
+      ctx.fillStyle = leftColor;
       ctx.fillRect(cx - poleX, cy - unit * 0.85, poleW, unit * 1.7);
-      ctx.fillStyle = 'rgba(37,99,235,0.88)';
+      ctx.fillStyle = rightColor;
       ctx.fillRect(cx + poleX - poleW, cy - unit * 0.85, poleW, unit * 1.7);
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = hasB ? '#fff' : '#cbd5e1';
       ctx.font = '700 11px system-ui';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('N', cx - poleX + poleW / 2, cy);
-      ctx.fillText('S', cx + poleX - poleW / 2, cy);
+      ctx.fillText(!hasB ? '0' : bSign > 0 ? 'N' : 'S', cx - poleX + poleW / 2, cy);
+      ctx.fillText(!hasB ? '0' : bSign > 0 ? 'S' : 'N', cx + poleX - poleW / 2, cy);
 
-      const res = computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg });
+      const res = computeWireForce({ B: bVal, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg });
       const iSign = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
-      const nullInfo = computeCatapultNull({ B_ext: s.fieldB, I: s.s2Current, angleDeg: s.s2AngleDeg });
-      const showCatapult = Boolean(s.s2ShowCatapult) && !res.isParallel && iSign !== 0 && !mask.B;
+      const fSign = iSign * bSign;
+      const nullInfo = computeCatapultNull({ B_ext: bVal, I: s.s2Current, angleDeg: s.s2AngleDeg });
+      const showCatapult = hasB && Boolean(s.s2ShowCatapult) && !res.isParallel && iSign !== 0 && !mask.B;
 
       if (showCatapult) {
         const kMag = Math.min(0.62, Math.max(0.22, 0.22 + (Math.abs(s.s2Current) / 8) * 0.36 * Math.abs(res.sinTheta)));
-        const bVis = Math.min(1.2, Math.max(0.7, 0.7 + (s.fieldB / 0.8) * 0.5));
+        const bVis = bSign * Math.min(1.2, Math.max(0.7, 0.7 + (bMag / 0.8) * 0.5));
         const kVis = iSign * kMag;
         const xSpan = poleX - poleW - 3;
         const ySpan = unit * 0.84;
@@ -429,7 +437,7 @@ export function renderCrossSection2D(canvas, state) {
         ctx.lineWidth = 1.45;
         const ds = 0.045;
         for (const sy of ySeeds) {
-          let x = -0.95;
+          let x = bSign > 0 ? -0.95 : 0.95;
           let y = sy;
           ctx.beginPath();
           ctx.moveTo(cx + (x / 0.95) * xSpan, cy - (y / 0.85) * ySpan);
@@ -442,9 +450,10 @@ export function renderCrossSection2D(canvas, state) {
             if (f2.Bmag < 0.015) break;
             x += (f2.Bx / f2.Bmag) * ds;
             y += (f2.By / f2.Bmag) * ds;
-            if (Math.abs(y) > 0.88 || x < -0.98 || Math.hypot(x, y) < 0.08) break;
-            ctx.lineTo(cx + (Math.min(0.95, x) / 0.95) * xSpan, cy - (y / 0.85) * ySpan);
-            if (x >= 0.95) break;
+            if (Math.abs(y) > 0.88 || (bSign > 0 ? x < -0.98 : x > 0.98) || Math.hypot(x, y) < 0.08) break;
+            const pxCl = Math.max(-0.95, Math.min(0.95, x));
+            ctx.lineTo(cx + (pxCl / 0.95) * xSpan, cy - (y / 0.85) * ySpan);
+            if (bSign > 0 ? x >= 0.95 : x <= -0.95) break;
           }
           ctx.stroke();
         }
@@ -452,8 +461,8 @@ export function renderCrossSection2D(canvas, state) {
         const yNullNorm = Math.max(-0.74, Math.min(0.74, kVis / bVis));
         const nx = cx;
         const ny = cy - (yNullNorm / 0.85) * ySpan;
-        const sparseY = iSign > 0 ? cy - ySpan * 0.78 : cy + ySpan * 0.78;
-        const denseY = iSign > 0 ? cy + ySpan * 0.78 : cy - ySpan * 0.78;
+        const sparseY = fSign > 0 ? cy - ySpan * 0.78 : cy + ySpan * 0.78;
+        const denseY = fSign > 0 ? cy + ySpan * 0.78 : cy - ySpan * 0.78;
         ctx.strokeStyle = '#fb7185';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
@@ -464,7 +473,7 @@ export function renderCrossSection2D(canvas, state) {
         ctx.stroke();
         ctx.fillStyle = '#fda4af';
         ctx.font = '700 9px system-ui';
-        const crowdedRight = iSign < 0 && Math.abs(ny - sparseY) < 26;
+        const crowdedRight = fSign < 0 && Math.abs(ny - sparseY) < 26;
         if (crowdedRight) {
           ctx.textAlign = 'right';
           ctx.fillText('B=0', nx - 8, ny + 1);
@@ -488,19 +497,20 @@ export function renderCrossSection2D(canvas, state) {
         drawPill(zh ? '疏 · 抵消' : 'Sparse', sparseY, 'rgba(253,164,175,0.96)');
         drawPill(zh ? '密 · 疊加' : 'Dense', denseY, 'rgba(103,232,249,0.98)');
         ctx.restore();
-      } else if (!mask.B) {
-        drawArrow2D(ctx, cx - unit * 0.85, cy, cx + unit * 0.85, cy, C.cyan, 1.8);
+      } else if (!mask.B && hasB) {
+        if (bSign > 0) drawArrow2D(ctx, cx - unit * 0.85, cy, cx + unit * 0.85, cy, C.cyan, 1.8);
+        else drawArrow2D(ctx, cx + unit * 0.85, cy, cx - unit * 0.85, cy, C.cyan, 1.8);
       }
 
-      drawBadge(ctx, cx, cy, 11.5, mask.I ? 0 : iSign, C.gold);
-      if (!mask.F && !res.isParallel && iSign !== 0) {
-        const dir = iSign > 0 ? -1 : 1; // +Z x +X = +Y (canvas -Y is up)
+      drawBadge(ctx, cx, cy, 11.5, mask.I ? 0 : iSign, iSign < 0 ? '#fb7185' : C.gold);
+      if (!mask.F && hasB && !res.isParallel && iSign !== 0) {
+        const dir = fSign > 0 ? -1 : 1; // (+Z x +X = +Y; canvas -Y is up)
         const rawEnd = cy + dir * (22 + 34 * Math.abs(res.sinTheta));
         const clampedEnd = Math.max(cy - unit * 0.80, Math.min(cy + unit * 0.80, rawEnd));
         drawArrow2D(ctx, cx, cy + dir * 13, cx, clampedEnd, C.violet, 2.8);
       }
 
-      // Compact top-left top-view θ corner inset so wire rotation angle is always visible in 2D
+      // Compact top-left top-view θ corner inset so wire rotation angle & B polarity stay visible in 2D
       {
         const ix = 10;
         const iy = 24;
@@ -512,41 +522,48 @@ export function renderCrossSection2D(canvas, state) {
         ctx.lineWidth = 1;
         ctx.fillRect(ix, iy, iw, ih);
         ctx.strokeRect(ix, iy, iw, ih);
-        const ocx = ix + 18;
+        const ocx = bSign > 0 ? ix + 18 : ix + iw - 18;
         const ocy = iy + ih - 12;
         const tRad = (s.s2AngleDeg * Math.PI) / 180;
-        drawArrow2D(ctx, ocx - 6, ocy, ocx + 34, ocy, C.cyan, 1.5);
-        if (Math.sin(tRad) > 0.04) {
-          ctx.fillStyle = 'rgba(251,191,36,0.28)';
-          ctx.beginPath();
-          ctx.moveTo(ocx, ocy);
-          ctx.arc(ocx, ocy, 15, 0, -tRad, true);
-          ctx.closePath();
-          ctx.fill();
+        const wireA = bSign > 0 ? tRad : Math.PI - tRad;
+        if (hasB) {
+          drawArrow2D(ctx, ocx - bSign * 6, ocy, ocx + bSign * 34, ocy, C.cyan, 1.5);
+          if (Math.sin(tRad) > 0.04) {
+            ctx.fillStyle = 'rgba(251,191,36,0.28)';
+            ctx.beginPath();
+            ctx.moveTo(ocx, ocy);
+            if (bSign > 0) ctx.arc(ocx, ocy, 15, 0, -tRad, true);
+            else ctx.arc(ocx, ocy, 15, -Math.PI, -Math.PI + tRad, false);
+            ctx.closePath();
+            ctx.fill();
+          }
         }
-        ctx.strokeStyle = '#f59e0b';
+        ctx.strokeStyle = iSign < 0 ? '#fb7185' : '#f59e0b';
         ctx.lineWidth = 2.0;
         ctx.beginPath();
         ctx.moveTo(ocx, ocy);
-        ctx.lineTo(ocx + Math.cos(tRad) * 24, ocy - Math.sin(tRad) * 24);
+        ctx.lineTo(ocx + Math.cos(wireA) * 24, ocy - Math.sin(wireA) * 24);
         ctx.stroke();
         ctx.fillStyle = '#fde68a';
         ctx.font = '700 8.5px system-ui';
-        ctx.textAlign = 'right';
+        ctx.textAlign = bSign > 0 ? 'right' : 'left';
         ctx.textBaseline = 'top';
-        ctx.fillText(`θ ${Math.round(s.s2AngleDeg)}°`, ix + iw - 4, iy + 3);
+        ctx.fillText(`θ ${Math.round(s.s2AngleDeg)}°`, bSign > 0 ? ix + iw - 4 : ix + 4, iy + 3);
         ctx.restore();
       }
 
+      const iSymTxt = mask.I ? 'I:?' : iSign > 0 ? 'I:⊙' : iSign < 0 ? 'I:⊗' : 'I:0';
       ctx.fillStyle = C.muted;
       ctx.font = '10px system-ui';
       ctx.textAlign = 'center';
       ctx.fillText(
-        res.isParallel
-          ? (zh ? '平行 B ⇒ F = 0' : 'Parallel ⇒ F = 0')
-          : nullInfo.hasNull
-            ? `θ=${s.s2AngleDeg}° · r₀=${formatAutoPrefix(nullInfo.rNullSI, 'm')}`
-            : `θ = ${s.s2AngleDeg}°`,
+        !hasB
+          ? (zh ? `B = 0 ⇒ 零磁力 · ${iSymTxt}` : `B = 0 ⇒ F = 0 · ${iSymTxt}`)
+          : res.isParallel
+            ? (zh ? `平行 B ⇒ F = 0 · ${iSymTxt}` : `Parallel ⇒ F = 0 · ${iSymTxt}`)
+            : nullInfo.hasNull
+              ? `${iSymTxt} · θ=${s.s2AngleDeg}° · r₀=${formatAutoPrefix(nullInfo.rNullSI, 'm')}`
+              : `${iSymTxt} · θ = ${s.s2AngleDeg}°`,
         cx,
         h - 8
       );
@@ -1599,9 +1616,10 @@ export function renderGraph2D(canvas, state) {
     }
     const isCharge = s.s2Mode === 'charge';
     drawTitle(ctx, isCharge ? (zh ? '洛倫茲力 F(θ) = BQv sin θ (e⁻)' : 'Charge Force F(θ) = BQv sin θ (e⁻)') : (zh ? '磁力 F(θ) = BIl sin θ' : 'Magnetic Force F(θ) = BIl sin θ'));
+    const wireB = Number(s.s2FieldB ?? s.fieldB);
     const rawMax = isCharge
       ? computeChargeForce({ B: s.fieldB, angleDeg: 90 }).F
-      : Math.abs(s.fieldB * s.s2Current * 0.2);
+      : Math.abs(wireB * s.s2Current * 0.2);
     const fMax = Math.max(rawMax, isCharge ? 1e-22 : 1e-6);
     drawAxes(padT + gh);
     ctx.strokeStyle = C.violet;
@@ -1611,7 +1629,7 @@ export function renderGraph2D(canvas, state) {
       const a = (i / 90) * 180;
       const f = isCharge
         ? computeChargeForce({ B: s.fieldB, angleDeg: a }).F
-        : computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: a }).F;
+        : computeWireForce({ B: wireB, I: s.s2Current, L: 0.2, angleDeg: a }).F;
       const x = padL + (a / 180) * gw;
       const y = rawMax <= 0 ? padT + gh : padT + gh - (f / fMax) * gh * 0.9;
       if (i === 0) ctx.moveTo(x, y);
@@ -1620,7 +1638,7 @@ export function renderGraph2D(canvas, state) {
     ctx.stroke();
     const curF = isCharge
       ? computeChargeForce({ B: s.fieldB, angleDeg: s.s2AngleDeg }).F
-      : computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg }).F;
+      : computeWireForce({ B: wireB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg }).F;
     const px = padL + (Math.min(180, Math.max(0, s.s2AngleDeg)) / 180) * gw;
     const py = rawMax <= 0 ? padT + gh : padT + gh - (curF / fMax) * gh * 0.9;
     ctx.save();

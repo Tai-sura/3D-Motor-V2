@@ -21,6 +21,7 @@ export function createInitialState() {
       s2SameDir: true,
       s2AngleDeg: 90,
       s2ShowCatapult: true,
+      s2FieldB: 0.25,
       // Shared S3/S4 machine
       fieldB: 0.25,
       thetaRad: 0.42, // ~24 deg attractive hero angle
@@ -190,6 +191,8 @@ export function applyAllowlistedDeepLinks(state, search = window.location.search
     const m = q.get('s2mode');
     if (VALID_S2_MODE.has(m)) state.sci.s2Mode = m;
   }
+  const s2b = num('s2b', -0.8, 0.8);
+  if (s2b !== null) state.sci.s2FieldB = s2b;
   if (q.get('catapult') === '1') state.sci.s2ShowCatapult = true;
   if (q.get('catapult') === '0') state.sci.s2ShowCatapult = false;
   if (q.has('cam')) {

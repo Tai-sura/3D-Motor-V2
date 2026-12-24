@@ -975,6 +975,9 @@ export function createSingleWireUniformField() {
     group,
     lines,
     materials: [mat],
+    setDirection(dirSign) {
+      group.rotation.y = dirSign < 0 ? Math.PI : 0;
+    },
     updatePulse(flowTime, animate) {
       applyPulseToMaterials([mat], flowTime, animate, 0.24, [0.42]);
     },
@@ -999,18 +1002,19 @@ export function updateCatapultFieldGroup(linesGroup, shared, bVis, kVis) {
   const sharedGeos = new Set([shared.chevGeo]);
   clearAndDisposeGroup(linesGroup, sharedGeos);
 
-  const sign = kVis >= 0 ? 1 : -1;
-  shared.pocket.position.set(0, sign > 0 ? -0.22 : 0.26, -0.08);
+  const bSign = bVis >= 0 ? 1 : -1;
+  const netSign = Math.sign(bVis * kVis) || 1; // +1 = dense below (force UP), -1 = dense above (force DOWN)
+  shared.pocket.position.set(0, netSign > 0 ? -0.22 : 0.26, -0.08);
   shared.pocket.visible = true;
 
   const baseSeeds = [-0.25, -0.19, -0.13, -0.07, -0.01, 0.06, 0.14, 0.23, 0.34, 0.46];
-  const ySeeds = sign > 0 ? baseSeeds : baseSeeds.map((y) => -y + 0.08);
+  const ySeeds = netSign > 0 ? baseSeeds : baseSeeds.map((y) => -y + 0.08);
   const xMin = -0.88;
   const xMax = 0.88;
   const ds = 0.036;
 
   ySeeds.forEach((sy, idx) => {
-    let x = xMin;
+    let x = bSign > 0 ? xMin : xMax;
     let y = sy;
     const pts = [new THREE.Vector3(x, y, 0)];
     const bVals = [computeCatapultField({ B_vis: bVis, k_vis: kVis, x, y, minR: 0.07 }).Bmag];
@@ -1023,13 +1027,15 @@ export function updateCatapultFieldGroup(linesGroup, shared, bVis, kVis) {
       if (f2.Bmag < 0.015) break;
       x += (f2.Bx / f2.Bmag) * ds;
       y += (f2.By / f2.Bmag) * ds;
-      if (y < -0.425 || y > 0.66 || x < xMin - 0.02) break;
+      if (y < -0.425 || y > 0.66 || (bSign > 0 ? x < xMin - 0.02 : x > xMax + 0.02)) break;
       if (Math.hypot(x, y) < 0.085) break;
-      pts.push(new THREE.Vector3(Math.min(xMax, x), y, 0));
+      const cx = Math.max(xMin, Math.min(xMax, x));
+      pts.push(new THREE.Vector3(cx, y, 0));
       bVals.push(f2.Bmag);
-      if (x >= xMax) break;
+      if (bSign > 0 ? x >= xMax : x <= xMin) break;
     }
-    if (pts.length < 4 || pts[pts.length - 1].x <= 0.72) return;
+    const lastX = pts[pts.length - 1].x;
+    if (pts.length < 4 || (bSign > 0 ? lastX <= 0.72 : lastX >= -0.72)) return;
 
     const strengths = bVals.map((bm) => {
       const norm = THREE.MathUtils.clamp((bm - 0.52) / 1.55, 0.05, 1.0);
@@ -1050,7 +1056,7 @@ export function updateCatapultFieldGroup(linesGroup, shared, bVis, kVis) {
     const cMatR = new THREE.MeshBasicMaterial({
       color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.48 + 0.48 * sR, toneMapped: false,
     });
-    const cScale = 0.85 + 0.16 * (sign * sy < 0 ? 1 : 0);
+    const cScale = 0.85 + 0.16 * (netSign * sy < 0 ? 1 : 0);
     const mL = makeChevronAtArc(geo.userData, tL, shared.chevGeo, cMatL, cScale, 1);
     const mR = makeChevronAtArc(geo.userData, tR, shared.chevGeo, cMatR, cScale, 1);
     mL.userData.ownsMat = true;

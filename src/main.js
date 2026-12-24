@@ -120,6 +120,9 @@ function getCameraForStation(station, camName = 'iso', explodeT = 0) {
     }
   }
   if (camName === 'front') {
+    if (station === 2 && state.sci.s2Mode === 'wire') {
+      return { pos: [0, 0.12, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
+    }
     return { pos: [0, 0.35, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
   }
   const base = station === 1 ? CAM_PRESETS.s1 : CAM_PRESETS.s2;
@@ -497,6 +500,7 @@ function mkSlider(label, { min, max, step, value, format, current }, onInput) {
   }
 
   wrap.className = 'curr-slider-wrap';
+  if (current.theme) wrap.dataset.theme = current.theme;
   const valGroup = document.createElement('span');
   valGroup.className = 'curr-val-group';
   const badge = document.createElement('span');
@@ -523,13 +527,14 @@ function mkSlider(label, { min, max, step, value, format, current }, onInput) {
   trackBox.appendChild(input);
 
   const badges = current.badgeLabels || {};
+  const zeroThresh = Number.isFinite(current.zeroThreshold) ? current.zeroThreshold : 0.05;
   const span = Math.max(1e-9, max - min);
   const zeroPct = current.bipolar ? ((0 - min) / span) * 100 : 0;
 
   const paintCurrentState = (v) => {
     const sign = current.signOverride
       ? current.signOverride(v)
-      : Math.abs(v) <= 0.05
+      : Math.abs(v) <= zeroThresh
         ? 'zero'
         : v > 0
           ? 'pos'
@@ -578,7 +583,7 @@ function mkSlider(label, { min, max, step, value, format, current }, onInput) {
     scale.className = 'curr-scale';
     const negLbl = document.createElement('span');
     negLbl.className = 'curr-scale-neg';
-    negLbl.textContent = `${min} A`;
+    negLbl.textContent = current.negScaleLabel || `${min} A`;
     const zeroBtn = document.createElement('button');
     zeroBtn.type = 'button';
     zeroBtn.className = 'curr-zero-btn';
@@ -590,7 +595,7 @@ function mkSlider(label, { min, max, step, value, format, current }, onInput) {
     });
     const posLbl = document.createElement('span');
     posLbl.className = 'curr-scale-pos';
-    posLbl.textContent = `+${max} A`;
+    posLbl.textContent = current.posScaleLabel || `+${max} A`;
     scale.append(negLbl, zeroBtn, posLbl);
     wrap.appendChild(scale);
   }
@@ -725,13 +730,23 @@ function renderStationControls() {
           step: 0.2,
           value: s.s1Current,
           format: (v) => `${formatSigFigs(v, 3)} A`,
-          current: {
-            bipolar: true,
-            badgeLabels: zh
-              ? { pos: '+ 正向', neg: '− 反向', zero: '0 斷電' }
-              : { pos: '+ FWD', neg: '− REV', zero: '0 OFF' },
-            zeroBtnLabel: zh ? '0 (斷電)' : '0 (OFF)',
-          },
+          current: s.s1Mode === 'wire'
+            ? {
+                bipolar: true,
+                badgeLabels: zh
+                  ? { pos: '⊙ 出紙面 (+)', neg: '⊗ 入紙面 (−)', zero: '◯ 0 斷電' }
+                  : { pos: '⊙ Out (+)', neg: '⊗ In (−)', zero: '◯ 0 OFF' },
+                negScaleLabel: zh ? '−8 A (⊗ 入)' : '−8 A (⊗ In)',
+                posScaleLabel: zh ? '+8 A (⊙ 出)' : '+8 A (⊙ Out)',
+                zeroBtnLabel: zh ? '0 (斷電)' : '0 (OFF)',
+              }
+            : {
+                bipolar: true,
+                badgeLabels: zh
+                  ? { pos: '+ 正向', neg: '− 反向', zero: '0 斷電' }
+                  : { pos: '+ FWD', neg: '− REV', zero: '0 OFF' },
+                zeroBtnLabel: zh ? '0 (斷電)' : '0 (OFF)',
+              },
         },
         (v) => { s.s1Current = v; updateTelemetry(); }
       )
@@ -852,7 +867,33 @@ function renderStationControls() {
         }
       )
     );
-    if (s.s2Mode !== 'parallel') {
+    if (s.s2Mode === 'wire') {
+      const bWrap = mkSlider(
+        zh ? '磁場 B (負值反轉磁極)' : 'Field B (negative swaps poles)',
+        {
+          min: -0.8,
+          max: 0.8,
+          step: 0.05,
+          value: Number(s.s2FieldB ?? s.fieldB),
+          format: (v) => `${formatSigFigs(v, 3)} T`,
+          current: {
+            theme: 'field',
+            bipolar: true,
+            zeroThreshold: 0.01,
+            badgeLabels: zh
+              ? { pos: '+ N→S (→)', neg: '− S←N (←)', zero: '0 無磁場' }
+              : { pos: '+ N→S (→)', neg: '− S←N (←)', zero: '0 NO B' },
+            negScaleLabel: '−0.8 T (←)',
+            posScaleLabel: '+0.8 T (→)',
+            zeroBtnLabel: zh ? '0 (無磁場)' : '0 (OFF)',
+          },
+        },
+        (v) => { s.s2FieldB = v; updateTelemetry(); }
+      );
+      const bInp = bWrap.querySelector('input');
+      if (bInp) bInp.id = 'ctrlS2FieldBSlider';
+      grp.appendChild(bWrap);
+    } else if (s.s2Mode === 'charge') {
       grp.appendChild(
         mkSlider(
           zh ? '磁場 B' : 'Field B',
@@ -915,8 +956,10 @@ function renderStationControls() {
             current: {
               bipolar: true,
               badgeLabels: zh
-                ? { pos: '+ 正向', neg: '− 反向', zero: '0 斷電' }
-                : { pos: '+ FWD', neg: '− REV', zero: '0 OFF' },
+                ? { pos: '⊙ 出紙面 (+)', neg: '⊗ 入紙面 (−)', zero: '◯ 0 斷電' }
+                : { pos: '⊙ Out (+)', neg: '⊗ In (−)', zero: '◯ 0 OFF' },
+              negScaleLabel: zh ? '−8 A (⊗ 入)' : '−8 A (⊗ In)',
+              posScaleLabel: zh ? '+8 A (⊙ 出)' : '+8 A (⊙ Out)',
               zeroBtnLabel: zh ? '0 (斷電)' : '0 (OFF)',
             },
           },
@@ -1321,7 +1364,7 @@ function getPhysicsSnapshot() {
     return computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: solLen, softIronCore: s.s1SoftIron });
   }
   if (state.station === 2) {
-    if (s.s2Mode === 'wire') return computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg });
+    if (s.s2Mode === 'wire') return computeWireForce({ B: Number(s.s2FieldB ?? s.fieldB), I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg });
     if (s.s2Mode === 'parallel') return computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d: s.s2Sep, sameDirection: s.s2SameDir });
     return computeChargeForce({ B: s.fieldB, angleDeg: s.s2AngleDeg });
   }
@@ -1453,11 +1496,20 @@ function updateTelemetry() {
 
   if (state.station === 2) {
     if (s.s2Mode === 'wire') {
+      const bVal = Number(s.s2FieldB ?? s.fieldB);
+      const hasB = Math.abs(bVal) >= 0.01;
+      const hasI = Math.abs(s.s2Current) > 0.05;
       const fStr = mask.F ? '???' : formatAutoPrefix(snap.F, 'N');
-      const nInfo = computeCatapultNull({ B_ext: s.fieldB, I: s.s2Current, angleDeg: s.s2AngleDeg });
+      const nInfo = computeCatapultNull({ B_ext: bVal, I: s.s2Current, angleDeg: s.s2AngleDeg });
       let banner = '';
       let bCls = '';
-      if (snap.isParallel) {
+      if (!hasB) {
+        banner = zh ? '無外部磁場（B = 0）：沒有磁力作用（F = 0）。' : 'No external field (B = 0): F = 0 N.';
+        bCls = 'status-off';
+      } else if (!hasI) {
+        banner = zh ? '導線斷電（I = 0）：沒有磁力作用（F = 0）。' : 'Current off (I = 0): F = 0 N.';
+        bCls = 'status-off';
+      } else if (snap.isParallel) {
         banner = zh ? '導線平行磁場線：sin 0° = 0 ⇒ 零磁力。' : 'Parallel to B: sin 0° = 0 ⇒ F = 0 N.';
         bCls = 'status-off';
       } else if (s.s2ShowCatapult && nInfo.hasNull && !mask.B && !mask.F) {
@@ -1467,12 +1519,24 @@ function updateTelemetry() {
           : `Catapult: r₀ = ${r0} (${nInfo.denseSide === 'below' ? 'dense below → force up' : 'dense above → force down'})`;
         bCls = 'status-ok';
       }
+      const bDisplay = !hasB
+        ? (zh ? '0.00 T (無磁場)' : '0.00 T (OFF)')
+        : bVal > 0
+          ? `+${formatSigFigs(bVal, 3)} T (→)`
+          : `${formatSigFigs(bVal, 3)} T (←)`;
+      const iDisplay = mask.I
+        ? '???'
+        : !hasI
+          ? '0.00 A'
+          : s.s2Current > 0
+            ? `+${formatSigFigs(s.s2Current, 3)} A ⊙`
+            : `${formatSigFigs(s.s2Current, 3)} A ⊗`;
       setMetrics(
         [
           { k: 'F = BIl sin θ', v: fStr, cls: 'is-violet' },
-          { k: 'sin θ', v: formatSigFigs(snap.sinTheta, 3) },
-          { k: 'B', v: `${formatSigFigs(s.fieldB, 3)} T`, cls: 'is-cyan' },
-          { k: 'θ', v: `${s.s2AngleDeg}°` },
+          { k: 'B', v: mask.B ? '???' : bDisplay, cls: 'is-cyan' },
+          { k: 'I', v: iDisplay, cls: 'is-gold' },
+          { k: 'θ (sin θ)', v: `${s.s2AngleDeg}° (${formatSigFigs(snap.sinTheta, 2)})` },
         ],
         `S2 · F = ${fStr}`,
         banner,
@@ -2496,6 +2560,8 @@ window.__sim = {
   },
   setS2ShowCatapult: (v) => { state.sci.s2ShowCatapult = Boolean(v); renderStationControls(); updateTelemetry(); },
   setS2Angle: (deg) => { state.sci.s2AngleDeg = Math.max(0, Math.min(180, Number(deg) || 0)); renderStationControls(); updateTelemetry(); },
+  setS2FieldB: (bVal) => { state.sci.s2FieldB = Math.max(-0.8, Math.min(0.8, Number(bVal) || 0)); renderStationControls(); updateTelemetry(); },
+  setS2Current: (iVal) => { state.sci.s2Current = Math.max(-8, Math.min(8, Number(iVal) || 0)); renderStationControls(); updateTelemetry(); },
   jumpToAngle: (deg) => { state.sci.thetaRad = normalizeAngleRad((Number(deg) * Math.PI) / 180); state.pres.paused = true; motorOmega = 0; gapKickActive = false; renderStationControls(); updateTransportUI(); updateTelemetry(); },
   setRingType: (r) => {
     if (['commutator', 'slip', 'direct'].includes(r)) {

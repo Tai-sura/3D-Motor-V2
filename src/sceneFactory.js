@@ -736,6 +736,7 @@ export class EmSceneEngine {
       decalS: createPoleDecal('S', '#2563eb', '#f8fafc', aniso),
       odot: createBadgeTexture('odot', '#111827', '#f59e0b', '#f59e0b'),
       otimes: createBadgeTexture('otimes', '#111827', '#f59e0b', '#f59e0b'),
+      otimesRose: createBadgeTexture('otimes', '#111827', '#fb7185', '#f43f5e'),
       open: createBadgeTexture('open', '#1e293b', '#94a3b8', '#64748b'),
       humanEye: createHumanEyeMaps(512, aniso),
     };
@@ -1399,7 +1400,18 @@ export class EmSceneEngine {
       wirePivot.add(b);
       sBeads.push(b);
     }
-    wirePivot.add(sWire);
+    const wireEndBadgeFront = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.tex.odot,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+      })
+    );
+    wireEndBadgeFront.scale.set(0.22, 0.22, 1);
+    wireEndBadgeFront.position.set(0, 0, 1.06);
+    wireEndBadgeFront.renderOrder = 12;
+    wirePivot.add(sWire, wireEndBadgeFront);
     single.add(wirePivot);
 
     const forceArrow = createVectorArrow(VEC_COLORS.F, 0.055, 0.13, 0.26);
@@ -1433,7 +1445,7 @@ export class EmSceneEngine {
       emissiveIntensity: 0.82,
       roughness: 0.25,
     });
-    const nBarGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.21, 10);
+    const nBarGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.13, 10);
     const nb1 = makeMesh(nBarGeo, nullMat, { cast: false });
     const nb2 = makeMesh(nBarGeo, nullMat, { cast: false });
     nb1.rotation.z = Math.PI / 4;
@@ -1458,8 +1470,8 @@ export class EmSceneEngine {
       new THREE.SpriteMaterial({ map: nullTex, transparent: true, depthWrite: false, depthTest: false })
     );
     nullLbl.renderOrder = 14;
-    nullLbl.scale.set(0.42, 0.17, 1);
-    nullLbl.position.set(0.32, 0.02, 0.04);
+    nullLbl.scale.set(0.40, 0.16, 1);
+    nullLbl.position.set(0.32, 0.0, 0.04);
     nullMarker.add(nb1, nb2, nullLbl);
     catapultGroup.add(nullMarker);
     catapultGroup.visible = false;
@@ -1559,12 +1571,17 @@ export class EmSceneEngine {
       w1CopperMat,
       w2CopperMat,
       single,
+      nPole,
+      sPole,
+      nDecal,
+      sDecal,
       singleField,
       catapultGroup,
       catapultShared,
       catapultLines,
       nullMarker,
       wirePivot,
+      wireEndBadgeFront,
       sBeads,
       forceArrow,
       wireThetaRig,
@@ -3127,17 +3144,18 @@ export class EmSceneEngine {
     this.labels.update();
   }
 
-  _updateS2Catapult3D(o, s, sign, sinT) {
+  _updateS2Catapult3D(o, s, iSign, bSign, bMag, sinT) {
     const kMag = THREE.MathUtils.clamp(0.18 + (Math.abs(s.s2Current) / 8) * 0.44 * sinT, 0.18, 0.62);
-    const bVis = THREE.MathUtils.clamp(0.7 + (s.fieldB / 0.8) * 0.5, 0.7, 1.2);
-    const kVis = sign * kMag;
-    const key = `${sign}|${bVis.toFixed(2)}|${kMag.toFixed(2)}`;
+    const bVisMag = THREE.MathUtils.clamp(0.7 + (bMag / 0.8) * 0.5, 0.7, 1.2);
+    const bVis = bSign * bVisMag;
+    const kVis = iSign * kMag;
+    const key = `${iSign}|${bSign}|${Math.abs(bVis).toFixed(2)}|${kMag.toFixed(2)}`;
     if (this._catapultCacheKey === key) return;
     this._catapultCacheKey = key;
 
     // Null point sits at (0, kVis / bVis), clamped cleanly inside horseshoe gap (between yoke -0.43 & top 0.56)
     const yNull = THREE.MathUtils.clamp(kVis / bVis, -0.34, 0.46);
-    o.nullMarker.position.set(0, yNull, 0.30);
+    o.nullMarker.position.set(0, yNull, 0.10);
 
     updateCatapultFieldGroup(o.catapultLines, o.catapultShared, bVis, kVis);
   }
@@ -3425,61 +3443,108 @@ export class EmSceneEngine {
 
     if (s.s2Mode === 'wire') {
       this.ensureFlemingLeftLoaded();
-      o.wirePivot.rotation.y = ((90 - s.s2AngleDeg) * Math.PI) / 180;
+      const bVal = Number(s.s2FieldB ?? s.fieldB);
+      const bMag = Math.abs(bVal);
+      const hasB = bMag >= 0.01;
+      const bSign = !hasB ? 0 : bVal > 0 ? 1 : -1;
+      this._lastS2BSign = bSign;
+
+      if (o.nPole && o.sPole && o.nDecal && o.sDecal) {
+        if (!hasB) {
+          o.nPole.material.color.setHex(0x475569);
+          o.sPole.material.color.setHex(0x475569);
+          o.nDecal.visible = false;
+          o.sDecal.visible = false;
+        } else if (bSign > 0) {
+          o.nPole.material.color.setHex(0xc22727);
+          o.sPole.material.color.setHex(0x1e50c8);
+          o.nDecal.material.map = this.tex.decalN;
+          o.sDecal.material.map = this.tex.decalS;
+          o.nDecal.visible = true;
+          o.sDecal.visible = true;
+        } else {
+          o.nPole.material.color.setHex(0x1e50c8);
+          o.sPole.material.color.setHex(0xc22727);
+          o.nDecal.material.map = this.tex.decalS;
+          o.sDecal.material.map = this.tex.decalN;
+          o.nDecal.visible = true;
+          o.sDecal.visible = true;
+        }
+      }
+
+      o.wirePivot.rotation.y = (((bSign < 0 ? s.s2AngleDeg - 90 : 90 - s.s2AngleDeg) * Math.PI) / 180);
       const sinT = Math.abs(Math.sin((s.s2AngleDeg * Math.PI) / 180));
-      const sign = s.s2Current >= 0 ? 1 : -1;
+      const iSign = s.s2Current >= 0 ? 1 : -1;
       const hasI = Math.abs(s.s2Current) > 0.05;
+      const fSign = iSign * bSign;
+
+      if (o.wireEndBadgeFront) {
+        o.wireEndBadgeFront.visible = !hideI;
+        if (!hideI) {
+          o.wireEndBadgeFront.material.map = !hasI
+            ? this.tex.open
+            : iSign > 0
+              ? this.tex.odot
+              : this.tex.otimesRose;
+        }
+      }
+
       if (o.copperMat) {
         o.copperMat.emissive.setHex(0xd97706);
         o.copperMat.emissiveIntensity = hasI && !hideI ? THREE.MathUtils.clamp((Math.abs(s.s2Current) / 8) * 0.16, 0.04, 0.16) : 0;
       }
-      const catapultOn = showB && Boolean(s.s2ShowCatapult) && sinT > 0.05 && hasI;
+      const catapultOn = showB && hasB && Boolean(s.s2ShowCatapult) && sinT > 0.05 && hasI;
       o.catapultGroup.visible = catapultOn;
       if (catapultOn) {
-        this._updateS2Catapult3D(o, s, sign, sinT);
+        this._updateS2Catapult3D(o, s, iSign, bSign, bMag, sinT);
       }
       // Keep uniform center line off when catapult streamlines occupy z=0 to prevent clutter
-      o.singleField.group.visible = showB;
+      o.singleField.setDirection(bSign < 0 ? -1 : 1);
+      o.singleField.group.visible = showB && hasB;
       o.singleField.lines.forEach((lg, idx) => {
-        lg.visible = showB && (!catapultOn || idx !== 1);
+        lg.visible = showB && hasB && (!catapultOn || idx !== 1);
       });
-      o.forceArrow.visible = showV && sinT > 0.03 && hasI;
-      o.forceArrow.position.set(0, s.s2Current >= 0 ? 0.062 : -0.062, 0);
-      o.forceArrow.rotation.z = s.s2Current >= 0 ? 0 : Math.PI;
-      o.forceArrow.setLength(
-        s.s2Current >= 0
-          ? THREE.MathUtils.clamp(0.24 + 0.56 * sinT * (Math.abs(s.s2Current) / 8), 0.22, 0.80)
-          : THREE.MathUtils.clamp(0.18 + 0.17 * sinT * (Math.abs(s.s2Current) / 8), 0.18, 0.35)
-      );
+      o.forceArrow.visible = showV && hasB && sinT > 0.03 && hasI && fSign !== 0;
+      if (fSign !== 0) {
+        o.forceArrow.position.set(0, fSign > 0 ? 0.062 : -0.062, 0);
+        o.forceArrow.rotation.z = fSign > 0 ? 0 : Math.PI;
+        o.forceArrow.setLength(
+          fSign > 0
+            ? THREE.MathUtils.clamp(0.24 + 0.56 * sinT * (Math.abs(s.s2Current) / 8), 0.22, 0.80)
+            : THREE.MathUtils.clamp(0.28 + 0.095 * sinT * (Math.abs(s.s2Current) / 8), 0.28, 0.375)
+        );
+      }
       if (o.wireThetaRig) {
         const degInt = Math.round(s.s2AngleDeg);
         const wLbl = degInt === 0 ? 'θ = 0° (∥ B)' : degInt === 180 ? 'θ = 180° (反∥ B)' : `θ = ${degInt}°`;
-        o.wireThetaRig.group.visible = showV;
+        o.wireThetaRig.group.visible = showV && hasB;
         o.wireThetaRig.update((s.s2AngleDeg * Math.PI) / 180, wLbl, {
           showSector: sinT > 0.025,
-          showRef: showB,
+          showRef: showB && hasB,
           badgeZOff: -0.10,
+          startAngle: bSign < 0 ? Math.PI : 0,
+          sweepSign: bSign < 0 ? -1 : 1,
         });
       }
       if (this.flemingLeftS2) {
-        const showHand = showH && !hideI && sinT > 0.03 && hasI;
+        const showHand = showH && !hideI && hasB && sinT > 0.03 && hasI && fSign !== 0;
         this.flemingLeftS2.group.visible = showHand;
         if (showHand) {
           this.flemingLeftS2.orientTo(
-            new THREE.Vector3(1, 0, 0),
-            new THREE.Vector3(0, 0, sign),
-            new THREE.Vector3(0, sign, 0)
+            new THREE.Vector3(bSign, 0, 0),
+            new THREE.Vector3(0, 0, iSign),
+            new THREE.Vector3(0, fSign, 0)
           );
-          this.flemingLeftS2.setVectorsVisible({ B: showB, F: showV, I: !hideI });
+          this.flemingLeftS2.setVectorsVisible({ B: showB && hasB, F: showV, I: !hideI });
         }
       }
       const spd = 0.25 + Math.abs(s.s2Current) * 0.06;
-      const flowBase = animFlow ? this.flowTime * spd * sign : 0;
+      const flowBase = animFlow ? this.flowTime * spd * iSign : 0;
       o.sBeads.forEach((b, i) => {
         b.visible = !hideI && hasI;
         if (!b.visible) return;
         const u = ((flowBase + i / o.sBeads.length) % 1 + 1) % 1;
-        orientPulseOnDirection(b, 0, 0, u * 1.72 - 0.86, 0, 0, sign);
+        orientPulseOnDirection(b, 0, 0, u * 1.72 - 0.86, 0, 0, iSign);
       });
     } else if (s.s2Mode === 'parallel') {
       const res = computeParallelWires({
@@ -4390,6 +4455,8 @@ export class EmSceneEngine {
         (s2.single && s2.single.visible && s2.wireThetaRig && s2.wireThetaRig.group.visible) ||
         (s2.charge && s2.charge.visible && s2.chargeThetaRig && s2.chargeThetaRig.group.visible)
       ),
+      s2WireBadgeVisible: Boolean(s2.single && s2.single.visible && s2.wireEndBadgeFront && s2.wireEndBadgeFront.visible),
+      s2FieldBSign: Number(this._lastS2BSign ?? 1),
       machineThetaVisible: Boolean(this.machine && this.machine.machineThetaRig && this.machine.machineThetaRig.group.visible && this.stageMachine.visible),
     };
   }
