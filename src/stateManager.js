@@ -79,6 +79,7 @@ export function createInitialState() {
       ecoMode: false,
       _flowPhase: 0,
       theatreMode: false,
+      mobile2dOpen: false,
       drawerOpen: false,
       sideCollapsed: false,
       camPreset: 'iso',

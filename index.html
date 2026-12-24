@@ -40,6 +40,8 @@
           </div>
         </div>
 
+        <select id="mobileStationSelect" class="mobile-station-select mobile-only" aria-label="Select E&amp;M Learning Station"></select>
+
         <nav id="stationTabs" class="station-tabs" aria-label="E&amp;M Learning Stations"></nav>
 
         <div class="topbar-actions">
@@ -88,6 +90,11 @@
 
           <!-- Top-left camera presets floating HUD -->
           <div class="cam-hud" role="group" aria-label="Camera Presets">
+            <button id="btnCamMenu" type="button" class="hud-btn cam-menu-trigger mobile-only" aria-expanded="false" aria-label="Camera View">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"></path><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+              <span id="camMenuLabel">立體</span>
+              <span class="cam-caret" aria-hidden="true">▾</span>
+            </button>
             <button type="button" class="hud-btn active" data-cam="iso" data-copy="camIso">立體</button>
             <button type="button" class="hud-btn" data-cam="front" data-copy="camFront">正前視</button>
             <button type="button" class="hud-btn hidden" data-cam="paper-front" data-copy="camPaperFront">紙面正面</button>
@@ -121,6 +128,7 @@
             <div class="s0-head">
               <span class="badge badge-core" data-copy="badgeCore">DSE 必修</span>
               <h2 id="s0Title" class="s0-title"></h2>
+              <button id="btnS0Toggle" type="button" class="btn-sm s0-toggle-btn mobile-only" aria-expanded="false" data-copy="s0Expand">展開因果鏈</button>
             </div>
             <p id="s0Lead" class="s0-lead"></p>
             <div id="s0Chain" class="s0-chain"></div>
@@ -134,32 +142,53 @@
 
           <!-- Mobile single-line caption bar (replaces 2-col leader labels under 680px) -->
           <div id="mobileCaption" class="mobile-caption hidden" role="status" aria-live="polite"></div>
-
-          <!-- Tour floating bar inside 3D stage -->
-          <div id="tourBar" class="tour-bar hidden" role="region" aria-label="Guided Tour">
-            <div class="tour-top">
-              <div class="tour-heading-group">
-                <span id="tourHeading" class="tour-heading"></span>
-                <span id="tourTimeText" class="tour-time">0:00 / 0:00</span>
-              </div>
-              <div class="tour-controls">
-                <button id="btnTourMute" type="button" class="btn-sm" aria-pressed="false" aria-label="Mute or unmute narration"></button>
-                <button id="btnTourPrev" type="button" class="btn-sm" data-copy="tourPrev"></button>
-                <button id="btnTourPlay" type="button" class="btn-sm" aria-label="Pause or play tour"></button>
-                <button id="btnTourNext" type="button" class="btn-sm" data-copy="tourNext"></button>
-                <button id="btnTourReplay" type="button" class="btn-sm" data-copy="tourReplay"></button>
-                <button id="btnTourClose" type="button" class="btn-sm btn-close-x" aria-label="Close Tour">×</button>
-              </div>
-            </div>
-            <div id="tourChapterDots" class="tour-chapter-dots" role="tablist" aria-label="Tour Chapters"></div>
-            <div id="tourProgress" class="tour-progress" role="slider" tabindex="0" aria-label="Tour Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-              <div id="tourProgressFill" class="tour-progress-fill"></div>
-            </div>
-            <div id="tourTitle" class="tour-title"></div>
-            <div id="tourSubtitle" class="tour-subtitle"></div>
-            <div id="tourAudioNote" class="tour-audio-note"></div>
-          </div>
         </section>
+
+        <!-- Guided Tour Bar (floats over 3D on desktop, docks below 3D on mobile) -->
+        <div id="tourBar" class="tour-bar hidden" role="region" aria-label="Guided Tour">
+          <div class="tour-heading-group">
+            <span id="tourHeading" class="tour-heading"></span>
+            <span id="tourStepBadge" class="tour-step-badge mobile-only">1/12</span>
+            <span id="tourTimeText" class="tour-time">0:00 / 0:00</span>
+          </div>
+          <div class="tour-controls">
+            <button id="btnTourMute" type="button" class="btn-sm" aria-pressed="false" aria-label="Mute or unmute narration">
+              <svg id="btnTourMuteIcon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+              <span id="btnTourMuteText" class="tour-btn-text">靜音</span>
+            </button>
+            <button id="btnTourPrev" type="button" class="btn-sm" aria-label="Previous chapter">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
+              <span class="tour-btn-text" data-copy="tourPrev">上一章</span>
+            </button>
+            <button id="btnTourPlay" type="button" class="btn-sm tour-play-btn" aria-label="Pause or play tour">
+              <svg id="btnTourPlayIcon" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+              <span id="btnTourPlayText">暫停</span>
+            </button>
+            <button id="btnTourNext" type="button" class="btn-sm" aria-label="Next chapter">
+              <span class="tour-btn-text" data-copy="tourNext">下一章</span>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+            </button>
+            <button id="btnTourReplay" type="button" class="btn-sm tour-replay-btn" aria-label="Replay current chapter">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>
+              <span class="tour-btn-text" data-copy="tourReplay">重播</span>
+            </button>
+          </div>
+          <div class="tour-top-mobile-actions">
+            <button id="btnTourChapters" type="button" class="btn-sm tour-chapters-btn mobile-only" aria-expanded="false" aria-controls="tourChapterDots">
+              <span data-copy="tourChapters">章節</span>
+              <span class="cam-caret" aria-hidden="true">▾</span>
+            </button>
+            <button id="btnTour2D" type="button" class="btn-sm tour-2d-btn mobile-only" aria-pressed="false" aria-label="Toggle 2D plots">2D</button>
+            <button id="btnTourClose" type="button" class="btn-sm btn-close-x" aria-label="Close Tour">×</button>
+          </div>
+          <div id="tourChapterDots" class="tour-chapter-dots" role="tablist" aria-label="Tour Chapters"></div>
+          <div id="tourProgress" class="tour-progress" role="slider" tabindex="0" aria-label="Tour Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="tourProgressFill" class="tour-progress-fill"></div>
+          </div>
+          <div id="tourTitle" class="tour-title"></div>
+          <div id="tourSubtitle" class="tour-subtitle"></div>
+          <div id="tourAudioNote" class="tour-audio-note"></div>
+        </div>
 
         <!-- SYNCED 2D PLOTS & 1:1 CROSS-SECTION -->
         <section id="stage2d" class="stage2d" aria-label="Synced 2D Cross-Section and Live Graph">
@@ -176,6 +205,16 @@
           <div class="drawer-header mobile-only">
             <span id="drawerTitle" class="panel-heading" data-copy="btnControls">控制面板</span>
             <button id="btnDrawerClose" type="button" class="btn-sm" data-copy="btnClose">關閉</button>
+          </div>
+          <div class="mobile-quick-bar mobile-only" role="group" aria-label="Quick Modes">
+            <button id="btnMobileQuiz" type="button" class="btn-chip">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+              <span data-copy="btnQuiz">POE 小測</span>
+            </button>
+            <button id="btnMobileTeacher" type="button" class="btn-chip" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h20"></path><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"></path><path d="m7 21 5-5 5 5"></path></svg>
+              <span data-copy="btnTeacher">教師模式</span>
+            </button>
           </div>
 
           <div class="panel-scroll">
@@ -241,6 +280,12 @@
                 <option value="2">2×</option>
               </select>
             </label>
+            <button id="btnMobile2D" type="button" class="btn-tog mobile-only" aria-pressed="false">
+              <span data-copy="mobile2D">2D 圖</span>
+            </button>
+            <button id="btnMobileLayers" type="button" class="btn-tog mobile-only" aria-expanded="false">
+              <span data-copy="mobileLayers">圖層</span>
+            </button>
           </div>
 
           <div class="transport-toggles">

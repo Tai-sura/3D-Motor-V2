@@ -515,7 +515,7 @@ export class EmSceneEngine {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
     this.controls.minDistance = 1.3;
-    this.controls.maxDistance = 22;
+    this.controls.maxDistance = 26;
     this.controls.maxPolarAngle = Math.PI * 0.999;
 
     // Monotonic camera transition state (performance.now())

@@ -83,51 +83,71 @@ function getAllowedCamPresets(station = state.station, s1Mode = state.sci.s1Mode
   return ['iso', 'front'];
 }
 
+function getStageAspect() {
+  const rect = typeof dom !== 'undefined' && dom.stage3d ? dom.stage3d.getBoundingClientRect() : null;
+  if (rect && rect.width > 0 && rect.height > 0) return rect.width / rect.height;
+  return window.innerWidth / Math.max(1, window.innerHeight);
+}
+
+function isPortraitStage() {
+  return getStageAspect() < 0.95;
+}
+
+function applyPortraitFraming(cam, station, camName, explodeT) {
+  const aspect = getStageAspect();
+  if (aspect >= 0.95) return cam;
+  const target = (station === 0 && camName === 'iso' && explodeT < 0.15)
+    ? [0, -0.1, 0]
+    : cam.target;
+  const scale = Math.min(1.52, Math.max(1.18, 0.96 / Math.max(0.55, aspect)));
+  const pos = target.map((tVal, i) => tVal + (cam.pos[i] - tVal) * scale);
+  return { pos, target, up: cam.up || [0, 1, 0] };
+}
+
 function getCameraForStation(station, camName = 'iso', explodeT = 0) {
   const ex = Math.max(0, Math.min(1, Number(explodeT) || 0));
   const lerpArr = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  let cam;
   if (station === 0) {
     if (camName === 'iso') {
       const hero = { pos: [3.2, 2.0, 4.65], target: [-0.5, -0.1, 0] };
       const raw = Math.max(0, Math.min(1, ex / (2 / 3)));
       const e = raw * raw * (3 - 2 * raw);
-      return {
+      cam = {
         pos: lerpArr(hero.pos, CAM_EXPLODED.iso.pos, e),
         target: lerpArr(hero.target, CAM_EXPLODED.iso.target, e),
         up: [0, 1, 0],
       };
+    } else {
+      cam = { ...getMachineCamForExplode(camName, ex), up: [0, 1, 0] };
     }
-    return { ...getMachineCamForExplode(camName, ex), up: [0, 1, 0] };
-  }
-  if (station === 3 || station === 4) {
-    return { ...getMachineCamForExplode(camName, ex), up: [0, 1, 0] };
-  }
-  if (station === 5) {
+  } else if (station === 3 || station === 4) {
+    cam = { ...getMachineCamForExplode(camName, ex), up: [0, 1, 0] };
+  } else if (station === 5) {
     if (camName === 'front') {
-      return { pos: [0, 0.35, 4.8 + ex * 1.4], target: [0, 0, 0], up: [0, 1, 0] };
+      cam = { pos: [0, 0.35, 4.8 + ex * 1.4], target: [0, 0, 0], up: [0, 1, 0] };
+    } else {
+      cam = {
+        pos: lerpArr(CAM_PRESETS.s5.pos, [4.2, 2.35, 5.7], ex),
+        target: [0, 0, 0],
+        up: [0, 1, 0],
+      };
     }
-    return {
-      pos: lerpArr(CAM_PRESETS.s5.pos, [4.2, 2.35, 5.7], ex),
-      target: [0, 0, 0],
-      up: [0, 1, 0],
-    };
-  }
-  if (station === 1 && state.sci.s1Mode === 'wire') {
-    if (camName === 'paper-front') {
-      return { pos: [0, 4.05, 0.001], target: [0, 0, 0], up: [0, 0, -1] };
-    }
-    if (camName === 'paper-back') {
-      return { pos: [0, -4.05, 0.001], target: [0, 0, 0], up: [0, 0, -1] };
-    }
-  }
-  if (camName === 'front') {
+  } else if (station === 1 && state.sci.s1Mode === 'wire' && camName === 'paper-front') {
+    cam = { pos: [0, 4.05, 0.001], target: [0, 0, 0], up: [0, 0, -1] };
+  } else if (station === 1 && state.sci.s1Mode === 'wire' && camName === 'paper-back') {
+    cam = { pos: [0, -4.05, 0.001], target: [0, 0, 0], up: [0, 0, -1] };
+  } else if (camName === 'front') {
     if (station === 2 && state.sci.s2Mode === 'wire') {
-      return { pos: [0, 0.12, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
+      cam = { pos: [0, 0.12, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
+    } else {
+      cam = { pos: [0, 0.35, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
     }
-    return { pos: [0, 0.35, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
+  } else {
+    const base = station === 1 ? CAM_PRESETS.s1 : CAM_PRESETS.s2;
+    cam = { pos: base.pos, target: base.target, up: [0, 1, 0] };
   }
-  const base = station === 1 ? CAM_PRESETS.s1 : CAM_PRESETS.s2;
-  return { pos: base.pos, target: base.target, up: [0, 1, 0] };
+  return applyPortraitFraming(cam, station, camName, ex);
 }
 
 const state = createInitialState();
@@ -139,6 +159,8 @@ let gapKickActive = false;
 let tourEnded = false;
 let tourScrubbing = false;
 let tourAudio = null; // Initialized after DOM/UI helpers are ready
+let s0MobileExpanded = false;
+let lastPortraitMode = false;
 let lastQuizFocused = null;
 let quizDemoActive = false;
 let lastFrameMs = performance.now();
@@ -155,12 +177,17 @@ const dom = {
   cross2d: $('cross2d'),
   graph2d: $('graph2d'),
   stationTabs: $('stationTabs'),
+  mobileStationSelect: $('mobileStationSelect'),
   brandTitle: $('brandTitle'),
   brandSub: $('brandSub'),
   assumptionText: $('assumptionText'),
   stageBadge: $('stageBadge'),
+  camHud: document.querySelector('.cam-hud'),
+  btnCamMenu: $('btnCamMenu'),
+  camMenuLabel: $('camMenuLabel'),
   s0Overlay: $('s0Overlay'),
   s0Title: $('s0Title'),
+  btnS0Toggle: $('btnS0Toggle'),
   s0Lead: $('s0Lead'),
   s0Chain: $('s0Chain'),
   s0RuleHint: $('s0RuleHint'),
@@ -176,6 +203,8 @@ const dom = {
   theatreLabel: $('theatreLabel'),
   btnDrawerToggle: $('btnDrawerToggle'),
   btnDrawerClose: $('btnDrawerClose'),
+  btnMobileQuiz: $('btnMobileQuiz'),
+  btnMobileTeacher: $('btnMobileTeacher'),
   drawerBackdrop: $('drawerBackdrop'),
   sidePanel: $('sidePanel'),
   btnCollapseSide: $('btnCollapseSide'),
@@ -197,6 +226,9 @@ const dom = {
   playLabel: $('playLabel'),
   btnReset: $('btnReset'),
   speedSelect: $('speedSelect'),
+  btnMobile2D: $('btnMobile2D'),
+  btnMobileLayers: $('btnMobileLayers'),
+  transportToggles: document.querySelector('.transport-toggles'),
   btnTogLabels: $('btnTogLabels'),
   btnTogVectors: $('btnTogVectors'),
   btnTogBField: $('btnTogBField'),
@@ -204,6 +236,7 @@ const dom = {
   btnTogEco: $('btnTogEco'),
   tourBar: $('tourBar'),
   tourHeading: $('tourHeading'),
+  tourStepBadge: $('tourStepBadge'),
   tourTimeText: $('tourTimeText'),
   tourChapterDots: $('tourChapterDots'),
   tourProgress: $('tourProgress'),
@@ -212,10 +245,16 @@ const dom = {
   tourAudioNote: $('tourAudioNote'),
   tourProgressFill: $('tourProgressFill'),
   btnTourMute: $('btnTourMute'),
+  btnTourMuteIcon: $('btnTourMuteIcon'),
+  btnTourMuteText: $('btnTourMuteText'),
   btnTourPrev: $('btnTourPrev'),
   btnTourPlay: $('btnTourPlay'),
+  btnTourPlayIcon: $('btnTourPlayIcon'),
+  btnTourPlayText: $('btnTourPlayText'),
   btnTourNext: $('btnTourNext'),
   btnTourReplay: $('btnTourReplay'),
+  btnTourChapters: $('btnTourChapters'),
+  btnTour2D: $('btnTour2D'),
   btnTourClose: $('btnTourClose'),
   quizBackdrop: $('quizBackdrop'),
   quizModal: $('quizModal'),
@@ -303,17 +342,10 @@ function updateStaticCopy() {
   // Labels & tour static copy
   dom.tourHeading.textContent = t('tourHeading');
   dom.tourAudioNote.textContent = t('tourAudioNote');
-  if (dom.btnTourMute) {
-    const muted = tourAudio ? tourAudio.muted : false;
-    dom.btnTourMute.textContent = muted ? t('tourUnmute') : t('tourMute');
-    dom.btnTourMute.setAttribute('aria-pressed', muted ? 'true' : 'false');
+  if (dom.btnS0Toggle) {
+    dom.btnS0Toggle.textContent = s0MobileExpanded ? t('s0Collapse') : t('s0Expand');
   }
-  const tourPlaying = tourAudio ? tourAudio.isPlaying() : false;
-  dom.btnTourPlay.textContent = tourEnded
-    ? t('tourReplayAll')
-    : tourPlaying
-      ? (isZh() ? '暫停' : 'Pause')
-      : (isZh() ? '繼續' : 'Play');
+  syncTourButtonIconsAndLabels();
 
   renderStationTabs();
   renderPresetButtons();
@@ -322,6 +354,7 @@ function updateStaticCopy() {
   renderInspector();
   renderStudyDrawer();
   refreshEngineLabels();
+  syncCamHudUI();
   updateTransportUI();
   updateTourUI();
   syncPaperBackState();
@@ -389,15 +422,27 @@ function renderStudyDrawer() {
 
 function renderStationTabs() {
   dom.stationTabs.innerHTML = '';
+  if (dom.mobileStationSelect) dom.mobileStationSelect.innerHTML = '';
   for (const st of STATIONS) {
+    const label = isZh() ? st.zh : st.en;
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `station-tab${state.station === st.id ? ' active' : ''}`;
     b.setAttribute('aria-current', state.station === st.id ? 'page' : 'false');
     b.dataset.station = String(st.id);
-    b.innerHTML = `<span class="station-code">${st.code}</span><span>${isZh() ? st.zh : st.en}</span>`;
+    b.innerHTML = `<span class="station-code">${st.code}</span><span>${label}</span>`;
     b.addEventListener('click', () => setStation(st.id));
     dom.stationTabs.appendChild(b);
+
+    if (dom.mobileStationSelect) {
+      const opt = document.createElement('option');
+      opt.value = String(st.id);
+      opt.textContent = `${st.code} ${label}`;
+      dom.mobileStationSelect.appendChild(opt);
+    }
+  }
+  if (dom.mobileStationSelect) {
+    dom.mobileStationSelect.value = String(state.station);
   }
 }
 
@@ -646,6 +691,22 @@ function syncPaperBackState() {
   }
 }
 
+const CAM_LABEL_KEYS = {
+  iso: 'camIso',
+  front: 'camFront',
+  'paper-front': 'camPaperFront',
+  'paper-back': 'camPaperBack',
+  comm: 'camComm',
+  back: 'camBack',
+};
+
+function setCamMenuOpen(open) {
+  if (!dom.camHud || !dom.btnCamMenu) return;
+  const next = Boolean(open);
+  dom.camHud.classList.toggle('cam-open', next);
+  dom.btnCamMenu.setAttribute('aria-expanded', next ? 'true' : 'false');
+}
+
 function syncCamHudUI() {
   const allowed = getAllowedCamPresets();
   if (!allowed.includes(state.pres.camPreset)) {
@@ -656,6 +717,10 @@ function syncCamHudUI() {
     b.classList.toggle('hidden', !allowed.includes(cam));
     b.classList.toggle('active', cam === state.pres.camPreset);
   });
+  if (dom.camMenuLabel) {
+    const key = CAM_LABEL_KEYS[state.pres.camPreset] || 'camIso';
+    dom.camMenuLabel.textContent = t(key);
+  }
   syncPaperBackState();
 }
 
@@ -1769,6 +1834,7 @@ function setCamPreset(name) {
   const allowed = getAllowedCamPresets();
   if (!allowed.includes(name)) return;
   state.pres.camPreset = name;
+  setCamMenuOpen(false);
   syncCamHudUI();
   const cam = getCameraForStation(state.station, name, state.pres.explode);
   engine.flyTo(cam.pos, cam.target, 680, cam.up || [0, 1, 0]);
@@ -1790,13 +1856,41 @@ function applyPreset(presetId) {
   updateTelemetry();
 }
 
+function toggleMobile2D(force) {
+  const next = typeof force === 'boolean' ? force : !state.pres.mobile2dOpen;
+  state.pres.mobile2dOpen = next;
+  document.body.classList.toggle('mobile-2d-open', next);
+  if (dom.btnMobile2D) {
+    dom.btnMobile2D.classList.toggle('active', next);
+    dom.btnMobile2D.setAttribute('aria-pressed', next ? 'true' : 'false');
+  }
+  if (dom.btnTour2D) {
+    dom.btnTour2D.classList.toggle('active', next);
+    dom.btnTour2D.setAttribute('aria-pressed', next ? 'true' : 'false');
+  }
+  resizeAll();
+}
+
+function setMobileLayersOpen(open) {
+  const next = Boolean(open);
+  document.body.classList.toggle('mobile-layers-open', next);
+  if (dom.btnMobileLayers) {
+    dom.btnMobileLayers.classList.toggle('active', next);
+    dom.btnMobileLayers.setAttribute('aria-expanded', next ? 'true' : 'false');
+  }
+}
+
 function toggleTheatre(force) {
   const next = typeof force === 'boolean' ? force : !state.pres.theatreMode;
   state.pres.theatreMode = next;
   document.body.classList.toggle('theatre-mode', next);
   dom.btnTheatre.setAttribute('aria-pressed', next ? 'true' : 'false');
   dom.theatreLabel.textContent = next ? t('btnExitTheatre') : t('btnTheatre');
-  if (next) setDrawerOpen(false);
+  if (next) {
+    setDrawerOpen(false);
+    setMobileLayersOpen(false);
+    setCamMenuOpen(false);
+  }
   resizeAll();
 }
 
@@ -1805,6 +1899,10 @@ function setDrawerOpen(open) {
   dom.sidePanel.classList.toggle('drawer-open', state.pres.drawerOpen);
   dom.drawerBackdrop.classList.toggle('hidden', !state.pres.drawerOpen);
   dom.btnDrawerToggle.setAttribute('aria-expanded', state.pres.drawerOpen ? 'true' : 'false');
+  if (state.pres.drawerOpen) {
+    setMobileLayersOpen(false);
+    setCamMenuOpen(false);
+  }
 }
 
 function updateTransportUI() {
@@ -1824,15 +1922,31 @@ function updateTransportUI() {
   syncTog(dom.btnTogBField, state.pres.showBField);
   syncTog(dom.btnTogHand, state.pres.showHand);
   if (dom.btnTogEco) syncTog(dom.btnTogEco, Boolean(state.pres.ecoMode));
+  if (dom.btnMobile2D) syncTog(dom.btnMobile2D, Boolean(state.pres.mobile2dOpen));
+  if (dom.btnTour2D) syncTog(dom.btnTour2D, Boolean(state.pres.mobile2dOpen));
   dom.btnTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
   dom.btnQuizTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
+  if (dom.btnMobileTeacher) {
+    dom.btnMobileTeacher.classList.toggle('active', state.learn.teacherMode);
+    dom.btnMobileTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
+  }
 }
 
 // TOUR
 function syncLayoutClasses() {
   document.body.classList.toggle('theatre-mode', state.pres.theatreMode);
+  document.body.classList.toggle('mobile-2d-open', Boolean(state.pres.mobile2dOpen));
+  document.body.classList.toggle('tour-active', Boolean(state.learn.tourOpen));
   dom.btnTheatre.setAttribute('aria-pressed', state.pres.theatreMode ? 'true' : 'false');
   dom.theatreLabel.textContent = state.pres.theatreMode ? t('btnExitTheatre') : t('btnTheatre');
+  if (dom.btnMobile2D) {
+    dom.btnMobile2D.classList.toggle('active', Boolean(state.pres.mobile2dOpen));
+    dom.btnMobile2D.setAttribute('aria-pressed', state.pres.mobile2dOpen ? 'true' : 'false');
+  }
+  if (dom.btnTour2D) {
+    dom.btnTour2D.classList.toggle('active', Boolean(state.pres.mobile2dOpen));
+    dom.btnTour2D.setAttribute('aria-pressed', state.pres.mobile2dOpen ? 'true' : 'false');
+  }
   dom.workspace.classList.toggle('side-collapsed', state.pres.sideCollapsed);
   resizeAll();
 }
@@ -1863,6 +1977,41 @@ function getTourTrack(step, lang = isZh() ? 'zh' : 'en') {
   };
 }
 
+function syncTourButtonIconsAndLabels() {
+  if (dom.btnTourMute) {
+    const muted = tourAudio ? tourAudio.muted : false;
+    dom.btnTourMute.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    if (dom.btnTourMuteText) dom.btnTourMuteText.textContent = muted ? t('tourUnmute') : t('tourMute');
+    if (dom.btnTourMuteIcon) {
+      dom.btnTourMuteIcon.innerHTML = muted
+        ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line>'
+        : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>';
+    }
+  }
+  const playing = tourAudio ? tourAudio.isPlaying() : false;
+  if (dom.btnTourPlayText) {
+    dom.btnTourPlayText.textContent = tourEnded
+      ? t('tourReplayAll')
+      : playing
+        ? (isZh() ? '暫停' : 'Pause')
+        : (isZh() ? '繼續' : 'Play');
+  }
+  if (dom.btnTourPlayIcon) {
+    dom.btnTourPlayIcon.innerHTML = (tourEnded || !playing)
+      ? '<polygon points="6 4 20 12 6 20 6 4"></polygon>'
+      : '<rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect>';
+  }
+}
+
+function setTourDotsOpen(open) {
+  const next = Boolean(open);
+  dom.tourBar.classList.toggle('dots-open', next);
+  if (dom.btnTourChapters) {
+    dom.btnTourChapters.setAttribute('aria-expanded', next ? 'true' : 'false');
+    dom.btnTourChapters.classList.toggle('active', next);
+  }
+}
+
 function renderTourChapterDots() {
   if (!dom.tourChapterDots) return;
   if (dom.tourChapterDots.childElementCount !== TOUR_CHAPTERS.length) {
@@ -1875,7 +2024,10 @@ function renderTourChapterDots() {
       btn.dataset.tourStep = String(idx);
       btn.textContent = String(idx);
       btn.title = isZh() ? ch.zh.title : ch.en.title;
-      btn.addEventListener('click', () => applyTourChapter(idx, { autoPlay: true }));
+      btn.addEventListener('click', () => {
+        applyTourChapter(idx, { autoPlay: true });
+        if (window.innerWidth <= 680) setTourDotsOpen(false);
+      });
       dom.tourChapterDots.appendChild(btn);
     });
   }
@@ -1942,11 +2094,29 @@ function reloadTourAudioForLang(startSec = 0) {
 function openTour() {
   if (state.learn.quizOpen || quizDemoActive) closeQuiz(false);
   if (!state.learn.tourOpen) stateStack.push('tour', state);
+  setDrawerOpen(false);
+  setMobileLayersOpen(false);
+  setCamMenuOpen(false);
+  setTourDotsOpen(false);
   initTourAudio();
   state.learn.tourOpen = true;
   state.learn.tourStep = 0;
   tourEnded = false;
+  if (window.innerWidth <= 680) {
+    state.pres.mobile2dOpen = false;
+    document.body.classList.remove('mobile-2d-open');
+    if (dom.btnMobile2D) {
+      dom.btnMobile2D.classList.remove('active');
+      dom.btnMobile2D.setAttribute('aria-pressed', 'false');
+    }
+    if (dom.btnTour2D) {
+      dom.btnTour2D.classList.remove('active');
+      dom.btnTour2D.setAttribute('aria-pressed', 'false');
+    }
+  }
+  document.body.classList.add('tour-active');
   dom.tourBar.classList.remove('hidden');
+  resizeAll();
   applyTourChapter(0, { autoPlay: true });
   syncS0OverlayVisibility();
 }
@@ -1997,20 +2167,13 @@ function updateTourUI() {
   const copy = isZh() ? ch.zh : ch.en;
   dom.tourTitle.textContent = copy.title;
   dom.tourSubtitle.textContent = copy.subtitle;
-  const playing = tourAudio ? tourAudio.isPlaying() : false;
+  if (dom.tourStepBadge) {
+    dom.tourStepBadge.textContent = `${state.learn.tourStep + 1}/${TOUR_CHAPTERS.length}`;
+  }
   const loading = tourAudio ? tourAudio.isLoading() : false;
-  dom.btnTourPlay.textContent = tourEnded
-    ? t('tourReplayAll')
-    : playing
-      ? (isZh() ? '暫停' : 'Pause')
-      : (isZh() ? '繼續' : 'Play');
   dom.btnTourPrev.disabled = state.learn.tourStep <= 0;
   dom.btnTourNext.disabled = state.learn.tourStep >= TOUR_CHAPTERS.length - 1;
-  if (dom.btnTourMute) {
-    const muted = tourAudio ? tourAudio.muted : false;
-    dom.btnTourMute.textContent = muted ? t('tourUnmute') : t('tourMute');
-    dom.btnTourMute.setAttribute('aria-pressed', muted ? 'true' : 'false');
-  }
+  syncTourButtonIconsAndLabels();
   dom.tourAudioNote.textContent = tourEnded
     ? t('tourEnded')
     : loading
@@ -2025,6 +2188,8 @@ function closeTour() {
   state.learn.tourOpen = false;
   tourEnded = false;
   if (tourAudio) tourAudio.stop();
+  setTourDotsOpen(false);
+  document.body.classList.remove('tour-active');
   dom.tourBar.classList.add('hidden');
   stateStack.pop('tour', state);
   syncS0OverlayVisibility();
@@ -2304,8 +2469,10 @@ function renderQuiz() {
 function resizeAll() {
   const rect = dom.stage3d.getBoundingClientRect();
   engine.resize(rect.width, rect.height);
-  renderCrossSection2D(dom.cross2d, state);
-  renderGraph2D(dom.graph2d, state);
+  if (window.innerWidth > 680 || state.pres.mobile2dOpen) {
+    renderCrossSection2D(dom.cross2d, state);
+    renderGraph2D(dom.graph2d, state);
+  }
 }
 
 const ro = new ResizeObserver(() => resizeAll());
@@ -2313,9 +2480,74 @@ ro.observe(dom.stage3d);
 ro.observe(dom.cross2d.parentElement);
 ro.observe(dom.graph2d.parentElement);
 window.addEventListener('resize', () => {
-  if (window.innerWidth > 680) dom.mobileCaption.classList.add('hidden');
+  if (window.innerWidth > 680) {
+    dom.mobileCaption.classList.add('hidden');
+    setCamMenuOpen(false);
+    setMobileLayersOpen(false);
+  }
   resizeAll();
+  const nextPortrait = isPortraitStage();
+  if (nextPortrait !== lastPortraitMode) {
+    lastPortraitMode = nextPortrait;
+    snapCamForStation(state.station);
+  }
 });
+
+if (dom.mobileStationSelect) {
+  dom.mobileStationSelect.addEventListener('change', () => {
+    setStation(Number(dom.mobileStationSelect.value));
+  });
+}
+if (dom.btnCamMenu) {
+  dom.btnCamMenu.addEventListener('click', () => {
+    const open = dom.camHud ? !dom.camHud.classList.contains('cam-open') : false;
+    setCamMenuOpen(open);
+  });
+}
+dom.glCanvas.addEventListener('pointerdown', () => {
+  setCamMenuOpen(false);
+  setMobileLayersOpen(false);
+});
+if (dom.btnS0Toggle) {
+  dom.btnS0Toggle.addEventListener('click', () => {
+    s0MobileExpanded = !s0MobileExpanded;
+    dom.s0Overlay.classList.toggle('s0-expanded', s0MobileExpanded);
+    dom.btnS0Toggle.setAttribute('aria-expanded', s0MobileExpanded ? 'true' : 'false');
+    dom.btnS0Toggle.textContent = s0MobileExpanded ? t('s0Collapse') : t('s0Expand');
+  });
+}
+if (dom.btnTourChapters) {
+  dom.btnTourChapters.addEventListener('click', () => {
+    setTourDotsOpen(!dom.tourBar.classList.contains('dots-open'));
+  });
+}
+if (dom.btnTour2D) {
+  dom.btnTour2D.addEventListener('click', () => toggleMobile2D());
+}
+if (dom.btnMobile2D) {
+  dom.btnMobile2D.addEventListener('click', () => {
+    setMobileLayersOpen(false);
+    toggleMobile2D();
+  });
+}
+if (dom.btnMobileLayers) {
+  dom.btnMobileLayers.addEventListener('click', () => {
+    setMobileLayersOpen(!document.body.classList.contains('mobile-layers-open'));
+  });
+}
+if (dom.btnMobileQuiz) {
+  dom.btnMobileQuiz.addEventListener('click', () => {
+    setDrawerOpen(false);
+    openQuiz();
+  });
+}
+if (dom.btnMobileTeacher) {
+  dom.btnMobileTeacher.addEventListener('click', () => {
+    state.learn.teacherMode = !state.learn.teacherMode;
+    updateTransportUI();
+    if (state.learn.quizOpen) renderQuiz();
+  });
+}
 
 dom.btnLang.addEventListener('click', () => {
   state.prefs.lang = isZh() ? 'en' : 'zh';
@@ -2567,6 +2799,9 @@ if (dom.btnTogEco) {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (state.learn.quizOpen) { e.preventDefault(); closeQuiz(true); return; }
+    if (document.body.classList.contains('mobile-layers-open')) { e.preventDefault(); setMobileLayersOpen(false); return; }
+    if (dom.camHud && dom.camHud.classList.contains('cam-open')) { e.preventDefault(); setCamMenuOpen(false); return; }
+    if (dom.tourBar && dom.tourBar.classList.contains('dots-open')) { e.preventDefault(); setTourDotsOpen(false); return; }
     if (state.learn.tourOpen) { e.preventDefault(); closeTour(); return; }
     if (state.pres.drawerOpen) { e.preventDefault(); setDrawerOpen(false); return; }
     if (state.pres.theatreMode) { e.preventDefault(); toggleTheatre(false); return; }
@@ -2649,7 +2884,7 @@ function tick(nowMs) {
   }
 
   engine.sync(state, dt);
-  if (!state.pres.theatreMode) {
+  if (!state.pres.theatreMode && (window.innerWidth > 680 || state.pres.mobile2dOpen)) {
     renderCrossSection2D(dom.cross2d, state);
     renderGraph2D(dom.graph2d, state);
   }
@@ -2683,6 +2918,7 @@ if (state.pres.theatreMode) toggleTheatre(true);
 if (state.learn.tourOpen) openTour();
 if (state.learn.quizOpen) openQuiz();
 resizeAll();
+lastPortraitMode = isPortraitStage();
 snapCamForStation(state.station);
 engine.sync(state, 0.016);
 
@@ -2815,8 +3051,15 @@ window.__sim = {
   auditForceArrows: () => engine.auditForceArrows(),
   getSceneMetrics: () => engine.getMetrics(),
   getPhysicsSnapshot,
+  toggleMobile2D,
   getUiMetrics: () => {
     const c = dom.glCanvas.getBoundingClientRect();
+    const s3 = dom.stage3d.getBoundingClientRect();
+    const tb = document.querySelector('.topbar')?.getBoundingClientRect();
+    const tr = document.getElementById('transportBar');
+    const trStyle = tr ? getComputedStyle(tr) : null;
+    const tourVisible = dom.tourBar && !dom.tourBar.classList.contains('hidden');
+    const tourR = tourVisible ? dom.tourBar.getBoundingClientRect() : null;
     return {
       canvasW: Math.round(c.width),
       canvasH: Math.round(c.height),
@@ -2825,6 +3068,23 @@ window.__sim = {
       canvasHeightRatio: c.height / Math.max(1, window.innerHeight),
       htmlLang: document.documentElement.lang,
       scrollWidth: document.documentElement.scrollWidth,
+      topbarH: tb ? Math.round(tb.height) : 0,
+      stage3dRect: {
+        top: Math.round(s3.top),
+        bottom: Math.round(s3.bottom),
+        width: Math.round(s3.width),
+        height: Math.round(s3.height),
+      },
+      tourBarRect: tourR
+        ? {
+            top: Math.round(tourR.top),
+            bottom: Math.round(tourR.bottom),
+            width: Math.round(tourR.width),
+            height: Math.round(tourR.height),
+          }
+        : null,
+      transportHidden: trStyle ? trStyle.display === 'none' : true,
+      mobile2dOpen: Boolean(state.pres.mobile2dOpen),
     };
   },
 };

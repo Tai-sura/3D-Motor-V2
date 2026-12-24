@@ -657,42 +657,61 @@ body.theatre-mode .stage2d {
   z-index: 9;
 }
 
-/* Guided Tour Bar */
+/* Guided Tour Bar (floats inside stage3d grid cell on desktop, docks below on mobile) */
 .tour-bar {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  max-width: 720px;
-  margin: 0 auto;
+  grid-column: 1;
+  grid-row: 1;
+  align-self: end;
+  justify-self: center;
+  width: calc(100% - 24px);
+  max-width: 860px;
+  margin: 0 12px 12px;
   padding: 10px 13px;
   border-radius: var(--radius-md);
   background: rgba(10, 15, 28, 0.94);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(245, 158, 11, 0.52);
   z-index: 16;
-}
-
-.tour-top {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "head ctrl mact"
+    "dots dots dots"
+    "prog prog prog"
+    "title title title"
+    "sub sub sub"
+    "note note note";
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  column-gap: 8px;
 }
 
 .tour-heading-group {
+  grid-area: head;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
   flex-wrap: wrap;
+  overflow: hidden;
 }
 
 .tour-heading {
   font-size: 11px;
   font-weight: 700;
   color: var(--gold);
+  white-space: nowrap;
+}
+
+.tour-step-badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold);
+  background: var(--gold-dim);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
 }
 
 .tour-time {
@@ -707,10 +726,25 @@ body.theatre-mode .stage2d {
 }
 
 .tour-controls {
+  grid-area: ctrl;
   display: flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+
+.tour-controls .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.tour-top-mobile-actions {
+  grid-area: mact;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .tour-controls .btn-sm[aria-pressed="true"] {
@@ -720,6 +754,7 @@ body.theatre-mode .stage2d {
 }
 
 .tour-chapter-dots {
+  grid-area: dots;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -762,15 +797,21 @@ body.theatre-mode .stage2d {
 }
 
 .tour-progress {
+  grid-area: prog;
   position: relative;
   width: 100%;
   height: 6px;
   background: var(--bg-3);
   border-radius: 999px;
   margin: 7px 0;
-  overflow: hidden;
+  overflow: visible;
   cursor: pointer;
   touch-action: none;
+}
+.tour-progress::before {
+  content: '';
+  position: absolute;
+  inset: -8px 0;
 }
 .tour-progress:hover {
   background: rgba(51, 65, 85, 0.95);
@@ -789,21 +830,40 @@ body.theatre-mode .stage2d {
 }
 
 .tour-title {
+  grid-area: title;
   font-size: 13.5px;
   font-weight: 700;
   color: var(--text);
 }
 
 .tour-subtitle {
+  grid-area: sub;
   margin-top: 2px;
   font-size: 12px;
   color: var(--text-soft);
 }
 
 .tour-audio-note {
+  grid-area: note;
   margin-top: 5px;
   font-size: 10.5px;
   color: var(--muted);
+}
+
+.mobile-quick-bar {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-0);
+}
+.mobile-quick-bar .btn-chip {
+  flex: 1 1 0;
+  min-height: 44px;
+}
+.cam-caret {
+  font-size: 10px;
+  opacity: 0.78;
 }
 
 /* 2D PLOTS DOCK */
@@ -1957,6 +2017,20 @@ input[type="range"] {
   }
 }
 
+@media (min-width: 681px) {
+  .mobile-station-select,
+  .mobile-quick-bar,
+  .cam-menu-trigger,
+  .s0-toggle-btn,
+  .tour-step-badge,
+  .tour-chapters-btn,
+  .tour-2d-btn,
+  #btnMobile2D,
+  #btnMobileLayers {
+    display: none !important;
+  }
+}
+
 @media (max-width: 680px) {
   .app-shell {
     grid-template-rows: auto minmax(0, 1fr) auto;
@@ -1964,11 +2038,64 @@ input[type="range"] {
   .assumptions-bar {
     display: none;
   }
+  .topbar {
+    flex-wrap: nowrap;
+    gap: 5px;
+    padding: 4px 8px;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+  }
+  .brand-text {
+    display: none;
+  }
   .brand-title {
     font-size: 13px;
   }
+  .station-tabs {
+    display: none;
+  }
+  .mobile-station-select {
+    display: block !important;
+    flex: 1 1 0;
+    min-width: 112px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(245, 158, 11, 0.48);
+    background: var(--bg-2);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 700;
+    font-family: inherit;
+    text-overflow: ellipsis;
+  }
+  body.theatre-mode .mobile-station-select {
+    display: none !important;
+  }
+  body.theatre-mode .topbar-brand {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  body.theatre-mode .brand-text {
+    display: block;
+    min-width: 0;
+    flex: 1;
+  }
+  body.theatre-mode .brand-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .topbar-actions {
     gap: 4px;
+  }
+  .topbar-actions #btnQuiz,
+  .topbar-actions #btnTeacher {
+    display: none;
   }
   .topbar-actions .btn-chip span {
     display: none;
@@ -2001,6 +2128,7 @@ input[type="range"] {
   }
   .topbar-actions #btnLang {
     font-size: 11px;
+    padding: 0 6px;
   }
   .labels-overlay {
     display: none !important;
@@ -2008,22 +2136,39 @@ input[type="range"] {
   .cam-hud {
     top: 8px;
     left: 8px;
+    background: rgba(14, 20, 34, 0.78);
+    padding: 2px;
+    flex-direction: column;
+    align-items: stretch;
     max-width: calc(100% - 16px);
-    overflow-x: auto;
-    scrollbar-width: none;
   }
-  .cam-hud::-webkit-scrollbar {
+  .cam-hud:not(.cam-open) .hud-btn[data-cam] {
     display: none;
   }
+  .cam-hud .cam-menu-trigger {
+    min-height: 44px;
+    min-width: 78px;
+    gap: 5px;
+    padding: 0 10px;
+    color: var(--text);
+  }
+  .cam-hud.cam-open .hud-btn[data-cam] {
+    justify-content: flex-start;
+    padding: 0 10px;
+  }
   .stage-badge {
-    top: auto;
-    bottom: 8px;
+    top: 8px;
     right: 8px;
-    max-width: calc(100% - 16px);
+    bottom: auto;
+    max-width: calc(100% - 116px);
     font-size: 10.5px;
+    padding: 5px 8px;
+  }
+  body.tour-active .stage-badge {
+    display: none;
   }
   .mobile-caption {
-    bottom: 40px;
+    bottom: 8px;
   }
   .s0-overlay {
     left: 8px;
@@ -2032,9 +2177,52 @@ input[type="range"] {
     width: auto;
     max-width: none;
     padding: 10px 11px;
-    max-height: 54%;
+    max-height: 62%;
     overflow-y: auto;
     z-index: 12;
+  }
+  .s0-head {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .s0-title {
+    font-size: 12.5px;
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .s0-overlay.s0-expanded .s0-title {
+    white-space: normal;
+  }
+  .s0-toggle-btn {
+    flex-shrink: 0;
+    padding: 0 9px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .s0-overlay:not(.s0-expanded) .s0-lead,
+  .s0-overlay:not(.s0-expanded) .s0-chain,
+  .s0-overlay:not(.s0-expanded) .s0-rule {
+    display: none;
+  }
+  .s0-overlay:not(.s0-expanded) {
+    padding: 7px 9px;
+  }
+  .s0-overlay:not(.s0-expanded) .s0-cta-row {
+    margin-top: 6px;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .s0-overlay:not(.s0-expanded) .s0-cta-row button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 8px;
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .s0-chain {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2042,69 +2230,239 @@ input[type="range"] {
   .s0-excluded {
     display: none;
   }
+  /* Default-collapsed 2D plots on portrait phone */
   .workspace {
-    grid-template-rows: minmax(0, 1fr) 138px;
+    grid-template-rows: minmax(0, 1fr);
   }
   .stage2d {
+    display: none;
+  }
+  body.mobile-2d-open:not(.theatre-mode):not(.tour-active) .workspace {
+    grid-template-rows: minmax(0, 1fr) 144px;
+  }
+  body.mobile-2d-open:not(.theatre-mode):not(.tour-active) .stage2d {
+    display: grid;
     grid-template-columns: minmax(110px, 0.72fr) minmax(0, 1.28fr);
   }
-  /* Reserve NON-collapsing 76px bottom-right safe zone on outer wrapper */
+  /* Zero-truncation transport bar reserving NON-collapsing 76px bottom-right safe zone */
   .transport-bar {
     padding: 5px 78px 5px 8px;
     overflow: hidden;
   }
   .transport-inner {
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 5px;
+    overflow: visible;
+    gap: 4px;
   }
-  .transport-inner::-webkit-scrollbar {
+  .transport-left {
+    width: 100%;
+    flex-shrink: 1;
+    gap: 4px;
+    min-width: 0;
+  }
+  #btnPlay #playLabel,
+  #btnReset span {
     display: none;
   }
-  .transport-left,
-  .transport-toggles {
-    flex-shrink: 0;
-    gap: 4px;
+  #btnPlay,
+  #btnReset {
+    padding: 0;
+    width: 44px;
+    flex: 0 0 44px;
   }
   .speed-control span {
     display: none;
   }
   .speed-control select {
     min-height: 44px;
+    min-width: 58px;
+    max-width: 64px;
+    padding: 0 3px;
+    font-size: 11px;
   }
-  .tour-bar {
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
-    padding: 8px 9px;
-  }
-  .tour-controls {
-    width: 100%;
-    flex-wrap: nowrap;
-    gap: 3px;
-  }
-  .tour-controls .btn-sm {
-    flex: 1 1 auto;
-    min-width: 0;
+  #btnMobile2D,
+  #btnMobileLayers {
+    flex: 1 1 0;
+    min-width: 52px;
     padding: 0 6px;
     font-size: 11px;
     white-space: nowrap;
   }
-  .tour-controls .btn-close-x {
-    flex: 0 0 44px;
+  .transport-toggles {
+    display: none;
+  }
+  #btnTogLabels {
+    display: none;
+  }
+  body.mobile-layers-open .transport-toggles {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 58px;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 10px;
+    border-radius: var(--radius-md);
+    background: rgba(11, 17, 32, 0.96);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--line-strong);
+  }
+  body.mobile-layers-open .transport-toggles .btn-tog {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+  /* Mobile Tour Auto-Focus & Docked Tour Bar (zero overlap on 3D) */
+  body.tour-active .transport-bar {
+    display: none;
+  }
+  body.tour-active .app-shell {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  body.tour-active .workspace {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  body.tour-active.mobile-2d-open .workspace {
+    grid-template-rows: minmax(0, 1fr) 126px auto;
+  }
+  body.tour-active.mobile-2d-open .stage2d {
+    display: grid;
+    grid-row: 2;
+    grid-template-columns: minmax(110px, 0.72fr) minmax(0, 1.28fr);
+  }
+  body.tour-active .tour-bar {
+    grid-column: 1;
+    grid-row: 2;
+    position: static;
+    align-self: stretch;
+    justify-self: stretch;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    border-radius: 12px 12px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 7px 10px 8px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "head mact"
+      "dots dots"
+      "prog prog"
+      "title title"
+      "sub sub"
+      "ctrl ctrl";
+  }
+  body.tour-active.mobile-2d-open .tour-bar {
+    grid-row: 3;
+  }
+  .tour-heading {
+    display: none;
+  }
+  .tour-audio-note {
+    display: none;
+  }
+  .tour-heading-group {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .tour-top-mobile-actions .btn-sm {
+    min-height: 36px;
+    height: 36px;
+    min-width: 36px;
+    padding: 0 8px;
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .tour-top-mobile-actions .btn-close-x {
+    min-width: 36px;
     padding: 0;
+    justify-content: center;
+  }
+  .tour-chapters-btn.active,
+  .tour-2d-btn.active {
+    border-color: var(--cyan);
+    background: var(--cyan-dim);
+    color: #cffafe;
   }
   .tour-chapter-dots {
-    gap: 2.5px;
+    display: none;
   }
-  .tour-dot {
+  .tour-bar.dots-open .tour-chapter-dots {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+    margin: 6px 0 2px;
+  }
+  .tour-bar .tour-dot {
     flex: 1 1 0;
     min-width: 0;
     padding: 0;
-    font-size: 10px;
-    height: 22px;
+    font-size: 11px;
+    height: 32px;
   }
-  .tour-audio-note {
+  .tour-progress {
+    margin: 6px 0 5px;
+  }
+  .tour-title {
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tour-subtitle {
+    font-size: 11.5px;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .tour-controls {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    margin-top: 6px;
+    padding-right: 78px;
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  .tour-controls .btn-sm {
+    min-height: 40px;
+    height: 40px;
+    min-width: 44px;
+    padding: 0 8px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  #btnTourMute .tour-btn-text,
+  #btnTourPrev .tour-btn-text,
+  #btnTourNext .tour-btn-text,
+  #btnTourReplay .tour-btn-text {
+    display: none;
+  }
+  #btnTourMute,
+  #btnTourPrev,
+  #btnTourNext,
+  #btnTourReplay {
+    flex: 0 0 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+  .tour-play-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 8px;
+    border-color: rgba(245, 158, 11, 0.55);
+    background: var(--gold-dim);
+    color: #fde68a;
+  }
+  .tour-bar:not(.dots-open) .tour-replay-btn {
     display: none;
   }
 }

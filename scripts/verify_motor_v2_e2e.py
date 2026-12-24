@@ -91,7 +91,17 @@ def check_viewport(browser, w, h, tag, errors, report):
         page.wait_for_timeout(250)
         tm = page.evaluate("() => window.__sim.getUiMetrics()")
         theatre_ratio = tm["canvasHeightRatio"]
+        topbar_clipped = page.evaluate("""(vw) => {
+          const bad = [];
+          for (const el of document.querySelectorAll('.topbar button')) {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) continue;
+            if (r.right > vw + 0.5) bad.push({ id: el.id || el.textContent.trim(), right: Math.round(r.right) });
+          }
+          return bad;
+        }""", w)
         page.screenshot(path=str(OUT_DIR / f"{tag}_theatre.png"))
+        assert not topbar_clipped, f"[{tag}] theatre topbar buttons clipped past {w}px: {topbar_clipped}"
         assert theatre_ratio >= 0.68, f"[{tag}] theatre clear canvas ratio {theatre_ratio:.3f} < 0.68"
         page.evaluate("() => window.__sim.toggleTheatre(false)")
 
@@ -686,6 +696,144 @@ def verify_all_controls(browser, errors, report):
     ctx.close()
 
 
+def verify_mobile_option_a(browser, errors, report):
+    # 1. Standard iPhone 390x844 default clear 3D & interactive popovers
+    ctx844 = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=1, is_mobile=True, has_touch=True)
+    p844 = ctx844.new_page()
+    p844.on("pageerror", lambda e: errors.append(f"[mob844] pageerror: {e}"))
+    p844.on("console", lambda m: errors.append(f"[mob844] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(p844)
+    m844 = p844.evaluate("() => window.__sim.getUiMetrics()")
+    assert m844["topbarH"] <= 58, f"Expected single-row mobile topbar <=58px, got {m844['topbarH']}"
+    assert m844["scrollWidth"] <= m844["viewportW"] + 1, f"Mobile 844 overflow: {m844}"
+    assert m844["canvasHeightRatio"] >= 0.72, f"Expected default mobile 3D height ratio >=0.72, got {m844['canvasHeightRatio']:.3f}"
+
+    # Verify zero truncated buttons inside .transport-bar
+    tr_trunc = p844.evaluate("""() => {
+      const bad = [];
+      for (const el of document.querySelectorAll('.transport-bar button')) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (el.scrollWidth > el.clientWidth + 2) bad.push(el.id || el.textContent.trim());
+      }
+      return bad;
+    }""")
+    assert not tr_trunc, f"Truncated mobile transport buttons: {tr_trunc}"
+
+    # Verify S0 starts slim (<= 135px) and expands cleanly
+    s0_h_slim = p844.evaluate("() => Math.round(document.getElementById('s0Overlay').getBoundingClientRect().height)")
+    assert s0_h_slim <= 135, f"Expected slim mobile S0 card <=135px, got {s0_h_slim}px"
+    p844.click("#btnS0Toggle")
+    p844.wait_for_timeout(150)
+    s0_chain_vis = p844.evaluate("() => getComputedStyle(document.getElementById('s0Chain')).display !== 'none'")
+    assert s0_chain_vis, "S0 chain did not expand on mobile toggle"
+    p844.click("#btnS0Toggle")
+    ctx844.close()
+
+    # 2. Realistic iPhone Safari 390x670 (exact height matching user's device screenshot)
+    ctx = browser.new_context(viewport={"width": 390, "height": 670}, device_scale_factor=1, is_mobile=True, has_touch=True)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[mob670] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[mob670] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(page)
+    page.screenshot(path=str(OUT_DIR / "iphone_safari_670_s0.png"))
+
+    # Switch via mobileStationSelect to S3
+    page.select_option("#mobileStationSelect", "3")
+    page.wait_for_timeout(750)
+    assert page.evaluate("() => window.__sim.getState().station") == 3
+
+    # Camera pill dropdown open & select front -> auto-closes
+    page.click("#btnCamMenu")
+    page.wait_for_timeout(120)
+    assert page.evaluate("() => document.querySelector('.cam-hud').classList.contains('cam-open')")
+    page.click(".cam-hud .hud-btn[data-cam='front']")
+    page.wait_for_timeout(120)
+    assert not page.evaluate("() => document.querySelector('.cam-hud').classList.contains('cam-open')")
+    page.click("#btnCamMenu")
+    page.click(".cam-hud .hud-btn[data-cam='iso']")
+    page.wait_for_timeout(450)
+
+    # Layers popover open/close
+    page.click("#btnMobileLayers")
+    page.wait_for_timeout(140)
+    assert page.evaluate("() => document.body.classList.contains('mobile-layers-open')")
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+    page.screenshot(path=str(OUT_DIR / "iphone_safari_670_layers_open.png"))
+    page.click("#btnMobileLayers")
+
+    # Mobile 2D plot toggle open/close
+    page.click("#btnMobile2D")
+    page.wait_for_timeout(200)
+    s2d_h = page.evaluate("() => Math.round(document.getElementById('stage2d').getBoundingClientRect().height)")
+    assert s2d_h >= 120, f"Expected mobile 2D plots height >=120px when open, got {s2d_h}px"
+    page.screenshot(path=str(OUT_DIR / "iphone_safari_670_s3_2d_open.png"))
+    page.click("#btnMobile2D")
+    page.wait_for_timeout(160)
+
+    # Open Tour -> docked below 3D with ZERO overlap, transport hidden, >= 400px 3D stage height
+    page.click("#btnTour")
+    page.wait_for_function("() => window.__sim.getTourState().open === true", timeout=10000)
+    page.evaluate("() => window.__sim.setTourStep(11)")
+    page.wait_for_function("() => { const ts = window.__sim.getTourState(); return ts.step === 11 && ts.duration > 3 && (ts.src || '').includes('tour_zh/ch11.mp3'); }", timeout=15000)
+    page.wait_for_timeout(850)
+    mt5 = page.evaluate("() => window.__sim.getUiMetrics()")
+    assert mt5["transportHidden"] is True, f"Transport bar should be hidden during mobile tour: {mt5}"
+    assert mt5["tourBarRect"] is not None, "Expected visible tourBarRect"
+    assert mt5["tourBarRect"]["top"] >= mt5["stage3dRect"]["bottom"] - 1, (
+        f"Mobile tour bar overlapped 3D stage: tourTop={mt5['tourBarRect']['top']} < stageBottom={mt5['stage3dRect']['bottom']}"
+    )
+    assert mt5["stage3dRect"]["height"] >= 400, f"Expected clear 3D stage >=400px on 670px phone, got {mt5['stage3dRect']['height']}"
+    assert mt5["scrollWidth"] <= mt5["viewportW"] + 1, f"Mobile tour overflow: {mt5}"
+    page.screenshot(path=str(OUT_DIR / "iphone_safari_670_s5_tour.png"))
+
+    # Expand 12-chapter grid inside tour bar
+    page.click("#btnTourChapters")
+    page.wait_for_timeout(160)
+    assert page.evaluate("() => document.getElementById('tourBar').classList.contains('dots-open')")
+    safe_violations = page.evaluate("""() => {
+      const bad = [];
+      for (const el of document.querySelectorAll('.tour-controls button')) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.right > 390 - 74) bad.push({ id: el.id || el.textContent.trim(), right: Math.round(r.right) });
+      }
+      return bad;
+    }""")
+    page.screenshot(path=str(OUT_DIR / "iphone_safari_670_s5_tour_chapters.png"))
+    assert not safe_violations, f"Mobile expanded tour controls entered 76px safe zone: {safe_violations}"
+
+    # Jump to S3 DC Motor chapter (ch05) and confirm auto-collapse dots + zero overlap
+    page.click(".tour-dot[data-tour-step='5']")
+    page.wait_for_function("() => window.__sim.getTourState().step === 5", timeout=10000)
+    page.wait_for_timeout(800)
+    assert not page.evaluate("() => document.getElementById('tourBar').classList.contains('dots-open')")
+    page.screenshot(path=str(OUT_DIR / "iphone_safari_670_s3_tour.png"))
+
+    # Close tour via #btnTourClose -> transport returns & audio stops IDLE
+    page.click("#btnTourClose")
+    page.wait_for_timeout(220)
+    post_m = page.evaluate("() => window.__sim.getUiMetrics()")
+    post_ts = page.evaluate("() => window.__sim.getTourState()")
+    assert post_m["transportHidden"] is False, "Transport bar did not return after closing tour"
+    assert post_ts["audioState"] == "IDLE", f"Audio did not stop on closeTour: {post_ts}"
+
+    report["mobileOptionA"] = {
+        "m844TopbarH": m844["topbarH"],
+        "m844Default3DRatio": round(m844["canvasHeightRatio"], 3),
+        "m844S0SlimH": s0_h_slim,
+        "m844TransportTruncated": tr_trunc,
+        "m670TourStage3DH": mt5["stage3dRect"]["height"],
+        "m670TourStage3DRatio": round(mt5["stage3dRect"]["height"] / 670, 3),
+        "m670TourBarH": mt5["tourBarRect"]["height"],
+        "m670ZeroOverlap": mt5["tourBarRect"]["top"] >= mt5["stage3dRect"]["bottom"] - 1,
+        "m670TransportHiddenInTour": mt5["transportHidden"],
+        "m6702DOpenH": s2d_h,
+        "m670CloseRestored": not post_m["transportHidden"] and post_ts["audioState"] == "IDLE",
+    }
+    ctx.close()
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -708,6 +856,7 @@ def main():
             check_viewport(browser, w, h, tag, errors, report["viewports"])
         run_functional_flows(browser, errors, report)
         verify_all_controls(browser, errors, report)
+        verify_mobile_option_a(browser, errors, report)
         browser.close()
 
     report["errors"] = errors
