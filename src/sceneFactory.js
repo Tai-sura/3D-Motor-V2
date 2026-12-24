@@ -2696,10 +2696,11 @@ export class EmSceneEngine {
     const clampedDt = Math.min(dtSec, 0.05);
     this._lastDt = clampedDt;
     if (!p.paused) {
-      this.pulseTime += clampedDt * (p.speed || 1);
+      this.pulseTime += clampedDt * (p.speed || 0.25);
     }
     if (p.animateCurrent !== false && !this._prefersReducedMotion) {
-      this.flowTime += clampedDt * (p.paused ? 0.65 : p.speed || 1);
+      const flowSpd = p.paused ? Math.min(0.65, p.speed || 0.25) : (p.speed || 0.25);
+      this.flowTime += clampedDt * flowSpd;
     }
 
     // Station visibility

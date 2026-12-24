@@ -384,6 +384,8 @@ def verify_all_controls(browser, errors, report):
 
     # ---- S0 Overview: housing view modes + explode slider + overlay hide/restore + Box3 zero-overlap ----
     assert page.evaluate("() => window.__sim.getState().station") == 0
+    assert page.evaluate("() => window.__sim.getState().pres.speed") == 0.25, "Default boot speed should be 0.25"
+    assert page.input_value("#speedSelect") == "0.25", "Default #speedSelect should be 0.25"
     page.click("#stationControls button[data-value='exterior']")
     page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.xray === false && m.sectionActive === false; }", timeout=10000)
     m = page.evaluate("() => window.__sim.getSceneMetrics()")
@@ -519,11 +521,16 @@ def verify_all_controls(browser, errors, report):
     assert after_sl != before_sl, f"ctrlAngleSlider did not live-sync while playing: {before_sl} -> {after_sl}"
     page.click("#btnPlay")
 
-    # Reset button restores defaults cleanly
+    # Reset button restores defaults cleanly (including 0.25x speed)
     page.evaluate("() => window.__sim.setExplode(0.6)")
+    page.select_option("#speedSelect", "1")
+    page.wait_for_timeout(80)
+    assert page.evaluate("() => window.__sim.getState().pres.speed") == 1, "speedSelect did not update state.pres.speed to 1"
     page.click("#btnReset")
     page.wait_for_timeout(200)
     assert page.evaluate("() => window.__sim.getState().pres.explode") == 0
+    assert page.evaluate("() => window.__sim.getState().pres.speed") == 0.25, "btnReset did not restore speed to 0.25"
+    assert page.input_value("#speedSelect") == "0.25", "btnReset did not restore #speedSelect to 0.25"
 
     # ---- S4 Keyframes, poleSwap, load, slip/commutator ----
     page.evaluate("() => window.__sim.setStation(4)")
@@ -574,6 +581,7 @@ def verify_all_controls(browser, errors, report):
     assert page.evaluate("() => window.__sim.getState().station") == 5
 
     report["controlsAudit"] = {
+        "defaultSpeed025Verified": True,
         "s0ExplodeZeroOverlap": len(s0_audit["overlaps"]) == 0,
         "s0ExplodeMinGap": s0_audit["minGap"],
         "s1TogglesAndSliders": True,

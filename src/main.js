@@ -2236,7 +2236,7 @@ dom.btnReset.addEventListener('click', () => {
 });
 
 dom.speedSelect.addEventListener('change', () => {
-  state.pres.speed = Number(dom.speedSelect.value) || 1;
+  state.pres.speed = Number(dom.speedSelect.value) || 0.25;
 });
 
 dom.btnTogLabels.addEventListener('click', () => {
@@ -2308,11 +2308,14 @@ function tick(nowMs) {
 
   // Always advance 2D/3D conventional-current animation phase even while paused
   if (state.pres.animateCurrent !== false) {
-    state.pres._flowPhase = ((state.pres._flowPhase || 0) + dt * (state.pres.paused ? 0.65 : state.pres.speed || 1) * 0.85) % 1;
+    const flowSpd = state.pres.paused
+      ? Math.min(0.65, state.pres.speed || 0.25)
+      : (state.pres.speed || 0.25);
+    state.pres._flowPhase = ((state.pres._flowPhase || 0) + dt * flowSpd * 0.85) % 1;
   }
 
   if (!state.pres.paused) {
-    const spd = state.pres.speed || 1;
+    const spd = state.pres.speed || 0.25;
     if (state.station === 0) {
       state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + 0.7 * dt * spd);
     } else if (state.station === 3) {
@@ -2464,6 +2467,13 @@ window.__sim = {
   },
   setAngleDeg: (deg) => { state.sci.thetaRad = normalizeAngleRad((Number(deg) * Math.PI) / 180); updateTelemetry(); },
   setPaused: (v) => { state.pres.paused = Boolean(v); if (!state.pres.paused) applyGapInertiaNudgeIfNeeded(); updateTransportUI(); },
+  setSpeed: (v) => {
+    const n = Number(v);
+    if ([0.25, 0.5, 1, 1.5, 2].includes(n)) {
+      state.pres.speed = n;
+      updateTransportUI();
+    }
+  },
   applyPreset,
   toggleTheatre,
   openTour,

@@ -63,7 +63,7 @@ export function createInitialState() {
     },
     pres: {
       paused: false,
-      speed: 1.0,
+      speed: 0.25,
       viewMode: 'cutaway', // 'exterior' | 'cutaway' | 'xray'
       explode: 0.0,
       showLabels: true,
@@ -156,6 +156,7 @@ const VALID_HAND = new Set(['none', 'left', 'right', 'both']);
 const VALID_S1_MODE = new Set(['wire', 'coil', 'solenoid']);
 const VALID_S2_MODE = new Set(['wire', 'parallel', 'charge']);
 const VALID_CAM = new Set(['iso', 'front', 'comm', 'back', 'paper-front', 'paper-back']);
+const VALID_SPEED = new Set([0.25, 0.5, 1, 1.5, 2]);
 
 /**
  * Explicit allowlist URL deep-link parser (internal QA / teacher use only).
@@ -238,6 +239,10 @@ export function applyAllowlistedDeepLinks(state, search = window.location.search
   const ex = num('explode', 0, 1);
   if (ex !== null) state.pres.explode = ex;
   if (q.get('paused') === '1') state.pres.paused = true;
+  if (q.has('speed')) {
+    const sp = Number(q.get('speed'));
+    if (VALID_SPEED.has(sp)) state.pres.speed = sp;
+  }
   if (q.get('theatre') === '1') state.pres.theatreMode = true;
   if (q.get('teacher') === '1') state.learn.teacherMode = true;
   if (q.get('tour') === '1') state.learn.tourOpen = true;
