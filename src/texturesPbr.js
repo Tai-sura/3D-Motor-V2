@@ -553,6 +553,7 @@ export function createBadgeTexture(symbol, bgHex = '#0f172a', fgHex = '#f59e0b',
 export function createStudioEnvironment(renderer) {
   const envScene = new THREE.Scene();
   envScene.background = new THREE.Color(0x0b101b);
+  const tempMeshes = [];
   const panel = (color, intensity, w, h, pos, lookAt = [0, 0, 0]) => {
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
@@ -564,6 +565,7 @@ export function createStudioEnvironment(renderer) {
     m.position.set(pos[0], pos[1], pos[2]);
     m.lookAt(lookAt[0], lookAt[1], lookAt[2]);
     envScene.add(m);
+    tempMeshes.push(m);
   };
   panel(0xfff3dc, 6.2, 7.0, 2.2, [4.5, 5.2, 4.0]);   // Warm key softbox
   panel(0xfff8eb, 4.5, 9.0, 1.4, [0.0, 6.5, 0.5]);   // Overhead strip
@@ -575,5 +577,9 @@ export function createStudioEnvironment(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const tex = pmrem.fromScene(envScene, 0.025).texture;
   pmrem.dispose();
+  for (const m of tempMeshes) {
+    if (m.geometry) m.geometry.dispose();
+    if (m.material) m.material.dispose();
+  }
   return tex;
 }

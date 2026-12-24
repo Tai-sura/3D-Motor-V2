@@ -68,7 +68,7 @@ export function createFluxShaderMaterial({
       varying float vEndFade;
       void main() {
         float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float core = pow(clamp(ndv, 0.0, 1.0), 0.62);
+        float core = pow(max(clamp(ndv, 0.0, 1.0), 1e-4), 0.62);
         vec3 cLow = vec3(0.03, 0.52, 0.78);   // deep sky-cyan (weak return / core-interior muted)
         vec3 cMid = vec3(0.13, 0.82, 0.93);   // V2 electric cyan #22d3ee
         vec3 cHigh = vec3(0.32, 0.90, 0.97);  // crisp ice-cyan (< 1.0, never flat white!)
@@ -76,7 +76,7 @@ export function createFluxShaderMaterial({
           ? mix(cLow, cMid, vStrength * 2.0)
           : mix(cMid, cHigh, (vStrength - 0.5) * 2.0);
         float wave = 0.5 + 0.5 * sin((vArcT * uPulseFreq - uPhase * uFlowDir) * 6.2831853);
-        float pulse = pow(wave, 8.0) * uPulseAmp;
+        float pulse = pow(max(wave, 1e-4), 8.0) * uPulseAmp;
         col = mix(col, vec3(0.46, 0.94, 0.99), clamp(pulse * 0.58, 0.0, 0.65));
         col *= (0.76 + 0.28 * core);
         float alpha = mix(uAlphaMin, uAlphaMax, vStrength) * (0.58 + 0.42 * core);
@@ -1111,34 +1111,48 @@ export function createParallelWiresFieldController() {
   };
 
   const update = ({ half, I1, I2, sameDir, showB }) => {
-    group.visible = showB && (Math.abs(I1) > 0.05 || Math.abs(I2) > 0.05);
+    const has1 = Math.abs(I1) > 0.05;
+    const has2 = Math.abs(I2) > 0.05;
+    group.visible = showB && (has1 || has2);
     if (!group.visible) return;
     const s1 = I1 >= 0 ? 1 : -1;
     const s2 = sameDir ? s1 : -s1;
-    const ratio = Math.abs(I1) > 0.05 ? Math.abs(I2) / Math.abs(I1) : 1.0;
-    const key = `${half.toFixed(2)}|${s1}|${s2}|${ratio.toFixed(1)}`;
+    const ratio = has1 ? Math.abs(I2) / Math.abs(I1) : 1.0;
+    const key = `${half.toFixed(2)}|${has1 ? s1 : 0}|${has2 ? s2 : 0}|${ratio.toFixed(1)}`;
     if (key === cacheKey) return;
     cacheKey = key;
 
     clearAndDisposeGroup(group, sharedGeos);
 
-    const w1 = s1 * 1.0;
-    const w2 = s2 * THREE.MathUtils.clamp(ratio, 0.25, 2.5);
-    const seedSpecs = sameDir
+    const w1 = has1 ? s1 * 1.0 : 0;
+    const w2 = has2 ? s2 * (has1 ? THREE.MathUtils.clamp(ratio, 0.25, 2.5) : 1.0) : 0;
+    const seedSpecs = !has1 && has2
       ? [
-          { sx: -half - 0.28, sz: 0 },
           { sx: half + 0.28, sz: 0 },
-          { sx: -half - 0.62, sz: 0 },
-          { sx: -half - 0.96, sz: 0 },
-        ]
-      : [
-          { sx: -half + 0.24, sz: 0 },
-          { sx: -half + 0.42, sz: 0 },
-          { sx: -half - 0.56, sz: 0 },
-          { sx: half - 0.24, sz: 0 },
-          { sx: half - 0.42, sz: 0 },
           { sx: half + 0.56, sz: 0 },
-        ];
+          { sx: half + 0.88, sz: 0 },
+        ]
+      : has1 && !has2
+        ? [
+            { sx: -half - 0.28, sz: 0 },
+            { sx: -half - 0.56, sz: 0 },
+            { sx: -half - 0.88, sz: 0 },
+          ]
+        : sameDir
+          ? [
+              { sx: -half - 0.28, sz: 0 },
+              { sx: half + 0.28, sz: 0 },
+              { sx: -half - 0.62, sz: 0 },
+              { sx: -half - 0.96, sz: 0 },
+            ]
+          : [
+              { sx: -half + 0.24, sz: 0 },
+              { sx: -half + 0.42, sz: 0 },
+              { sx: -half - 0.56, sz: 0 },
+              { sx: half - 0.24, sz: 0 },
+              { sx: half - 0.42, sz: 0 },
+              { sx: half + 0.56, sz: 0 },
+            ];
 
     const loops = [];
     for (const sp of seedSpecs) {
@@ -1427,3 +1441,70 @@ export function createTransformerFluxController() {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Directional Current Flow Pulses (V2 Amber-Gold I = #f59e0b)
+// Zero-allocation scratch vectors for smooth per-frame animation.
+// ---------------------------------------------------------------------------
+const _pulseUp = new THREE.Vector3(0, 1, 0);
+const _pulseTan = new THREE.Vector3();
+const _pulsePos = new THREE.Vector3();
+
+/**
+ * Sleek lathe-spun directional current chevron pointing along +Y, centered at origin
+ * so it glides centered along wires/curves and reads direction even when paused.
+ */
+export function createCurrentPulseGeo(radius = 0.046, length = 0.14) {
+  const half = length * 0.5;
+  const pts = [
+    new THREE.Vector2(0.001, -half),
+    new THREE.Vector2(radius * 0.34, -half * 0.72),
+    new THREE.Vector2(radius * 0.62, -half * 0.25),
+    new THREE.Vector2(radius * 0.58, half * 0.05),
+    new THREE.Vector2(radius * 1.0, half * 0.08),
+    new THREE.Vector2(radius * 0.48, half * 0.56),
+    new THREE.Vector2(0.001, half),
+  ];
+  return new THREE.LatheGeometry(pts, 10);
+}
+
+/**
+ * Glowing V2 amber-gold (#f59e0b) material for conventional current chevrons.
+ * Distinct from electric cyan B-field (#22d3ee) and violet force (#a855f7).
+ */
+export function createCurrentPulseMaterial(emissiveIntensity = 1.25) {
+  return new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity,
+    roughness: 0.22,
+    metalness: 0.1,
+    toneMapped: false,
+  });
+}
+
+/**
+ * Position and orient a current chevron along a THREE.Curve without allocating.
+ */
+export function orientPulseOnCurve(mesh, curve, u, dirSign = 1) {
+  const t = ((u % 1) + 1) % 1;
+  curve.getPoint(t, _pulsePos);
+  curve.getTangent(t, _pulseTan);
+  if (dirSign < 0) _pulseTan.negate();
+  if (_pulseTan.lengthSq() < 1e-10) _pulseTan.set(0, 1, 0);
+  else _pulseTan.normalize();
+  mesh.position.copy(_pulsePos);
+  mesh.quaternion.setFromUnitVectors(_pulseUp, _pulseTan);
+}
+
+/**
+ * Position and orient a current chevron along an explicit direction vector without allocating.
+ */
+export function orientPulseOnDirection(mesh, x, y, z, dx, dy, dz) {
+  mesh.position.set(x, y, z);
+  _pulseTan.set(dx, dy, dz);
+  if (_pulseTan.lengthSq() < 1e-10) _pulseTan.set(0, 1, 0);
+  else _pulseTan.normalize();
+  mesh.quaternion.setFromUnitVectors(_pulseUp, _pulseTan);
+}
+
