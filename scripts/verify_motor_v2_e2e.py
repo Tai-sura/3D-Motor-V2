@@ -1211,6 +1211,130 @@ def verify_visual_upgrades_v2(browser, errors, report):
     }
 
 
+def verify_s4_bulb_glow(browser, errors, report):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=1)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[bulb] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[bulb] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(page)
+
+    # 1. Exact user-screenshot state: S4 simple 4-turn commutator at 327 deg (load ON)
+    page.evaluate("""() => {
+      window.__sim.setStation(4);
+      window.__sim.setBuild('simple');
+      window.__sim.setSimpleTurns(4);
+      window.__sim.setRingType('commutator');
+      window.__sim.jumpToAngle(327);
+    }""")
+    page.wait_for_function(
+        "() => { const m = window.__sim.getSceneMetrics(); return m.activeStation === 4 && m.s4BulbGlowLevel >= 0.75 && m.s4BulbHaloVisible === true && m.s4BulbLightIntensity >= 3.0; }",
+        timeout=10000,
+    )
+    m_simple_327 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    page.screenshot(path=str(OUT_DIR / "qa_bulb_s4_simple_on_327.png"))
+
+    # 2. Vertical 90 deg -> EMF = 0 even with load connected -> bulb completely dark
+    page.evaluate("() => window.__sim.jumpToAngle(90)")
+    page.wait_for_function(
+        "() => { const m = window.__sim.getSceneMetrics(); return m.s4BulbGlowLevel === 0 && m.s4BulbHaloVisible === false && m.s4BulbLightIntensity === 0; }",
+        timeout=10000,
+    )
+    m_zero_90 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    page.screenshot(path=str(OUT_DIR / "qa_bulb_s4_simple_90deg_zero.png"))
+
+    # 3. Back to 327 deg, click real UI load toggle OFF then back ON
+    page.evaluate("() => window.__sim.jumpToAngle(327)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s4BulbGlowLevel >= 0.75", timeout=10000)
+    load_btn_on = page.locator("button.ctrl-switch").filter(has_text="接燈泡負載")
+    load_btn_on.click()
+    page.wait_for_function(
+        "() => { const st = window.__sim.getState().sci; const m = window.__sim.getSceneMetrics(); return st.genLoadConnected === false && m.s4BulbGlowLevel === 0 && m.s4BulbHaloVisible === false && m.s4BulbLightIntensity === 0; }",
+        timeout=10000,
+    )
+    m_off_327 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    page.screenshot(path=str(OUT_DIR / "qa_bulb_s4_simple_off_327.png"))
+
+    load_btn_off = page.locator("button.ctrl-switch").filter(has_text="開路空轉")
+    load_btn_off.click()
+    page.wait_for_function(
+        "() => { const st = window.__sim.getState().sci; const m = window.__sim.getSceneMetrics(); return st.genLoadConnected === true && m.s4BulbGlowLevel >= 0.75 && m.s4BulbHaloVisible === true; }",
+        timeout=10000,
+    )
+
+    # 4. Practical build at 0 deg must glow strictly brighter than simple 4-turn at 327 deg
+    page.evaluate("() => { window.__sim.setBuild('practical'); window.__sim.jumpToAngle(0); }")
+    page.wait_for_function(
+        f"() => window.__sim.getSceneMetrics().s4BulbGlowLevel > {m_simple_327['s4BulbGlowLevel']}",
+        timeout=10000,
+    )
+    m_practical_0 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    page.screenshot(path=str(OUT_DIR / "qa_bulb_s4_practical_0.png"))
+
+    # 5. Explode overlap safety on S4 (100% exploded view must have zero Box3 overlaps)
+    page.evaluate("() => { window.__sim.setBuild('simple'); window.__sim.setExplode(1); }")
+    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().explode - 1) < 0.01", timeout=10000)
+    ov_1 = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
+    assert not ov_1["overlaps"], f"S4 explode=1 overlaps after bulb upgrade: {ov_1['overlaps']}"
+    page.evaluate("() => window.__sim.setExplode(0)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().explode === 0", timeout=10000)
+
+    # 6. ch10 tour: 1.0s open-circuit dark vs 10.0s s4Bulb spotlight + glowing ON
+    page.click("#btnTour")
+    page.wait_for_function("() => window.__sim.getTourState().open === true", timeout=10000)
+    _wait_tour_chapter_loaded(page, 10, "ch10")
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_function(
+        "() => { const m = window.__sim.getSceneMetrics(); return window.__sim.getState().sci.genLoadConnected === false && m.s4BulbGlowLevel === 0 && m.s4BulbHaloVisible === false; }",
+        timeout=10000,
+    )
+    m_ch10_open = page.evaluate("() => window.__sim.getSceneMetrics()")
+    page.evaluate("() => { window.__sim.seekTourSec(10.0); window.__sim.jumpToAngle(327); }")
+    page.wait_for_function(
+        "() => { const m = window.__sim.getSceneMetrics(); return window.__sim.getState().sci.genLoadConnected === true && m.tourSpotlight === 's4Bulb' && m.s4BulbGlowLevel >= 0.75 && m.s4BulbHaloVisible === true && m.cameraPosY <= 1.75; }",
+        timeout=10000,
+    )
+    page.wait_for_timeout(600)
+    m_ch10_on = page.evaluate("() => window.__sim.getSceneMetrics()")
+    page.screenshot(path=str(OUT_DIR / "qa_bulb_s4_ch10_tour.png"))
+    page.click("#btnTourClose")
+    page.wait_for_function("() => window.__sim.getTourState().open === false", timeout=10000)
+    ctx.close()
+
+    report["s4BulbGlow"] = {
+        "simple327": {
+            "glow": m_simple_327["s4BulbGlowLevel"],
+            "halo": m_simple_327["s4BulbHaloVisible"],
+            "light": m_simple_327["s4BulbLightIntensity"],
+        },
+        "simple90Zero": {
+            "glow": m_zero_90["s4BulbGlowLevel"],
+            "halo": m_zero_90["s4BulbHaloVisible"],
+            "light": m_zero_90["s4BulbLightIntensity"],
+        },
+        "simple327Off": {
+            "glow": m_off_327["s4BulbGlowLevel"],
+            "halo": m_off_327["s4BulbHaloVisible"],
+            "light": m_off_327["s4BulbLightIntensity"],
+        },
+        "practical0": {
+            "glow": m_practical_0["s4BulbGlowLevel"],
+            "light": m_practical_0["s4BulbLightIntensity"],
+        },
+        "explodeOverlaps1": len(ov_1["overlaps"]),
+        "explodeMinGap1": ov_1["minGap"],
+        "ch10Open": {
+            "glow": m_ch10_open["s4BulbGlowLevel"],
+            "halo": m_ch10_open["s4BulbHaloVisible"],
+        },
+        "ch10OnSpotlight": {
+            "spotlight": m_ch10_on["tourSpotlight"],
+            "glow": m_ch10_on["s4BulbGlowLevel"],
+            "halo": m_ch10_on["s4BulbHaloVisible"],
+            "light": m_ch10_on["s4BulbLightIntensity"],
+        },
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -1236,6 +1360,7 @@ def main():
         verify_mobile_option_a(browser, errors, report)
         verify_tour_choreography(browser, errors, report)
         verify_visual_upgrades_v2(browser, errors, report)
+        verify_s4_bulb_glow(browser, errors, report)
         browser.close()
 
     report["errors"] = errors

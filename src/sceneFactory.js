@@ -61,6 +61,77 @@ export const VEC_COLORS = Object.freeze({
   S: 0x2563eb, // Pole S Blue
 });
 
+const _BULB_FIL_OFF = new THREE.Color(0x475569);
+const _BULB_GLASS_OFF = new THREE.Color(0xcbd5e1);
+const _BULB_ORANGE = new THREE.Color(0xff7a18);
+const _BULB_GOLD = new THREE.Color(0xffc93c);
+const _BULB_WHITE_HOT = new THREE.Color(0xfffbe0);
+const _BULB_GLASS_ON = new THREE.Color(0xfff2bf);
+
+function createBulbGlowTextures() {
+  const size = 256;
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  // Smooth multi-stop radial incandescent bloom
+  const haloCv = document.createElement('canvas');
+  haloCv.width = size;
+  haloCv.height = size;
+  const hCtx = haloCv.getContext('2d');
+  const hGrad = hCtx.createRadialGradient(cx, cy, 0, cx, cy, cx);
+  hGrad.addColorStop(0.0, 'rgba(255, 253, 232, 1.0)');
+  hGrad.addColorStop(0.16, 'rgba(255, 224, 118, 0.88)');
+  hGrad.addColorStop(0.36, 'rgba(255, 176, 40, 0.48)');
+  hGrad.addColorStop(0.64, 'rgba(245, 136, 12, 0.15)');
+  hGrad.addColorStop(1.0, 'rgba(245, 120, 10, 0.0)');
+  hCtx.fillStyle = hGrad;
+  hCtx.fillRect(0, 0, size, size);
+  const haloTex = new THREE.CanvasTexture(haloCv);
+  haloTex.colorSpace = THREE.SRGBColorSpace;
+
+  // Subtle 8-spike optical diffraction starburst fading to 0 by radius 0.92
+  const raysCv = document.createElement('canvas');
+  raysCv.width = size;
+  raysCv.height = size;
+  const rCtx = raysCv.getContext('2d');
+  rCtx.save();
+  rCtx.translate(cx, cy);
+  const rayCount = 8;
+  for (let i = 0; i < rayCount; i++) {
+    const isMajor = i % 2 === 0;
+    const len = cx * (isMajor ? 0.92 : 0.64);
+    const halfW = isMajor ? 5.2 : 3.4;
+    rCtx.save();
+    rCtx.rotate((i * Math.PI * 2) / rayCount);
+    const rg = rCtx.createLinearGradient(0, 0, len, 0);
+    rg.addColorStop(0.0, 'rgba(255, 250, 220, 0.92)');
+    rg.addColorStop(0.28, 'rgba(255, 214, 102, 0.52)');
+    rg.addColorStop(0.72, 'rgba(255, 176, 48, 0.12)');
+    rg.addColorStop(1.0, 'rgba(255, 160, 32, 0.0)');
+    rCtx.fillStyle = rg;
+    rCtx.beginPath();
+    rCtx.moveTo(0, -halfW);
+    rCtx.quadraticCurveTo(len * 0.35, -halfW * 0.38, len, 0);
+    rCtx.quadraticCurveTo(len * 0.35, halfW * 0.38, 0, halfW);
+    rCtx.closePath();
+    rCtx.fill();
+    rCtx.restore();
+  }
+  const coreG = rCtx.createRadialGradient(0, 0, 0, 0, 0, cx * 0.24);
+  coreG.addColorStop(0.0, 'rgba(255, 253, 232, 0.85)');
+  coreG.addColorStop(1.0, 'rgba(255, 210, 90, 0.0)');
+  rCtx.fillStyle = coreG;
+  rCtx.beginPath();
+  rCtx.arc(0, 0, cx * 0.24, 0, Math.PI * 2);
+  rCtx.fill();
+  rCtx.restore();
+
+  const raysTex = new THREE.CanvasTexture(raysCv);
+  raysTex.colorSpace = THREE.SRGBColorSpace;
+  return { haloTex, raysTex };
+}
+
+
 function latheZ(pointsRZ, segs = 48) {
   const geo = new THREE.LatheGeometry(
     pointsRZ.map(([r, z]) => new THREE.Vector2(r, z)),
@@ -2244,33 +2315,50 @@ export class EmSceneEngine {
       const a = u * 9 * Math.PI * 2;
       fPts.push(new THREE.Vector3(-0.08 + u * 0.16, 0.28 + Math.sin(u * Math.PI) * 0.04 + Math.cos(a) * 0.018, Math.sin(a) * 0.018));
     }
+    const filamentCurve = new THREE.CatmullRomCurve3(fPts);
     const filamentMat = new THREE.MeshStandardMaterial({
-      color: 0xfff7ed,
-      emissive: 0xffa62b,
-      emissiveIntensity: 0.12,
+      color: 0x475569,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
+      roughness: 0.35,
+      metalness: 0.65,
     });
-    const filament = makeMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(fPts), 72, 0.015, 6, false), filamentMat, { cast: false });
-    const bulbGlowMat = new THREE.MeshBasicMaterial({
-      color: 0xffc857,
+    const filament = makeMesh(new THREE.TubeGeometry(filamentCurve, 72, 0.015, 6, false), filamentMat, { cast: false });
+    const filamentAuraMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3b0,
       transparent: true,
       opacity: 0.0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
-    const bulbGlow = makeMesh(new THREE.SphereGeometry(0.22, 20, 14), bulbGlowMat, { cast: false });
-    bulbGlow.position.y = 0.28;
+    const filamentAura = makeMesh(new THREE.TubeGeometry(filamentCurve, 56, 0.032, 6, false), filamentAuraMat, { cast: false });
+    filamentAura.renderOrder = 6;
+    filamentAura.visible = false;
+    const bulbGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xffc845,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const bulbGlow = makeMesh(new THREE.SphereGeometry(0.28, 22, 16), bulbGlowMat, { cast: false });
+    bulbGlow.position.set(0, 0.29, 0);
+    bulbGlow.renderOrder = 7;
+    bulbGlow.visible = false;
     const pearPts = [
       [0.185, -0.22], [0.20, -0.10], [0.24, 0.02], [0.33, 0.16],
       [0.37, 0.30], [0.33, 0.44], [0.22, 0.56], [0.09, 0.62], [0.001, 0.635],
     ].map(([r, y]) => new THREE.Vector2(r, y));
     const bulbGlassMat = new THREE.MeshPhysicalMaterial({
-      color: 0xfffef2,
-      emissive: 0xffa62b,
+      color: 0xcbd5e1,
+      emissive: 0x000000,
       emissiveIntensity: 0.0,
       roughness: 0.06,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.24,
       clearcoat: 1.0,
       clearcoatRoughness: 0.04,
       reflectivity: 0.9,
@@ -2278,8 +2366,42 @@ export class EmSceneEngine {
       envMapIntensity: 1.75,
     });
     const bulbGlass = makeMesh(new THREE.LatheGeometry(pearPts, 36), bulbGlassMat, { cast: false });
-    bulbGrp.add(bulbSocket, contactTip, stem, filament, bulbGlow, bulbGlass);
-    bulbAssembly.add(bulbGrp);
+    bulbGlass.renderOrder = 8;
+    const { haloTex: bulbHaloTex, raysTex: bulbRaysTex } = createBulbGlowTextures();
+    const bulbHaloSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: bulbHaloTex,
+        color: 0xffd25a,
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: true,
+        toneMapped: false,
+      })
+    );
+    bulbHaloSprite.position.set(0, 0.29, 0);
+    bulbHaloSprite.renderOrder = 10;
+    bulbHaloSprite.visible = false;
+    const bulbRaysSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: bulbRaysTex,
+        color: 0xffe694,
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: true,
+        toneMapped: false,
+      })
+    );
+    bulbRaysSprite.position.set(0, 0.29, 0);
+    bulbRaysSprite.renderOrder = 11;
+    bulbRaysSprite.visible = false;
+    bulbGrp.add(bulbSocket, contactTip, stem, filament, filamentAura, bulbGlow, bulbGlass, bulbHaloSprite, bulbRaysSprite);
+    const bulbLight = new THREE.PointLight(0xffbe42, 0, 5.2, 1.5);
+    bulbLight.position.set(0, 0.29, 0);
+    bulbAssembly.add(bulbGrp, bulbLight);
 
     // Drive crank attached to front shaft in Generator mode
     const crankArm = new THREE.Group();
@@ -2288,9 +2410,7 @@ export class EmSceneEngine {
     const knob = makeMesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 16).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 }));
     knob.position.set(0, 0.5, 1.56);
     crankArm.add(armBar, knob);
-    const bulbLight = new THREE.PointLight(0xffbe55, 0, 3.2);
-    bulbLight.position.set(1.16, -0.14, 1.52);
-    genLoad.add(bulbAssembly, crankArm, bulbLight);
+    genLoad.add(bulbAssembly, crankArm);
     externalCoupling.add(motorPack, genLoad);
 
     // 10a. DYNAMIC FLEXIBLE EXTERNAL HARNESS (mounted on root OUTSIDE assembly/machine.parts so wires persist 0%-100% explode!)
@@ -2489,8 +2609,13 @@ export class EmSceneEngine {
       bulbAssembly,
       switchArm,
       filamentMat,
+      filamentAura,
+      filamentAuraMat,
+      bulbGlow,
       bulbGlowMat,
       bulbGlassMat,
+      bulbHaloSprite,
+      bulbRaysSprite,
       bulbLight,
       crankArm,
       directLeadsGroup,
@@ -3990,12 +4115,61 @@ export class EmSceneEngine {
         softIronCore: s.softIronCore,
         loadConnected: s.genLoadConnected,
       });
-      // Glow filament bulb proportional to instantaneous electrical load power
-      const pNorm = THREE.MathUtils.clamp(gs.P_load / Math.max(0.05, s.genOmega * 0.25), 0, 2.2);
-      m.filamentMat.emissiveIntensity = s.genLoadConnected ? 0.15 + pNorm * 2.4 : 0.02;
-      m.bulbLight.intensity = s.genLoadConnected ? pNorm * 1.4 : 0;
-      if (m.bulbGlowMat) m.bulbGlowMat.opacity = s.genLoadConnected ? Math.min(0.55, 0.08 + pNorm * 0.24) : 0;
-      if (m.bulbGlassMat) m.bulbGlassMat.emissiveIntensity = s.genLoadConnected ? Math.min(0.45, 0.05 + pNorm * 0.20) : 0;
+      // Perceptual incandescent brightness curve (handles low-voltage simple teaching build & higher practical output):
+      // 0 V -> 0.00 (dark OFF); 0.031 V (1-turn 1Hz) -> 0.47; 0.106 V (4-turn 1Hz 327 deg) -> 0.86;
+      // 0.126 V (4-turn 1Hz peak) -> 0.92; 0.25 V (2x speed) -> 1.18; practical/iron core -> up to 1.35.
+      const rawV = s.genLoadConnected ? Math.abs(gs.emfOut) : 0;
+      const glowLevel = rawV > 1e-4
+        ? THREE.MathUtils.clamp((Math.log1p(rawV / 0.014) / Math.log1p(0.126 / 0.014)) * 0.92, 0, 1.35)
+        : 0;
+      this._lastBulbGlowLevel = glowLevel;
+      if (glowLevel <= 0.005) {
+        m.filamentMat.color.copy(_BULB_FIL_OFF);
+        m.filamentMat.emissive.setHex(0x000000);
+        m.filamentMat.emissiveIntensity = 0;
+        m.filamentAura.visible = false;
+        m.filamentAuraMat.opacity = 0;
+        m.bulbGlow.visible = false;
+        m.bulbGlowMat.opacity = 0;
+        m.bulbGlassMat.color.copy(_BULB_GLASS_OFF);
+        m.bulbGlassMat.emissive.setHex(0x000000);
+        m.bulbGlassMat.emissiveIntensity = 0;
+        m.bulbGlassMat.opacity = 0.24;
+        m.bulbHaloSprite.visible = false;
+        m.bulbHaloSprite.material.opacity = 0;
+        m.bulbRaysSprite.visible = false;
+        m.bulbRaysSprite.material.opacity = 0;
+        m.bulbLight.intensity = 0;
+      } else {
+        const tWarm = THREE.MathUtils.clamp(glowLevel / 1.15, 0, 1);
+        m.filamentMat.color.copy(_BULB_GOLD).lerp(_BULB_WHITE_HOT, THREE.MathUtils.clamp(tWarm * 1.1, 0, 1));
+        m.filamentMat.emissive.copy(_BULB_ORANGE).lerp(_BULB_WHITE_HOT, THREE.MathUtils.clamp(tWarm * 0.85, 0, 1));
+        m.filamentMat.emissiveIntensity = 1.8 + glowLevel * 3.8;
+        m.filamentAura.visible = true;
+        m.filamentAuraMat.color.copy(_BULB_GOLD).lerp(_BULB_WHITE_HOT, THREE.MathUtils.clamp(tWarm * 0.85, 0, 1));
+        m.filamentAuraMat.opacity = THREE.MathUtils.clamp(0.24 + glowLevel * 0.42, 0, 0.78);
+        m.bulbGlow.visible = true;
+        m.bulbGlowMat.color.copy(_BULB_ORANGE).lerp(_BULB_GOLD, THREE.MathUtils.clamp(tWarm * 0.95, 0, 1));
+        m.bulbGlowMat.opacity = THREE.MathUtils.clamp(0.12 + glowLevel * 0.34, 0, 0.56);
+        m.bulbGlassMat.color.copy(_BULB_GLASS_OFF).lerp(_BULB_GLASS_ON, THREE.MathUtils.clamp(glowLevel * 0.82, 0, 1));
+        m.bulbGlassMat.emissive.copy(_BULB_ORANGE).lerp(_BULB_GOLD, THREE.MathUtils.clamp(tWarm * 0.82, 0, 1));
+        m.bulbGlassMat.emissiveIntensity = THREE.MathUtils.clamp(0.28 + glowLevel * 0.82, 0, 1.38);
+        m.bulbGlassMat.opacity = THREE.MathUtils.clamp(0.24 + glowLevel * 0.24, 0.24, 0.50);
+        m.bulbHaloSprite.visible = true;
+        m.bulbHaloSprite.material.color.copy(_BULB_ORANGE).lerp(_BULB_GOLD, THREE.MathUtils.clamp(tWarm * 0.9, 0, 1));
+        m.bulbHaloSprite.material.opacity = THREE.MathUtils.clamp(0.20 + glowLevel * 0.60, 0, 0.86);
+        const haloScale = 1.35 + glowLevel * 1.15;
+        m.bulbHaloSprite.scale.set(haloScale, haloScale, 1);
+        const raysOn = glowLevel > 0.24;
+        m.bulbRaysSprite.visible = raysOn;
+        if (raysOn) {
+          m.bulbRaysSprite.material.opacity = THREE.MathUtils.clamp((glowLevel - 0.22) * 0.40, 0, 0.40);
+          const raysScale = 1.55 + glowLevel * 1.10;
+          m.bulbRaysSprite.scale.set(raysScale, raysScale, 1);
+          m.bulbRaysSprite.material.rotation = this._prefersReducedMotion ? 0 : this.flowTime * 0.12;
+        }
+        m.bulbLight.intensity = Math.pow(glowLevel, 1.15) * 4.8;
+      }
 
       // Exact external current (A.C. slip alternates +/- every 180 deg; D.C. commutator exits + right brush consistently!)
       const iExt = s.genLoadConnected ? gs.I_ind : 0;
@@ -4106,6 +4280,14 @@ export class EmSceneEngine {
         m.flemingRightRig.visible = false;
       }
     } else {
+      this._lastBulbGlowLevel = 0;
+      m.bulbLight.intensity = 0;
+      m.bulbHaloSprite.visible = false;
+      m.bulbRaysSprite.visible = false;
+      m.filamentMat.emissiveIntensity = 0;
+      m.bulbGlassMat.emissiveIntensity = 0;
+      m.filamentAura.visible = false;
+      m.bulbGlow.visible = false;
       const effectiveN = isPractical ? 60 : s.simpleTurns;
       const ms = computeMotorState({
         thetaRad: theta,
@@ -4487,6 +4669,14 @@ export class EmSceneEngine {
     const s1 = this.s1 || {};
     const s2 = this.s2 || {};
     const s5 = this.s5 || {};
+    const s4BulbActive = Boolean(
+      this.stageMachine &&
+      this.stageMachine.visible &&
+      this.activeStation === 4 &&
+      this.machine &&
+      this.machine.genLoad &&
+      this.machine.genLoad.visible
+    );
     return {
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
@@ -4552,31 +4742,40 @@ export class EmSceneEngine {
         : null,
       cameraPosY: Number(this.camera.position.y.toFixed(3)),
       s2BFieldVisible: Boolean(
-        (s2.single && s2.single.visible && s2.singleField && s2.singleField.group.visible) ||
-        (s2.single && s2.single.visible && s2.catapultGroup && s2.catapultGroup.visible) ||
-        (s2.parallel && s2.parallel.visible && s2.parallelField && s2.parallelField.group.visible) ||
-        (s2.charge && s2.charge.visible && s2.chargeField && s2.chargeField.group.visible)
+        this.stageS2 && this.stageS2.visible && (
+          (s2.single && s2.single.visible && s2.singleField && s2.singleField.group.visible) ||
+          (s2.single && s2.single.visible && s2.catapultGroup && s2.catapultGroup.visible) ||
+          (s2.parallel && s2.parallel.visible && s2.parallelField && s2.parallelField.group.visible) ||
+          (s2.charge && s2.charge.visible && s2.chargeField && s2.chargeField.group.visible)
+        )
       ),
       s2VectorsVisible: Boolean(
-        (s2.single && s2.single.visible && s2.forceArrow && s2.forceArrow.visible) ||
-        (s2.parallel && s2.parallel.visible && s2.pF1 && s2.pF1.visible) ||
-        (s2.charge && s2.charge.visible && s2.vArr && s2.vArr.visible)
+        this.stageS2 && this.stageS2.visible && (
+          (s2.single && s2.single.visible && s2.forceArrow && s2.forceArrow.visible) ||
+          (s2.parallel && s2.parallel.visible && s2.pF1 && s2.pF1.visible) ||
+          (s2.charge && s2.charge.visible && s2.vArr && s2.vArr.visible)
+        )
       ),
       externalLeadsVisible: Boolean(this.machine && this.machine.externalLeadsGroup && this.machine.externalLeadsGroup.visible),
       directLeadsVisible: Boolean(this.machine && this.machine.directLeadsGroup && this.machine.directLeadsGroup.visible),
       s4BulbHolderReady: Boolean(this.machine && this.machine.bulbAssembly),
+      s4BulbGlowLevel: s4BulbActive ? Number((this._lastBulbGlowLevel || 0).toFixed(3)) : 0,
+      s4BulbHaloVisible: Boolean(s4BulbActive && this.machine.bulbHaloSprite && this.machine.bulbHaloSprite.visible && this.machine.bulbHaloSprite.material.opacity > 0.05),
+      s4BulbLightIntensity: s4BulbActive && this.machine.bulbLight ? Number(this.machine.bulbLight.intensity.toFixed(3)) : 0,
       currentChevronsActive: true,
       s5PrimaryVisTurns: Number((s5.pBuilt && s5.pBuilt.visTurns) || 0),
       s5SecondaryVisTurns: Number((s5.sBuilt && s5.sBuilt.visTurns) || 0),
       lamCoreVisible: Boolean(this.machine && this.machine.lamCoreMesh && this.machine.lamCoreMesh.visible),
       armaturePulsesVisible: Boolean(this.machine && this.machine.currentBeads && this.machine.currentBeads.some((b) => b.visible)),
       currentPulseOpacity: Number(this.s1 && this.s1.straightBeads && this.s1.straightBeads[0] ? this.s1.straightBeads[0].material.opacity : 1),
-      s2ChargeHelixVisible: Boolean(s2.charge && s2.charge.visible && s2.helixLine && s2.helixLine.visible),
+      s2ChargeHelixVisible: Boolean(this.stageS2 && this.stageS2.visible && s2.charge && s2.charge.visible && s2.helixLine && s2.helixLine.visible),
       s2ThetaProtractorVisible: Boolean(
-        (s2.single && s2.single.visible && s2.wireThetaRig && s2.wireThetaRig.group.visible) ||
-        (s2.charge && s2.charge.visible && s2.chargeThetaRig && s2.chargeThetaRig.group.visible)
+        this.stageS2 && this.stageS2.visible && (
+          (s2.single && s2.single.visible && s2.wireThetaRig && s2.wireThetaRig.group.visible) ||
+          (s2.charge && s2.charge.visible && s2.chargeThetaRig && s2.chargeThetaRig.group.visible)
+        )
       ),
-      s2WireBadgeVisible: Boolean(s2.single && s2.single.visible && s2.wireEndBadgeFront && s2.wireEndBadgeFront.visible),
+      s2WireBadgeVisible: Boolean(this.stageS2 && this.stageS2.visible && s2.single && s2.single.visible && s2.wireEndBadgeFront && s2.wireEndBadgeFront.visible),
       s2FieldBSign: Number(this._lastS2BSign ?? 1),
       machineThetaVisible: Boolean(this.machine && this.machine.machineThetaRig && this.machine.machineThetaRig.group.visible && this.stageMachine.visible),
       tourSpotlight: this._tourSpotlightId || null,

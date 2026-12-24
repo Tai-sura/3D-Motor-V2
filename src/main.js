@@ -2108,6 +2108,7 @@ function syncTourChoreography(curSec, { force = false } = {}) {
     const prevPaused = state.pres.paused;
     const prevExplode = state.pres.explode;
     let effectiveCam = null;
+    let effectiveCamOverride = null;
 
     if (def && def.cues && def.cues.length > 0) {
       // Idempotently replay Beat 0..cueIdx so scrub forward/back always yields exact state
@@ -2119,7 +2120,10 @@ function syncTourChoreography(curSec, { force = false } = {}) {
         } else {
           c.apply(state);
         }
-        if (c.cam) effectiveCam = c.cam;
+        if (c.cam) {
+          effectiveCam = c.cam;
+          effectiveCamOverride = c.camOverride || null;
+        }
       }
       if (typeof ev.cue.lerp === 'function') {
         ev.cue.lerp(state, ev.u);
@@ -2132,11 +2136,19 @@ function syncTourChoreography(curSec, { force = false } = {}) {
       effectiveCam = state.pres.camPreset;
     }
 
-    if (effectiveCam && !tourUserOrbited && (force || effectiveCam !== tourLastCamKey)) {
+    const camKey = effectiveCamOverride ? `${effectiveCam}:${ev.cueIdx}` : effectiveCam;
+    if (effectiveCam && !tourUserOrbited && (force || camKey !== tourLastCamKey)) {
       state.pres.camPreset = effectiveCam;
-      tourLastCamKey = effectiveCam;
+      tourLastCamKey = camKey;
       syncCamHudUI();
-      const camTarget = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
+      const camTarget = effectiveCamOverride
+        ? applyPortraitFraming(
+            { pos: effectiveCamOverride.pos, target: effectiveCamOverride.target, up: [0, 1, 0] },
+            state.station,
+            effectiveCam,
+            state.pres.explode
+          )
+        : getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
       engine.flyTo(camTarget.pos, camTarget.target, force ? 420 : 680, camTarget.up || [0, 1, 0]);
     } else if (state.pres.explode !== prevExplode && !tourUserOrbited && !engine.camAnim) {
       const camTarget = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);

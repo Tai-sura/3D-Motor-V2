@@ -716,6 +716,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 's4Bulb',
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [2.85, 1.65, 4.65], target: [0.22, -0.88, 0.45] },
         apply: (s) => {
           s.sci.genRingType = 'commutator';
           s.sci.genLoadConnected = true;
