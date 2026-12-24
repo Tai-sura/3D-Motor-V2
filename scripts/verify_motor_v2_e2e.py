@@ -290,18 +290,45 @@ def run_functional_flows(browser, errors, report):
     page.evaluate("() => { window.__sim.setLang('zh'); window.__sim.setPaused(false); }")
     assert page.evaluate("() => document.documentElement.lang") == "zh-HK"
 
-    # 5. SessionStateStack: Tour open -> change chapter -> Escape restores exact prior state!
+    # 5. SessionStateStack + 12-chapter MiniMax bilingual Audio-Master Tour
     pre_tour = page.evaluate("() => window.__sim.getState()")
     page.evaluate("() => window.__sim.openTour()")
     page.wait_for_timeout(200)
-    page.evaluate("() => window.__sim.setTourStep(7)")
-    page.wait_for_timeout(250)
+    dot_count = page.locator("#tourChapterDots button").count()
+    assert dot_count == 12, f"Expected 12 tour chapter dots, got {dot_count}"
+    page.evaluate("() => window.__sim.setTourStep(11)")
+    page.wait_for_function("() => { const ts = window.__sim.getTourState(); return ts.step === 11 && ts.blobCachedCount >= 1 && ts.duration > 3 && (ts.src || '').includes('tour_zh/ch11.mp3'); }", timeout=15000)
     assert page.evaluate("() => window.__sim.getState().station") == 5
-    page.screenshot(path=str(OUT_DIR / "tour_ch7.png"))
+    page.wait_for_timeout(250)
+    page.screenshot(path=str(OUT_DIR / "tour_ch11_zh.png"))
+
+    # Switch language mid-tour -> loads English Male MP3 (tour_en/ch11.mp3)
+    page.evaluate("() => window.__sim.setLang('en')")
+    page.wait_for_function("() => { const ts = window.__sim.getTourState(); return ts.lang === 'en' && ts.blobCachedCount >= 2 && ts.duration > 3 && (ts.src || '').includes('tour_en/ch11.mp3'); }", timeout=15000)
+    page.wait_for_timeout(200)
+    page.screenshot(path=str(OUT_DIR / "tour_ch11_en.png"))
+
+    # Toggle mute button & progress bar seek
+    page.click("#btnTourMute")
+    page.wait_for_timeout(80)
+    assert page.evaluate("() => window.__sim.getTourState().muted") is True
+    page.click("#btnTourMute")
+    assert page.evaluate("() => window.__sim.getTourState().muted") is False
+    prog_box = page.locator("#tourProgress").bounding_box()
+    page.mouse.click(prog_box["x"] + prog_box["width"] * 0.5, prog_box["y"] + prog_box["height"] * 0.5)
+    page.wait_for_timeout(150)
+    seek_t = page.evaluate("() => window.__sim.getTourState()")
+    assert seek_t["currentTime"] >= seek_t["duration"] * 0.35, f"Progress bar seek did not jump: {seek_t}"
+
+    # Restore zh and verify Escape stops audio and restores exact pre-tour state
+    page.evaluate("() => window.__sim.setLang('zh')")
+    page.wait_for_timeout(120)
     page.keyboard.press("Escape")
     page.wait_for_timeout(200)
     post_tour = page.evaluate("() => window.__sim.getState()")
+    post_ts = page.evaluate("() => window.__sim.getTourState()")
     assert post_tour["learn"]["tourOpen"] is False
+    assert post_ts["audioState"] == "IDLE", f"Tour Escape did not stop audio: {post_ts}"
     assert post_tour["station"] == pre_tour["station"], f"Tour Escape did not restore station: {post_tour['station']} vs {pre_tour['station']}"
 
     # 6. POE Quiz open -> answer -> Teacher Mode -> Escape restore

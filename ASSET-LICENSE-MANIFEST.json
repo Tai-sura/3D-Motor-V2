@@ -1,6 +1,6 @@
 {
   "project": "3D-Motor-V2",
-  "updatedAt": "2026-12-22",
+  "updatedAt": "2026-12-24",
   "assets": [
     {
       "assetId": "threejs-r169-vendored",
@@ -112,6 +112,20 @@
       "shareAlikeReviewRequired": false,
       "commercialUseReview": "Permitted under MIT License with attribution.",
       "notes": "Extended with WeakMap X-Ray original-material restoration, drag-guarded Picker hover cache, and mobile-auto-hide 2-column anti-overlap SVG leader Labels."
+    },
+    {
+      "assetId": "tour-narration-audio-minimax",
+      "path": "assets/audio/tour_{zh,en}/ch00..ch11.mp3",
+      "kind": "audio",
+      "source": "Generated via MiniMax speech-2.8-hd (Cantonese_ProfessionalHost（F) for zh-HK, English_WiseScholar for EN) and mastered with PyAV EBU R128",
+      "sourceUrl": "https://api.minimax.io/v1/t2a_v2",
+      "license": "Proprietary Generated Content (MiniMax Commercial API Terms)",
+      "modified": true,
+      "attributionRequired": false,
+      "attributionText": "MiniMax speech-2.8-hd synthesized narration mastered to -20.5 LUFS, 48 kHz mono 128 kbps MP3",
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Synthesized under paid MiniMax API terms; human ear sign-off recommended on final MP3s before public release.",
+      "notes": "24 files total (12 Cantonese female + 12 English male). Selected median-duration take out of 3 takes per track and normalized to -20.5 LUFS."
     }
   ]
 }

@@ -16,7 +16,8 @@ from functools import partial
 
 EXTRA_TYPES = {".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm",
                ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".webp": "image/webp",
-               ".avif": "image/avif", ".webm": "video/webm", ".mp4": "video/mp4", ".json": "application/json"}
+               ".avif": "image/avif", ".webm": "video/webm", ".mp4": "video/mp4",
+               ".mp3": "audio/mpeg", ".json": "application/json"}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

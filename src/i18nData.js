@@ -1,6 +1,8 @@
 // Bilingual HK Traditional Chinese (zh-HK) & English (en) curriculum data,
-// 12-part motor inspector cards, P1-P8 teaching presets, 14 POE quiz questions,
-// and Scheme A v2 8-chapter guided tour scripts (silent fallback ready for Stage 4 TTS).
+// 12-part motor inspector cards, P1-P8 teaching presets, 18 POE quiz questions,
+// and Scheme A v2 12-chapter MiniMax voice-guided tour scripts.
+
+import { TOUR_AUDIO_TRACKS } from './tourManifest.js';
 
 export const STATIONS = [
   { id: 0, code: 'S0', zh: '總覽因果', en: 'Overview', tag: 'core' },
@@ -62,11 +64,16 @@ export const UI_COPY = {
     btnFollowB: '手沿磁場旋轉',
     solLengthLabel: '線圈長度 ℓ',
     catapultToggle: '合成磁場（彈弓場）',
-    tourHeading: '導覽模式（靜音字幕預覽）',
+    tourHeading: '語音導覽（12 章 · MiniMax 原音）',
     tourNext: '下一章',
     tourPrev: '上一章',
     tourReplay: '↺ 重播',
-    tourAudioNote: '現為無聲字幕預覽；廣東話旁白音軌完成後會自動啟用。',
+    tourReplayAll: '↺ 由頭重播',
+    tourMute: '靜音',
+    tourUnmute: '開聲',
+    tourLoading: '載入音軌中…',
+    tourEnded: '導覽已完成（點擊「由頭重播」再次收聽）。',
+    tourAudioNote: '🎙 廣東話女聲原音導覽 · 點擊進度條或章節編號可自由跳轉',
     quizHeading: 'POE 診斷小測（18 題 · 防劇透 3D 聯動）',
     quizShowHint: '揭示 1M/1A 給分點與解析',
     quizHintBtn: '分步提示',
@@ -176,11 +183,16 @@ export const UI_COPY = {
     btnFollowB: 'Follow B Spin',
     solLengthLabel: 'Coil Length ℓ',
     catapultToggle: 'Catapult Field',
-    tourHeading: 'Guided Tour (Silent Subtitle Preview)',
+    tourHeading: 'Guided Tour (12 Chapters · MiniMax Voice)',
     tourNext: 'Next',
     tourPrev: 'Prev',
     tourReplay: '↺ Replay',
-    tourAudioNote: 'Currently in silent subtitle preview mode; Cantonese narration audio coming soon.',
+    tourReplayAll: '↺ Restart Tour',
+    tourMute: 'Mute',
+    tourUnmute: 'Unmute',
+    tourLoading: 'Loading audio…',
+    tourEnded: 'Tour complete (click "Restart Tour" to listen again).',
+    tourAudioNote: '🎙 English Male Voice Tour · Click progress bar or chapter pills to jump',
     quizHeading: 'POE Diagnostic Quiz (18 Qs · Anti-Spoiler 3D)',
     quizShowHint: 'Reveal 1M/1A Marking Scheme',
     quizHintBtn: 'Step Hint',
@@ -427,63 +439,211 @@ export const PRESETS = [
   },
 ];
 
+function withTourAudio(id, chapter) {
+  const tr = TOUR_AUDIO_TRACKS[id] || {};
+  return {
+    id,
+    ...chapter,
+    audioZh: tr.zh ? tr.zh.src : null,
+    audioEn: tr.en ? tr.en.src : null,
+    durationSec: tr.zh ? tr.zh.durationSec : 12,
+    durationSecEn: tr.en ? tr.en.durationSec : 12,
+  };
+}
+
 export const TOUR_CHAPTERS = [
-  {
-    id: 'ch0',
+  withTourAudio('ch00', {
     station: 0,
-    zh: { title: '0. 一條電線如何驅動整個世界？', subtitle: 'HKDSE E&M 的三大定律互為因果：電流生磁、磁場受力、磁通變化生電。', narration: '今日我哋用一部可以拆開嘅 3D 電機，一次過睇清成個 E&M 因果鏈。' },
-    en: { title: '0. From One Wire to Electric Machines', subtitle: 'Three linked laws govern HKDSE E&M: current creates B, B exerts force on I, changing Φ induces ε.', narration: 'Today we dissect one realistic 3D machine to unify the entire HKDSE E&M chain.' },
-    apply: (s) => { s.station = 0; },
-  },
-  {
-    id: 'ch1',
+    zh: {
+      title: '0. 一條電線如何驅動整個世界？',
+      subtitle: 'HKDSE E&M 主線：電生磁 → 磁生力（摩打）→ 磁生電（發電機）→ 變壓與高壓輸電。',
+      narration: '歡迎來到 3D 電磁實物剖析室。今日我哋用一部可以拆開嘅摩打。一次過打通成條電磁學因果鏈。由一條通電導線出發。順序睇清電生磁、磁生力、磁生電。同埋高壓輸電網。',
+      ttsInput: '歡迎來到 3D 電磁實物剖析室。今日我哋用一部可以拆開嘅摩打。一次過打通成條電磁學因果鏈。由一條通電導線出發。順序睇清電生磁、磁生力、磁生電。同埋高壓輸電網。',
+    },
+    en: {
+      title: '0. From One Wire to Electric Machines',
+      subtitle: 'HKDSE E&M causal chain: current creates B, B pushes I, changing Φ induces ε, and step-up grids cut loss.',
+      narration: 'Welcome to the 3D Electromagnetic Cutaway Laboratory. Today, we trace the entire HKDSE physics chain from a single current-carrying wire: electromagnetism, magnetic force, electromagnetic induction, and high-voltage power transmission.',
+      ttsInput: 'Welcome to the 3D Electromagnetic Cutaway Laboratory. Today, we trace the entire HKDSE physics chain from a single current-carrying wire: electromagnetism, magnetic force, electromagnetic induction, and high-voltage power transmission.',
+    },
+    apply: (s) => { s.station = 0; s.pres.explode = 0; s.pres.viewMode = 'cutaway'; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch01', {
     station: 1,
-    zh: { title: '1. 電生磁：直導線、螺線管與軟鐵芯', subtitle: 'B = μ₀I/(2πr) 與 B = μ₀NI/l；插入軟鐵芯大幅增強磁場。', narration: '右手握拳定則幫我哋搵方向。插入軟鐵芯之後，磁場即時集中強化。' },
-    en: { title: '1. Electromagnets & Soft-Iron Core', subtitle: 'B = μ₀I/(2πr) and B = μ₀NI/l; a soft-iron core concentrates flux lines.', narration: 'Use the right-hand grip rule for direction, and slide in the soft-iron core to amplify flux.' },
-    apply: (s) => { s.station = 1; s.sci.s1Mode = 'solenoid'; s.sci.s1SoftIron = true; },
-  },
-  {
-    id: 'ch2',
+    zh: {
+      title: '1. 電生磁：長直導線與右手握拳',
+      subtitle: 'B = μ₀I/(2πr)；轉至「紙背」視角只改變觀察方向，物理電流方向不變。',
+      narration: '先睇第一站長直導線。伸出右手握住導線。拇指指向電流方向。四隻手指彎曲就係磁場線方向。距離越近、電流越大。磁場強度 B 就越強。記住轉去紙背睇，並唔等於反轉電流。',
+      ttsInput: '先睇第一站長直導線。伸出右手握住導線。拇指指向電流方向。四隻手指彎曲就係磁場線方向。距離越近、電流越大。磁場強度 B 就越強。記住轉去紙背睇，並唔等於反轉電流。',
+    },
+    en: {
+      title: '1. Straight Wire & Right-Hand Grip',
+      subtitle: 'B = μ₀I/(2πr); viewing from the paper back changes perspective, never physical current direction.',
+      narration: 'First, consider a long straight wire. Point your right thumb along the current, and your curled fingers show the circular magnetic field loops. Field strength B increases with current and decreases with distance r. Remember, viewing from the back of the paper never reverses the physical current.',
+      ttsInput: 'First, consider a long straight wire. Point your right thumb along the current, and your curled fingers show the circular magnetic field loops. Field strength B increases with current and decreases with distance r. Remember, viewing from the back of the paper never reverses the physical current.',
+    },
+    apply: (s) => { s.station = 1; s.sci.s1Mode = 'wire'; s.sci.s1Current = 4; s.pres.camPreset = 'iso'; s.pres.viewingBack = false; },
+  }),
+  withTourAudio('ch02', {
+    station: 1,
+    zh: {
+      title: '2. 螺線管與軟鐵芯集中磁通',
+      subtitle: 'B = μ₀NI/ℓ（管口 ≈ B/2）；插入軟鐵芯大幅增強並集中內部磁場。',
+      narration: '將導線捲成螺線管。管入面磁場線變得均勻平行。用右手四指順住線圈電流。拇指所指嗰邊就係北極。插入軟鐵芯之後。磁力線大幅集中，中心磁場即時顯著增強。',
+      ttsInput: '將導線捲成螺線管。管入面磁場線變得均勻平行。用右手四指順住線圈電流。拇指所指嗰邊就係北極。插入軟鐵芯之後。磁力線大幅集中，中心磁場即時顯著增強。',
+    },
+    en: {
+      title: '2. Solenoid & Soft-Iron Core',
+      subtitle: 'B = μ₀NI/ℓ (end ≈ B/2); a soft-iron core concentrates flux lines and amplifies central B.',
+      narration: 'Coiling the wire into a long solenoid creates a uniform magnetic field inside, with half that strength at each end. Curl your right fingers along the coil current so your thumb points to the North pole. Sliding in a soft-iron core concentrates the flux and strongly amplifies the field.',
+      ttsInput: 'Coiling the wire into a long solenoid creates a uniform magnetic field inside, with half that strength at each end. Curl your right fingers along the coil current so your thumb points to the North pole. Sliding in a soft-iron core concentrates the flux and strongly amplifies the field.',
+    },
+    apply: (s) => { s.station = 1; s.sci.s1Mode = 'solenoid'; s.sci.s1SoftIron = true; s.sci.s1Current = 4; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch03', {
     station: 2,
-    zh: { title: '2. 磁生力：平行導線為何同向相吸？', subtitle: '導線 1 產生 B₁，再用弗萊明左手判斷導線 2 受力方向。', narration: '唔好死背口訣。先搵 B 方向，再用左手定則，即刻證明同向相吸。' },
-    en: { title: '2. Magnetic Force & Parallel Wires', subtitle: 'Wire 1 creates B₁ at Wire 2; apply Fleming Left-Hand Rule to find mutual attraction.', narration: 'Find Wire 1’s field at Wire 2, then apply Fleming’s left hand to prove same-direction attraction.' },
-    apply: (s) => { s.station = 2; s.sci.s2Mode = 'parallel'; s.sci.s2SameDir = true; },
-  },
-  {
-    id: 'ch3',
+    zh: {
+      title: '3. 磁生力：單導線、雙向 B 與彈弓場',
+      subtitle: 'F = BIl sin θ；⊙ 出紙面／⊗ 入紙面，反轉磁場或電流會即時翻轉磁力與中性點。',
+      narration: '第二站睇磁生力同彈弓場。銅線前端圓點代表電流出紙面。叉號代表電流入紙面。磁力線疊加密集嗰邊推向稀疏抵消嗰邊。拖動雙向磁場滑桿反轉南北極。或者反轉電流。磁力方向同中性點都會即時翻轉。',
+      ttsInput: '第二站睇磁生力同彈弓場。銅線前端圓點代表電流出紙面。叉號代表電流入紙面。磁力線疊加密集嗰邊推向稀疏抵消嗰邊。拖動雙向磁場滑桿反轉南北極。或者反轉電流。磁力方向同中性點都會即時翻轉。',
+    },
+    en: {
+      title: '3. Single Wire, Bipolar B & Catapult Field',
+      subtitle: 'F = BIl sin θ; ⊙ out / ⊗ in. Reversing B or I flips the catapult null point and force direction.',
+      narration: 'In Station Two, a wire sits between horseshoe poles. A dot marks current out of the page, while a cross marks current into the page. In the catapult field, crowded flux lines push the wire toward the sparse null point. Reversing either the magnetic field or the current immediately flips the force, matching Fleming\'s Left-Hand Rule.',
+      ttsInput: 'In Station Two, a wire sits between horseshoe poles. A dot marks current out of the page, while a cross marks current into the page. In the catapult field, crowded flux lines push the wire toward the sparse null point. Reversing either the magnetic field or the current immediately flips the force, matching Fleming\'s Left-Hand Rule.',
+    },
+    apply: (s) => { s.station = 2; s.sci.s2Mode = 'wire'; s.sci.s2FieldB = 0.5; s.sci.s2Current = 4; s.sci.s2AngleDeg = 90; s.sci.s2ShowCatapult = true; s.pres.camPreset = 'front'; },
+  }),
+  withTourAudio('ch04', {
+    station: 2,
+    zh: {
+      title: '4. 平行導線：為何同向相吸、反向相斥？',
+      subtitle: '先用右手握拳找導線 1 的 B₁，再用弗萊明左手求導線 2 受力方向。',
+      narration: '平行導線唔好死背口訣。先用右手定則搵出左邊導線產生嘅磁場。再用弗萊明左手判斷右邊導線受力方向。你即刻可以證明。兩條導線同向通電就會相吸。反向通電就會相斥。',
+      ttsInput: '平行導線唔好死背口訣。先用右手定則搵出左邊導線產生嘅磁場。再用弗萊明左手判斷右邊導線受力方向。你即刻可以證明。兩條導線同向通電就會相吸。反向通電就會相斥。',
+    },
+    en: {
+      title: '4. Parallel Wires: Attraction vs Repulsion',
+      subtitle: 'Find B₁ from Wire 1 via Right-Hand Grip, then apply Fleming Left-Hand Rule to Wire 2.',
+      narration: 'Never rote-memorize parallel wires. First, use the Right-Hand Grip Rule to find the magnetic field produced by Wire One at Wire Two. Then apply Fleming\'s Left-Hand Rule to Wire Two. You immediately prove that same-direction currents attract, while opposite currents repel.',
+      ttsInput: 'Never rote-memorize parallel wires. First, use the Right-Hand Grip Rule to find the magnetic field produced by Wire One at Wire Two. Then apply Fleming\'s Left-Hand Rule to Wire Two. You immediately prove that same-direction currents attract, while opposite currents repel.',
+    },
+    apply: (s) => { s.station = 2; s.sci.s2Mode = 'parallel'; s.sci.s2Current = 4; s.sci.s2Current2 = 4; s.sci.s2SameDir = true; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch05', {
+    station: 2,
+    zh: {
+      title: '5. 運動電荷與 30° 立體螺旋軌跡',
+      subtitle: 'F = BQv sin θ；斜射時 v⊥ 負責圓周運動，v∥ 保持勻速，合成螺旋線。',
+      narration: '單粒帶電粒子飛入磁場一樣受磁力。垂直射入會做圓周運動。當夾角調到三十度傾斜射入。速度可以拆成垂直同平行兩個分量。垂直分量負責打圈。平行分量保持勻速前進。合埋就形成立體螺旋軌跡。',
+      ttsInput: '單粒帶電粒子飛入磁場一樣受磁力。垂直射入會做圓周運動。當夾角調到三十度傾斜射入。速度可以拆成垂直同平行兩個分量。垂直分量負責打圈。平行分量保持勻速前進。合埋就形成立體螺旋軌跡。',
+    },
+    en: {
+      title: '5. Moving Charge & 3D Helical Path',
+      subtitle: 'F = BQv sin θ; oblique entry decomposes velocity into circular v⊥ and steady drift v∥.',
+      narration: 'A moving charge experiences magnetic force F equals B Q v sine theta. Entering at ninety degrees produces a circular orbit. At an oblique angle of thirty degrees, the perpendicular velocity curves into a circle while the parallel component drifts steadily along the field, tracing a 3D helix.',
+      ttsInput: 'A moving charge experiences magnetic force F equals B Q v sine theta. Entering at ninety degrees produces a circular orbit. At an oblique angle of thirty degrees, the perpendicular velocity curves into a circle while the parallel component drifts steadily along the field, tracing a 3D helix.',
+    },
+    apply: (s) => { s.station = 2; s.sci.s2Mode = 'charge'; s.sci.fieldB = 0.25; s.sci.s2AngleDeg = 30; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch06', {
     station: 3,
-    zh: { title: '3. 簡易直流摩打與 90° 死點', subtitle: '分瓣換向器每半圈反轉線圈電流，保持同一方向力矩。', narration: '如果誤裝雙滑環，過咗九十度力矩就會倒轉，線圈只會喺原地震盪。' },
-    en: { title: '3. Simple DC Motor & Split-Ring', subtitle: 'The split-ring commutator reverses coil current every half-turn for continuous rotation.', narration: 'With slip rings instead, torque reverses past 90 degrees and the coil only oscillates.' },
-    apply: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; },
-  },
-  {
-    id: 'ch4',
+    zh: {
+      title: '6. 簡易直流摩打與雙手力偶',
+      subtitle: 'A／B 兩邊電流反向形成順時針力偶；4 匝線圈令力矩精確增至單匝的 4×。',
+      narration: '進入第三站簡易直流摩打。線圈左邊同右邊電流方向相反。兩隻弗萊明左手一上一下推郁線圈。形成順時針力偶。呢個示範用咗四匝線圈。力矩精確變成單匝嘅四倍。',
+      ttsInput: '進入第三站簡易直流摩打。線圈左邊同右邊電流方向相反。兩隻弗萊明左手一上一下推郁線圈。形成順時針力偶。呢個示範用咗四匝線圈。力矩精確變成單匝嘅四倍。',
+    },
+    en: {
+      title: '6. Simple DC Motor & Dual-Hand Couple',
+      subtitle: 'Opposite currents on sides A and B create a clockwise couple; 4 turns multiply torque by 4×.',
+      narration: 'Welcome to the simple DC motor. Opposite currents flow along sides A and B of the coil. Dual Fleming\'s Left-Hand markers show an upward force on one side and a downward force on the other, forming a turning couple. Increasing from one turn to four multiplies torque by four.',
+      ttsInput: 'Welcome to the simple DC motor. Opposite currents flow along sides A and B of the coil. Dual Fleming\'s Left-Hand markers show an upward force on one side and a downward force on the other, forming a turning couple. Increasing from one turn to four multiplies torque by four.',
+    },
+    apply: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.simpleTurns = 4; s.sci.motorRingType = 'commutator'; s.sci.thetaRad = 0; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; s.pres.handMode = 'both'; s.pres.showHand = true; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch07', {
     station: 3,
-    zh: { title: '4. 爆炸拆解實務工業摩打', subtitle: '弧形磁極＋疊層矽鋼鐵芯＋多槽繞組＋12 片換向器，消滅死點並壓平力矩紋波。', narration: '拖動爆炸滑桿睇真內部：弧形磁極提供徑向磁場，多組線圈令轉動又順又大力。' },
-    en: { title: '4. Exploding the Real Industrial Motor', subtitle: 'Curved pole shoes, laminated silicon-steel core, and 6-coil windings eliminate dead spots.', narration: 'Explode the frame to inspect curved poles, laminated teeth, and the 12-segment commutator.' },
-    apply: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.sci.softIronCore = true; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 1.0; s.pres.showLabels = true; },
-  },
-  {
-    id: 'ch5',
+    zh: {
+      title: '7. 90° 絕緣縫隙、慣性衝關與換向',
+      subtitle: '過垂直死點時分瓣換向器暫開路並反轉線圈電流，確保力矩保持同向連續旋轉。',
+      narration: '停喺九十度垂直位置睇真啲。碳刷啱啱跨過換向器絕緣縫隙。電流暫時變零。線圈靠慣性衝過呢個死點。過咗之後，換向器自動反轉線圈入面嘅電流。力矩保持同向。摩打先至可以連續轉落去。',
+      ttsInput: '停喺九十度垂直位置睇真啲。碳刷啱啱跨過換向器絕緣縫隙。電流暫時變零。線圈靠慣性衝過呢個死點。過咗之後，換向器自動反轉線圈入面嘅電流。力矩保持同向。摩打先至可以連續轉落去。',
+    },
+    en: {
+      title: '7. 90° Gap, Inertia & Commutation',
+      subtitle: 'Brushes cross the insulating gap at 90°; inertia carries the coil past so current reverses smoothly.',
+      narration: 'Pause at the ninety-degree vertical dead spot. The brushes bridge the insulating gap of the split-ring commutator, briefly cutting the current to zero. Inertia carries the coil across the gap. The commutator then reverses coil current, keeping torque in the same direction for continuous rotation.',
+      ttsInput: 'Pause at the ninety-degree vertical dead spot. The brushes bridge the insulating gap of the split-ring commutator, briefly cutting the current to zero. Inertia carries the coil across the gap. The commutator then reverses coil current, keeping torque in the same direction for continuous rotation.',
+    },
+    apply: (s) => { s.station = 3; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.simpleTurns = 4; s.sci.motorRingType = 'commutator'; s.sci.thetaRad = Math.PI / 2; s.pres.viewMode = 'cutaway'; s.pres.explode = 0; s.pres.paused = true; s.pres.handMode = 'left'; s.pres.showHand = true; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch08', {
+    station: 3,
+    zh: {
+      title: '8. 實務工業級摩打 100% 爆炸拆解',
+      subtitle: '弧形磁極＋疊層矽鋼鐵芯＋6 槽繞組＋12 片換向器，消滅死點並壓平力矩紋波。',
+      narration: '依家完全拆開實務工業級摩打。睇清楚入面嘅設計。弧形磁極製造徑向磁場。疊層矽鋼鐵芯集中磁通又減少渦流。再配合多槽繞組同十二片換向器。徹底消滅死點，令轉動又順又大力。',
+      ttsInput: '依家完全拆開實務工業級摩打。睇清楚入面嘅設計。弧形磁極製造徑向磁場。疊層矽鋼鐵芯集中磁通又減少渦流。再配合多槽繞組同十二片換向器。徹底消滅死點，令轉動又順又大力。',
+    },
+    en: {
+      title: '8. Industrial Motor 100% Exploded View',
+      subtitle: 'Curved radial poles, laminated silicon-steel core, 6 coils, and 12 segments eliminate dead spots.',
+      narration: 'Now let us explode the practical industrial motor to inspect every component. Curved pole shoes shape a radial magnetic field. A laminated silicon-steel core concentrates flux while cutting eddy losses. Combined with six multi-slot windings and a twelve-segment commutator, dead spots vanish and torque ripple drops dramatically.',
+      ttsInput: 'Now let us explode the practical industrial motor to inspect every component. Curved pole shoes shape a radial magnetic field. A laminated silicon-steel core concentrates flux while cutting eddy losses. Combined with six multi-slot windings and a twelve-segment commutator, dead spots vanish and torque ripple drops dramatically.',
+    },
+    apply: (s) => { s.station = 3; s.sci.machineBuild = 'practical'; s.sci.softIronCore = true; s.sci.motorRingType = 'commutator'; s.pres.viewMode = 'cutaway'; s.pres.explode = 1.0; s.pres.showLabels = true; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch09', {
     station: 4,
-    zh: { title: '5. 同體反轉：A.C. 發電機與 90° 相位差', subtitle: '水平位置 Φ=0 但切割磁力線最快，感生電動勢 |ε| 達到頂峰！', narration: '記住呢條必考陷阱：磁通量最大嗰刻，變化率反而係零，電動勢亦係零。' },
-    en: { title: '5. AC Generator & 90° Quadrature', subtitle: 'At horizontal plane Φ = 0, flux cuts fastest so |ε| peaks; at vertical Φ peaks and ε = 0.', narration: 'Watch the dual scope: maximum flux corresponds to zero rate of change and zero e.m.f.' },
-    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.explode = 0; },
-  },
-  {
-    id: 'ch6',
+    zh: {
+      title: '9. A.C. 發電機與 90° 相位差陷阱',
+      subtitle: '水平位置 Φ = 0 但切割磁力線最快，感生電動勢 |ε| 達到頂峰（ε = −N dΦ/dt）。',
+      narration: '第四站同體反轉，由外力帶動變成交流發電機。今次改用弗萊明右手定則搵感生電流。留意下面雙軌示波器嘅必考陷阱。線圈水平嗰刻，磁通量係零。但切割磁力線最快。感生電動勢反而達到最高點。',
+      ttsInput: '第四站同體反轉，由外力帶動變成交流發電機。今次改用弗萊明右手定則搵感生電流。留意下面雙軌示波器嘅必考陷阱。線圈水平嗰刻，磁通量係零。但切割磁力線最快。感生電動勢反而達到最高點。',
+    },
+    en: {
+      title: '9. AC Generator & 90° Phase Quadrature',
+      subtitle: 'At the horizontal plane Φ = 0, flux cuts fastest so |ε| peaks; at vertical Φ peaks and ε = 0.',
+      narration: 'Station Four reverses energy flow into an AC generator. Use Fleming\'s Right-Hand Rule to find the induced current. Watch the dual oscilloscope for a classic exam trap: when the coil lies horizontal, magnetic flux phi is zero, yet the rate of cutting field lines is fastest, so induced e.m.f. reaches its peak.',
+      ttsInput: 'Station Four reverses energy flow into an AC generator. Use Fleming\'s Right-Hand Rule to find the induced current. Watch the dual oscilloscope for a classic exam trap: when the coil lies horizontal, magnetic flux phi is zero, yet the rate of cutting field lines is fastest, so induced e.m.f. reaches its peak.',
+    },
+    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.genRingType = 'slip'; s.sci.thetaRad = 0; s.pres.explode = 0; s.pres.viewMode = 'cutaway'; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch10', {
     station: 4,
-    zh: { title: '6. D.C. 發電機與楞次定律負載阻力', subtitle: '換回分瓣換向器作機械整流；接通燈泡後，阻力矩隨輸出功率上升。', narration: '開關燈泡瞬間，紫色楞次阻力箭頭即刻出現，證明電能一定源自機械做功。' },
-    en: { title: '6. DC Generator & Lenz Braking', subtitle: 'Split-ring commutator rectifies output to DC; loading the bulb creates opposing torque.', narration: 'Switch the bulb on to see the violet Lenz drag arrows obey conservation of energy.' },
-    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.genRingType = 'commutator'; s.sci.genLoadConnected = true; s.pres.showVectors = true; },
-  },
-  {
-    id: 'ch7',
+    zh: {
+      title: '10. D.C. 發電機與楞次負載阻力矩',
+      subtitle: '分瓣換向器作機械整流；接通燈泡後，紫色楞次阻力矩印證能量守恆。',
+      narration: '將雙滑環換返做分瓣換向器。交流電就會整流成單向脈動直流電。睇住下面盞燈泡亮起嗰一刻。紫色嘅楞次阻力箭嘴即刻出現，阻礙線圈轉動。證明發電機輸出嘅電能。一定來自外界機械做功。',
+      ttsInput: '將雙滑環換返做分瓣換向器。交流電就會整流成單向脈動直流電。睇住下面盞燈泡亮起嗰一刻。紫色嘅楞次阻力箭嘴即刻出現，阻礙線圈轉動。證明發電機輸出嘅電能。一定來自外界機械做功。',
+    },
+    en: {
+      title: '10. DC Generator & Lenz Braking Torque',
+      subtitle: 'Split-ring commutator rectifies output to DC; bulb load triggers violet Lenz opposing torque.',
+      narration: 'Swap the slip rings for a split-ring commutator, and the output rectifies into pulsating direct current. When the bulb load switches on, violet Lenz braking arrows appear to oppose the rotation. This demonstrates conservation of energy: electrical power delivered to the load always requires mechanical work.',
+      ttsInput: 'Swap the slip rings for a split-ring commutator, and the output rectifies into pulsating direct current. When the bulb load switches on, violet Lenz braking arrows appear to oppose the rotation. This demonstrates conservation of energy: electrical power delivered to the load always requires mechanical work.',
+    },
+    apply: (s) => { s.station = 4; s.sci.machineBuild = 'simple'; s.sci.softIronCore = false; s.sci.genRingType = 'commutator'; s.sci.genLoadConnected = true; s.pres.showVectors = true; s.pres.explode = 0; s.pres.camPreset = 'iso'; },
+  }),
+  withTourAudio('ch11', {
     station: 5,
-    zh: { title: '7. 渦電流疊層減損與高壓輸電網', subtitle: '疊層鐵芯切斷大渦流迴路；同功率下輸電電壓 ×10，電纜損耗 P=I²R 即時 ÷100。', narration: '最後睇埋變壓器：將電壓升十倍，電流縮十倍，電纜發熱損耗直接跌到百分之一。' },
-    en: { title: '7. Laminations & High-Voltage Grid', subtitle: 'Laminated cores block large eddy loops; at constant power, stepping V ×10 slashes cable loss I²R by 100×.', narration: 'Stepping transmission voltage up 10 times reduces current by 10 and cable heat loss by 100.' },
-    apply: (s) => { s.station = 5; s.sci.s5Laminated = true; s.sci.s5VoltageKv = 100; s.pres.explode = 0.25; },
-  },
+    zh: {
+      title: '11. 疊層鐵芯減渦流與高壓輸電網',
+      subtitle: '疊層矽鋼切斷大渦流迴路；同功率下電壓 ×10，電纜損耗 P = I²R 即時 ÷100。',
+      narration: '最後一站睇變壓器同高壓輸電網。鐵芯切做絕緣薄片疊埋。可以大幅壓低渦流發熱損耗。輸電距離咁遠，點解一定要升壓呢。因為功率不變之下，電壓升十倍。電纜電流就縮十倍。電流平方乘電阻嘅發熱損耗。即時跌到百分之一。',
+      ttsInput: '最後一站睇變壓器同高壓輸電網。鐵芯切做絕緣薄片疊埋。可以大幅壓低渦流發熱損耗。輸電距離咁遠，點解一定要升壓呢。因為功率不變之下，電壓升十倍。電纜電流就縮十倍。電流平方乘電阻嘅發熱損耗。即時跌到百分之一。',
+    },
+    en: {
+      title: '11. Laminations & High-Voltage Grid',
+      subtitle: 'Insulated laminations curb eddy loss; stepping V ×10 at constant P cuts I²R cable loss by 100×.',
+      narration: 'Finally, explore transformers and the national power grid. Thin insulated laminations break up large eddy-current loops and curb heat loss. Why step up transmission voltage? At constant power, raising voltage ten times reduces line current to one tenth, slashing I squared R cable heating loss to just one hundredth.',
+      ttsInput: 'Finally, explore transformers and the national power grid. Thin insulated laminations break up large eddy-current loops and curb heat loss. Why step up transmission voltage? At constant power, raising voltage ten times reduces line current to one tenth, slashing I squared R cable heating loss to just one hundredth.',
+    },
+    apply: (s) => { s.station = 5; s.sci.s5Laminated = true; s.sci.s5VoltageKv = 100; s.pres.explode = 0.25; s.pres.camPreset = 'iso'; },
+  }),
 ];
 
 export const QUIZ_QUESTIONS = [

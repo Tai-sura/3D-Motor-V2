@@ -138,8 +138,12 @@
           <!-- Tour floating bar inside 3D stage -->
           <div id="tourBar" class="tour-bar hidden" role="region" aria-label="Guided Tour">
             <div class="tour-top">
-              <span id="tourHeading" class="tour-heading"></span>
+              <div class="tour-heading-group">
+                <span id="tourHeading" class="tour-heading"></span>
+                <span id="tourTimeText" class="tour-time">0:00 / 0:00</span>
+              </div>
               <div class="tour-controls">
+                <button id="btnTourMute" type="button" class="btn-sm" aria-pressed="false" aria-label="Mute or unmute narration"></button>
                 <button id="btnTourPrev" type="button" class="btn-sm" data-copy="tourPrev"></button>
                 <button id="btnTourPlay" type="button" class="btn-sm" aria-label="Pause or play tour"></button>
                 <button id="btnTourNext" type="button" class="btn-sm" data-copy="tourNext"></button>
@@ -147,7 +151,10 @@
                 <button id="btnTourClose" type="button" class="btn-sm btn-close-x" aria-label="Close Tour">×</button>
               </div>
             </div>
-            <div class="tour-progress"><div id="tourProgressFill" class="tour-progress-fill"></div></div>
+            <div id="tourChapterDots" class="tour-chapter-dots" role="tablist" aria-label="Tour Chapters"></div>
+            <div id="tourProgress" class="tour-progress" role="slider" tabindex="0" aria-label="Tour Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="tourProgressFill" class="tour-progress-fill"></div>
+            </div>
             <div id="tourTitle" class="tour-title"></div>
             <div id="tourSubtitle" class="tour-subtitle"></div>
             <div id="tourAudioNote" class="tour-audio-note"></div>
