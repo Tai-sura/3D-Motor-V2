@@ -11,6 +11,7 @@ import {
   computeGeneratorState,
   sampleGeneratorWaveforms,
   computeEddyComparison,
+  computeTransformer,
   computeGridTransmission,
   computeCatapultNull,
   computeCatapultField,
@@ -760,46 +761,119 @@ export function renderCrossSection2D(canvas, state) {
   }
 
   if (state.station === 5) {
-    drawTitle(ctx, zh ? '1:1 變壓器鐵芯 · 渦流對比' : '1:1 Transformer Core & Eddy Loops');
-    const bw = unit * 1.65;
-    const bh = unit * 1.18;
-    const limb = bw * 0.2;
-    ctx.fillStyle = s.s5Laminated ? '#475569' : '#64748b';
-    ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+    const sourceType = s.txSourceType === 'dc' ? 'dc' : 'ac';
+    const fluxClosed = s.txFluxClosed !== false;
+    const copperThick = s.txCopperThick !== false;
+    const softIron = s.txSoftIron !== false;
+    const transient = Number(s.txDcTransient) || 0;
+    const tx = computeTransformer({
+      Vp: s.txVp,
+      Np: s.txNp,
+      Ns: s.txNs,
+      coreType: s.s5Laminated ? 'laminated' : 'solid',
+      loadConnected: s.txLoadConnected !== false,
+      sourceType,
+      transientPulse: transient,
+      copperThick,
+      fluxClosed,
+      softIron,
+    });
+    const dcSteady = tx.dcSteadyZero;
+    drawTitle(ctx, zh ? '1:1 變壓器剖面 · 磁通與渦流' : '1:1 Transformer Core & Flux');
+    const bw = unit * 1.56;
+    const bh = unit * 1.08;
+    const limb = bw * 0.21;
+    const xL = cx - bw / 2;
+    const yT = cy - bh / 2;
+    ctx.fillStyle = !softIron ? '#3b485a' : (s.s5Laminated ? '#475569' : '#64748b');
+    ctx.fillRect(xL, yT, bw, bh);
     ctx.fillStyle = C.bg;
-    ctx.fillRect(cx - bw / 2 + limb, cy - bh / 2 + limb, bw - limb * 2, bh - limb * 2);
+    ctx.fillRect(xL + limb, yT + limb, bw - limb * 2, bh - limb * 2);
+
+    // Air-gap notch in top yoke when fluxClosed is false
+    if (!fluxClosed) {
+      ctx.fillStyle = C.bg;
+      ctx.fillRect(cx - 5, yT - 1, 10, limb + 2);
+      ctx.strokeStyle = 'rgba(192,132,252,0.8)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - 5, yT, 10, limb);
+    }
+
+    // Core laminations or solid eddy loops (hidden during steady D.C.)
     if (s.s5Laminated) {
-      ctx.strokeStyle = 'rgba(15,23,42,0.75)';
+      ctx.strokeStyle = 'rgba(15,23,42,0.78)';
       ctx.lineWidth = 1;
       for (let i = 1; i < 6; i++) {
-        const lx = cx - bw / 2 + (limb * i) / 6;
+        const lx = xL + (limb * i) / 6;
         ctx.beginPath();
-        ctx.moveTo(lx, cy - bh / 2);
-        ctx.lineTo(lx, cy + bh / 2);
+        ctx.moveTo(lx, yT);
+        ctx.lineTo(lx, yT + bh);
         ctx.stroke();
-        const rx = cx + bw / 2 - (limb * i) / 6;
+        const rx = xL + bw - (limb * i) / 6;
         ctx.beginPath();
-        ctx.moveTo(rx, cy - bh / 2);
-        ctx.lineTo(rx, cy + bh / 2);
+        ctx.moveTo(rx, yT);
+        ctx.lineTo(rx, yT + bh);
         ctx.stroke();
       }
-    } else {
+      if (!dcSteady) {
+        ctx.strokeStyle = 'rgba(251,191,36,0.45)';
+        ctx.lineWidth = 0.9;
+        for (let i = 0; i < 4; i++) {
+          ctx.beginPath();
+          ctx.ellipse(cx - 24 + i * 16, yT + limb * 0.5, 4.5, limb * 0.30, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    } else if (!dcSteady) {
       ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 1.6;
-      for (const ex of [-bw / 2 + limb / 2, bw / 2 - limb / 2]) {
+      ctx.lineWidth = 1.8;
+      for (const ex of [-bw * 0.14, bw * 0.14]) {
         ctx.beginPath();
-        ctx.ellipse(cx + ex, cy, limb * 0.34, bh * 0.28, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx + ex, yT + limb * 0.5, 11, limb * 0.32, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
+
+    // Main flux Φ(t) dashed loop + directional arrow inside the iron core
+    const ph = state.pres._flowPhase || 0;
+    const fSign = sourceType === 'dc' ? 1 : (Math.sin(ph * 1.4) >= 0 ? 1 : -1);
+    const fx0 = xL + limb * 0.5;
+    const fy0 = yT + limb * 0.5;
+    const fx1 = xL + bw - limb * 0.5;
+    const fy1 = yT + bh - limb * 0.5;
+    ctx.save();
+    ctx.strokeStyle = dcSteady ? 'rgba(34,211,238,0.68)' : 'rgba(34,211,238,0.92)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(fx0, fy0, fx1 - fx0, fy1 - fy0);
+    ctx.restore();
+    // Top and bottom flux arrowheads showing instantaneous Φ direction
+    drawArrow2D(ctx, cx - fSign * 14, fy0, cx + fSign * 14, fy0, C.cyan, 1.8);
+    drawArrow2D(ctx, cx + fSign * 14, fy1, cx - fSign * 14, fy1, C.cyan, 1.8);
+
+    // Stray leakage arcs on left primary limb when air-gap / leakage enabled
+    if (!fluxClosed) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(192,132,252,0.85)';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.ellipse(xL - 8, cy, 18, bh * 0.36, 0, Math.PI * 0.55, Math.PI * 1.45);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(cx, yT - 2, bw * 0.28, 12, 0, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const pFrac = Math.max(0.24, Math.min(0.84, 0.24 + (((Number(s.txNp) || 1000) - 100) / 1900) * 0.60));
     const sFrac = Math.max(0.24, Math.min(0.84, 0.24 + (((Number(s.txNs) || 50) - 20) / 1980) * 0.60));
     const drawCoil2D = (x, coilH, turnsVal, maxT, fillCol, tagText, tagX, align) => {
       const yTop = cy - coilH / 2;
       ctx.fillStyle = fillCol;
       ctx.fillRect(x, yTop, limb + 10, coilH);
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = copperThick ? 'rgba(15, 23, 42, 0.72)' : 'rgba(254, 215, 170, 0.65)';
+      ctx.lineWidth = copperThick ? 1.5 : 0.9;
       const nLines = Math.max(3, Math.min(14, Math.round(3 + (turnsVal / maxT) * 11)));
       for (let i = 1; i < nLines; i++) {
         const ly = yTop + (coilH * i) / nLines;
@@ -811,16 +885,31 @@ export function renderCrossSection2D(canvas, state) {
       ctx.strokeStyle = 'rgba(255,255,255,0.22)';
       ctx.strokeRect(x, yTop, limb + 10, coilH);
       ctx.fillStyle = align === 'right' ? '#fde68a' : '#cffafe';
-      ctx.font = 'bold 10px system-ui';
+      ctx.font = 'bold 9.5px system-ui';
       ctx.textAlign = align;
-      ctx.fillText(tagText, tagX, cy + 3);
+      ctx.fillText(tagText, tagX, cy - 3);
+      ctx.fillStyle = C.muted;
+      ctx.font = '8.5px system-ui';
+      ctx.fillText(`${turnsVal}`, tagX, cy + 8);
     };
-    drawCoil2D(cx - bw / 2 - 5, bh * pFrac, Number(s.txNp) || 1000, 2000, C.gold, 'Nₚ', cx - bw / 2 - 10, 'right');
-    drawCoil2D(cx + bw / 2 - limb - 5, bh * sFrac, Number(s.txNs) || 50, 2000, '#0ea5e9', 'Nₛ', cx + bw / 2 + 10, 'left');
-    ctx.fillStyle = C.muted;
+    drawCoil2D(xL - 5, bh * pFrac, Number(s.txNp) || 1000, 2000, C.gold, 'Nₚ', xL - 9, 'right');
+    drawCoil2D(xL + bw - limb - 5, bh * sFrac, Number(s.txNs) || 50, 2000, '#0ea5e9', 'Nₛ', xL + bw + 9, 'left');
+
+    const ratioTxt = tx.kind === 'step_up'
+      ? (zh ? '升壓' : 'Step-Up')
+      : tx.kind === 'step_down'
+        ? (zh ? '降壓' : 'Step-Down')
+        : '1:1';
+    ctx.fillStyle = dcSteady ? C.red : C.muted;
     ctx.font = '10px system-ui';
     ctx.textAlign = 'center';
-    ctx.fillText(s.s5Laminated ? (zh ? '疊層隔絕大渦流' : 'Laminations block eddy') : (zh ? '實心鐵芯大渦流發熱' : 'Large solid eddy loops'), cx, h - 8);
+    ctx.fillText(
+      dcSteady
+        ? (zh ? 'D.C. 恆定磁通 · ΔΦ/Δt = 0（無感應）' : 'Steady D.C. · ΔΦ/Δt = 0')
+        : `${ratioTxt} · Φ(t) ${s.s5Laminated ? (zh ? '疊層減渦流' : 'Laminated') : (zh ? '實心大渦流' : 'Solid eddy')}`,
+      cx,
+      h - 8
+    );
     return;
   }
 
@@ -1786,60 +1875,262 @@ export function renderGraph2D(canvas, state) {
   }
 
   if (state.station === 5) {
-    // Split into two explicitly scaled sub-charts (no hidden x25 mixing!)
-    const ed = computeEddyComparison({ B: 0.5, f: 50, laminated: s.s5Laminated });
+    const sourceType = s.txSourceType === 'dc' ? 'dc' : 'ac';
+    const transient = Number(s.txDcTransient) || 0;
+    const ed = computeEddyComparison({ B: 0.5, f: 50, laminated: s.s5Laminated, sourceType });
+    const tx = computeTransformer({
+      Vp: s.txVp,
+      Np: s.txNp,
+      Ns: s.txNs,
+      coreType: s.s5Laminated ? 'laminated' : 'solid',
+      loadConnected: s.txLoadConnected !== false,
+      sourceType,
+      transientPulse: transient,
+      copperThick: s.txCopperThick !== false,
+      fluxClosed: s.txFluxClosed !== false,
+      softIron: s.txSoftIron !== false,
+    });
     const gLo = computeGridTransmission({ P_gen: 1e6, V_trans: 10e3, R_cable: 2 });
     const gCur = computeGridTransmission({ P_gen: 1e6, V_trans: s.s5VoltageKv * 1000, R_cable: 2 });
+    const tab = (state.pres && state.pres.s5PlotTab) || 'wave';
 
-    const drawSubPanel = (yTop, heading, scaleMax, rows) => {
+    if (tab === 'wave') {
+      // Reserve top 26px so left heading never touches top-right #s5PlotTabs
       ctx.fillStyle = C.text;
       ctx.font = '600 10.5px "Noto Sans HK", system-ui, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(heading, 10, yTop);
-      const bx = 78;
-      const maxBw = Math.max(40, w - bx - 72);
-      rows.forEach((r, idx) => {
-        const y = yTop + 12 + idx * 20;
+      ctx.fillText(
+        sourceType === 'dc'
+          ? (zh ? 'D.C. 直流輸入 vs Vₛ(t) 輸出' : 'D.C. Input vs Vₛ(t) Output')
+          : (zh ? '示波器：Vₚ(t) 金 vs Vₛ(t) 青（50 Hz 同頻）' : 'Scope: Vₚ(t) Gold vs Vₛ(t) Cyan (50 Hz)'),
+        10,
+        15
+      );
+      const px0 = 42;
+      const px1 = w - 12;
+      const py0 = 32;
+      const py1 = h - 22;
+      const pw = Math.max(40, px1 - px0);
+      const ph = Math.max(40, py1 - py0);
+      const midY = (py0 + py1) * 0.5;
+      const peakVp = Math.max(12, Math.abs(tx.Vp));
+      const peakVsIdeal = peakVp * tx.turnsRatio * tx.fluxCoupling;
+      const scaleV = Math.max(peakVp, peakVsIdeal, 20) * 1.18;
+
+      ctx.strokeStyle = C.grid;
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx <= 4; gx++) {
+        const x = px0 + (pw * gx) / 4;
+        ctx.beginPath();
+        ctx.moveTo(x, py0);
+        ctx.lineTo(x, py1);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = C.axis;
+      ctx.beginPath();
+      ctx.moveTo(px0, midY);
+      ctx.lineTo(px1, midY);
+      ctx.moveTo(px0, py0);
+      ctx.lineTo(px0, py1);
+      ctx.stroke();
+
+      const steps = 120;
+      const phase = (state.pres._flowPhase || 0) * 1.2;
+      // Primary Vp(t) (Gold)
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const x = px0 + u * pw;
+        const v = sourceType === 'dc' ? tx.Vp : tx.Vp * Math.sin(u * Math.PI * 4 - phase);
+        const y = midY - (v / scaleV) * (ph * 0.45);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Secondary Vs(t) (Cyan)
+      ctx.strokeStyle = C.cyan;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const x = px0 + u * pw;
+        let v = 0;
+        if (sourceType === 'dc') {
+          if (transient > 0.01) {
+            const spike = Math.exp(-Math.pow((u - 0.52) / 0.06, 2));
+            v = peakVsIdeal * transient * spike;
+          } else {
+            v = 0;
+          }
+        } else {
+          v = peakVsIdeal * Math.sin(u * Math.PI * 4 - phase);
+        }
+        const y = midY - (v / scaleV) * (ph * 0.45);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = C.muted;
+      ctx.font = '9.5px system-ui';
+      ctx.textAlign = 'right';
+      ctx.fillText(`+${formatSigFigs(scaleV, 3)}`, px0 - 4, py0 + 8);
+      ctx.fillText(`−${formatSigFigs(scaleV, 3)}`, px0 - 4, py1 - 2);
+      ctx.fillText('0 V', px0 - 4, midY + 3);
+      ctx.textAlign = 'left';
+      const summary = sourceType === 'dc'
+        ? (transient > 0.01
+            ? (zh ? `開關瞬態脈衝 Vₛ ≈ ${formatSigFigs(tx.Vs, 3)} V` : `Transient spike Vₛ ≈ ${formatSigFigs(tx.Vs, 3)} V`)
+            : (zh ? 'D.C. 穩定態：ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V（僅開關瞬間跳動）' : 'Steady D.C.: ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V'))
+        : (zh
+            ? `Vₚ = ${formatSigFigs(tx.Vp, 3)} V → Vₛ = ${formatSigFigs(tx.Vs, 3)} V · 匝比 ${formatSigFigs(tx.turnsRatio, 3)}× · ${s.txLoadConnected === false ? '開路空載 · 效率 η = N/A' : `效率 ${formatSigFigs(tx.efficiency * 100, 3)}%`}`
+            : `Vₚ = ${formatSigFigs(tx.Vp, 3)} V → Vₛ = ${formatSigFigs(tx.Vs, 3)} V · Ratio ${formatSigFigs(tx.turnsRatio, 3)}× · ${s.txLoadConnected === false ? 'Open secondary · η = N/A' : `η = ${formatSigFigs(tx.efficiency * 100, 3)}%`}`);
+      ctx.fillStyle = tx.dcSteadyZero ? C.red : C.muted;
+      ctx.fillText(summary, px0, h - 6);
+      return;
+    }
+
+    if (tab === 'loss') {
+      const drawBarRow = (y, label, val, maxVal, col, txt) => {
+        const bx = 76;
+        const maxBw = Math.max(40, w - bx - 78);
         ctx.fillStyle = C.text;
         ctx.font = '10px "Noto Sans HK", system-ui';
         ctx.textAlign = 'left';
-        ctx.fillText(r.label, 10, y + 7);
+        ctx.fillText(label, 10, y + 8);
         ctx.fillStyle = '#162033';
-        ctx.fillRect(bx, y, maxBw, 13);
-        const rawW = (r.val / scaleMax) * maxBw;
-        const barW = Math.min(maxBw, Math.max(rawW > 0 ? 1.5 : 0, rawW));
-        ctx.fillStyle = r.col;
-        ctx.fillRect(bx, y, barW, 13);
+        ctx.fillRect(bx, y, maxBw, 11);
+        const rawW = (val / Math.max(1e-6, maxVal)) * maxBw;
+        const barW = Math.min(maxBw, Math.max(rawW > 0 ? 2 : 0, rawW));
+        ctx.fillStyle = col;
+        ctx.fillRect(bx, y, barW, 11);
         ctx.fillStyle = C.muted;
         ctx.textAlign = 'right';
-        ctx.fillText(r.txt, w - 8, y + 7);
-      });
-    };
+        ctx.fillText(txt, w - 8, y + 8);
+      };
 
-    drawSubPanel(
-      14,
-      zh ? '渦流損耗對比（滿標 100 W，N=20 疊層）' : 'Eddy Loss (full scale 100 W, N=20)',
-      100,
-      [
-        { label: zh ? '實心鐵芯' : 'Solid', val: ed.P_solid, col: C.red, txt: `${formatSigFigs(ed.P_solid, 3)} W` },
-        { label: zh ? '疊層鐵芯' : 'Laminated', val: ed.P_laminated, col: C.green, txt: `${formatSigFigs(ed.P_laminated, 3)} W` },
-      ]
-    );
+      ctx.fillStyle = C.text;
+      ctx.font = '600 10.5px "Noto Sans HK", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        sourceType === 'dc'
+          ? (zh ? '渦流損耗（D.C. 穩定態 = 0 W）' : 'Eddy Loss (D.C. steady = 0 W)')
+          : (zh ? '渦流對比（滿標 100 W，N=20 疊層）' : 'Eddy Loss (100 W scale, N=20)'),
+        10,
+        15
+      );
+      drawBarRow(26, zh ? '實心鐵芯' : 'Solid', sourceType === 'dc' ? 0 : ed.P_solid, 100, C.red, sourceType === 'dc' ? '0.00 W' : `${formatSigFigs(ed.P_solid, 3)} W`);
+      drawBarRow(42, zh ? '疊層鐵芯' : 'Laminated', sourceType === 'dc' ? 0 : ed.P_laminated, 100, C.green, sourceType === 'dc' ? '0.00 W' : `${formatSigFigs(ed.P_laminated, 3)} W`);
+
+      const sepY = 60;
+      ctx.strokeStyle = C.grid;
+      ctx.beginPath();
+      ctx.moveTo(10, sepY);
+      ctx.lineTo(w - 10, sepY);
+      ctx.stroke();
+
+      const lb = tx.lossBreakdown;
+      const effTxt = (tx.dcSteadyZero || s.txLoadConnected === false)
+        ? 'N/A'
+        : `${formatSigFigs(tx.efficiency * 100, 3)}%`;
+      ctx.fillStyle = C.text;
+      ctx.font = '600 10px "Noto Sans HK", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        zh ? `四大能量損耗 · 效率 η = ${effTxt}` : `4 Loss Factors · Efficiency η = ${effTxt}`,
+        10,
+        sepY + 13
+      );
+      const scaleL = 22;
+      drawBarRow(sepY + 20, zh ? '渦流損耗' : 'Eddy', lb.eddyPct, scaleL, s.s5Laminated ? C.green : C.red, `${formatSigFigs(lb.eddyPct, 3)}%`);
+      drawBarRow(sepY + 36, zh ? '銅損 I²R' : 'Copper', lb.copperPct, scaleL, s.txCopperThick !== false ? C.green : C.gold, `${formatSigFigs(lb.copperPct, 3)}%`);
+      drawBarRow(sepY + 52, zh ? '漏磁損耗' : 'Leakage', lb.leakagePct, scaleL, s.txFluxClosed !== false ? C.green : C.violet, `${formatSigFigs(lb.leakagePct, 3)}%`);
+      drawBarRow(sepY + 68, zh ? '磁滯損耗' : 'Hysteresis', lb.hysteresisPct, scaleL, s.txSoftIron !== false ? C.green : C.gold, `${formatSigFigs(lb.hysteresisPct, 3)}%`);
+      return;
+    }
+
+    // 'grid' tab: End-to-end HV A.C. transmission schematic + baseline 10 kV vs current V comparison
+    ctx.fillStyle = C.text;
+    ctx.font = '600 10.5px "Noto Sans HK", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(zh ? '高壓輸電網因果圖（1 MW, R = 2 Ω）' : 'HV A.C. Grid Flow (1 MW, R = 2 Ω)', 10, 15);
+
+    const midSchY = Math.round(h * 0.42);
+    const padX = 14;
+    const spanW = Math.max(220, w - padX * 2);
+    const homeEffTxt = gCur.effPct >= 99.95 ? `${gCur.effPct.toFixed(2)}%` : `${formatSigFigs(gCur.effPct, 3)}%`;
+    const nodes = [
+      { f: 0.0, w: 0.17, title: zh ? '發電廠' : 'Plant', sub: '1 MW', col: '#1e293b', stroke: C.gold },
+      { f: 0.21, w: 0.16, title: zh ? '升壓' : 'Step-Up', sub: `${s.s5VoltageKv} kV`, col: '#172554', stroke: C.cyan },
+      { f: 0.63, w: 0.16, title: zh ? '降壓' : 'Step-Dn', sub: '220 V', col: '#172554', stroke: C.cyan },
+      { f: 0.83, w: 0.17, title: zh ? '用戶' : 'Home', sub: homeEffTxt, col: '#0f2d25', stroke: C.green },
+    ];
+    nodes.forEach((n) => {
+      const nx = padX + n.f * spanW;
+      const nw = Math.max(38, n.w * spanW);
+      ctx.fillStyle = n.col;
+      ctx.strokeStyle = n.stroke;
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(nx, midSchY - 22, nw, 40);
+      ctx.strokeRect(nx, midSchY - 22, nw, 40);
+      ctx.fillStyle = C.text;
+      ctx.font = 'bold 9.5px "Noto Sans HK", system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(n.title, nx + nw / 2, midSchY - 5);
+      ctx.fillStyle = n.stroke;
+      ctx.font = '9px system-ui';
+      ctx.fillText(n.sub, nx + nw / 2, midSchY + 9);
+    });
+    // Cable line between Step-Up & Step-Down with heat-coded glow
+    const cX0 = padX + 0.37 * spanW;
+    const cX1 = padX + 0.63 * spanW;
+    const hot = Math.min(1, gCur.lossPct / 2.0);
+    const cableCol = hot > 0.45 ? C.red : hot > 0.15 ? C.gold : C.cyan;
+    ctx.strokeStyle = cableCol;
+    ctx.lineWidth = 2.5 + hot * 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cX0, midSchY - 2);
+    ctx.lineTo(cX1, midSchY - 2);
+    ctx.stroke();
+    // Connectors Plant->StepUp and StepDown->Home
+    drawArrow2D(ctx, padX + 0.17 * spanW, midSchY - 2, padX + 0.21 * spanW, midSchY - 2, C.gold, 1.5);
+    drawArrow2D(ctx, padX + 0.79 * spanW, midSchY - 2, padX + 0.83 * spanW, midSchY - 2, C.green, 1.5);
+    ctx.fillStyle = cableCol;
+    ctx.font = 'bold 9.5px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(`I = ${formatSigFigs(gCur.I_line, 3)} A`, (cX0 + cX1) * 0.5, midSchY - 10);
+    ctx.fillStyle = C.muted;
+    ctx.font = '9px system-ui';
+    ctx.fillText(`P_loss = ${formatSigFigs(gCur.P_loss, 3)} W`, (cX0 + cX1) * 0.5, midSchY + 14);
+
+    // Bottom comparison bars (explicitly distinguishing baseline 10 kV vs current V!)
+    const barTop = Math.round(h * 0.66);
     ctx.strokeStyle = C.grid;
     ctx.beginPath();
-    ctx.moveTo(10, Math.round(h * 0.52));
-    ctx.lineTo(w - 10, Math.round(h * 0.52));
+    ctx.moveTo(10, barTop - 8);
+    ctx.lineTo(w - 10, barTop - 8);
     ctx.stroke();
-
-    drawSubPanel(
-      Math.round(h * 0.52) + 14,
-      zh ? '高壓輸電損耗（滿標 2.50% of 1 MW）' : 'HV Grid Loss (full scale 2.50% of 1 MW)',
-      2.5,
-      [
-        { label: '10 kV', val: gLo.lossPct, col: C.gold, txt: `${formatSigFigs(gLo.lossPct, 3)}%` },
-        { label: `${s.s5VoltageKv} kV`, val: gCur.lossPct, col: C.cyan, txt: `${formatSigFigs(gCur.lossPct, 3)}%` },
-      ]
-    );
+    const drawGridRow = (y, label, val, col, txt) => {
+      const bx = 92;
+      const maxBw = Math.max(40, w - bx - 64);
+      ctx.fillStyle = C.text;
+      ctx.font = '10px "Noto Sans HK", system-ui';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, 10, y + 8);
+      ctx.fillStyle = '#162033';
+      ctx.fillRect(bx, y, maxBw, 12);
+      const rawW = (val / 2.5) * maxBw;
+      ctx.fillStyle = col;
+      ctx.fillRect(bx, y, Math.min(maxBw, Math.max(rawW > 0 ? 1.5 : 0, rawW)), 12);
+      ctx.fillStyle = C.muted;
+      ctx.textAlign = 'right';
+      ctx.fillText(txt, w - 8, y + 8);
+    };
+    drawGridRow(barTop, zh ? '基準 10 kV' : 'Base 10 kV', gLo.lossPct, C.gold, `${formatSigFigs(gLo.lossPct, 3)}%`);
+    drawGridRow(barTop + 18, zh ? `當前 ${s.s5VoltageKv} kV` : `Now ${s.s5VoltageKv} kV`, gCur.lossPct, C.cyan, `${formatSigFigs(gCur.lossPct, 3)}%`);
     return;
   }
 

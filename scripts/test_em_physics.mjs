@@ -489,4 +489,55 @@ test('EM-052', 'Signed B-field & current reversals across wire force, catapult n
   approx(fNP_below.Bx, 0, 1e-12);
 });
 
-console.log(`\nALL ${passed}/52 EM PHYSICS SSOT TESTS PASSED`);
+test('EM-053', 'Transformer D.C. steady state outputs zero Vs and zero eddy loss; transient pulse induces Vs', () => {
+  const dcSteady = computeTransformer({ Vp: 220, Np: 1000, Ns: 50, sourceType: 'dc', transientPulse: 0 });
+  assert.equal(dcSteady.dcSteadyZero, true);
+  assert.equal(dcSteady.Vs, 0);
+  assert.equal(dcSteady.Is, 0);
+  assert.equal(dcSteady.Ip, 0);
+  const dcEddy = computeEddyComparison({ B: 0.5, f: 50, laminated: false, sourceType: 'dc' });
+  assert.equal(dcEddy.P_active, 0);
+  assert.equal(dcEddy.P_solid, 100);
+  const dcPulse = computeTransformer({ Vp: 220, Np: 1000, Ns: 50, sourceType: 'dc', transientPulse: 0.8 });
+  assert.equal(dcPulse.dcSteadyZero, false);
+  approx(dcPulse.Vs, 11 * 0.8, 1e-12);
+  assert.ok(dcPulse.Is > 0);
+});
+
+test('EM-054', 'Transformer open-circuit secondary preserves Vs while Is, Ip, and P_out are zero', () => {
+  const oc = computeTransformer({ Vp: 220, Np: 1000, Ns: 50, loadConnected: false });
+  approx(oc.Vs, 11, 1e-12);
+  assert.equal(oc.Is, 0);
+  assert.equal(oc.P_out, 0);
+  assert.equal(oc.P_in, 0);
+  assert.equal(oc.Ip, 0);
+});
+
+test('EM-055', 'All 4 transformer loss factors reduce efficiency; leakage lowers Vs', () => {
+  const opt = computeTransformer({ Vp: 220, Np: 1000, Ns: 50, coreType: 'laminated', copperThick: true, fluxClosed: true, softIron: true });
+  approx(opt.efficiency, 0.96, 1e-12);
+  approx(opt.lossBreakdown.eddyPct + opt.lossBreakdown.copperPct + opt.lossBreakdown.leakagePct + opt.lossBreakdown.hysteresisPct, 4.0, 1e-12);
+  const leak = computeTransformer({ Vp: 220, Np: 1000, Ns: 50, fluxClosed: false });
+  approx(leak.Vs, 11 * 0.82, 1e-12);
+  assert.ok(leak.efficiency < opt.efficiency);
+  const thin = computeTransformer({ copperThick: false });
+  const hard = computeTransformer({ softIron: false });
+  assert.ok(thin.efficiency < opt.efficiency);
+  assert.ok(hard.efficiency < opt.efficiency);
+  const worst = computeTransformer({ coreType: 'solid', copperThick: false, fluxClosed: false, softIron: false });
+  approx(worst.efficiency, 0.57, 1e-12);
+});
+
+test('EM-056', 'Non-ideal transformer Ip accounts for efficiency and checkNumericAnswer supports I (A/mA)', () => {
+  // Vp=220, Np=1000, Ns=100 -> Vs=22 V; R_load=11 -> Is=2.0 A, P_out=44 W; eff=0.80 -> P_in=55 W -> Ip=0.25 A
+  const tx = computeTransformer({ Vp: 220, Np: 1000, Ns: 100, R_load: 11, efficiency: 0.80, coreType: 'laminated' });
+  approx(tx.Vs, 22, 1e-12);
+  approx(tx.Is, 2.0, 1e-12);
+  approx(tx.idealIp, 0.20, 1e-12);
+  approx(tx.Ip, 0.25, 1e-12);
+  assert.equal(checkNumericAnswer(0.25, '0.25', 'A', 'I', 0.015).ok, true);
+  assert.equal(checkNumericAnswer(0.25, '250', 'mA', 'I', 0.015).ok, true);
+  assert.equal(checkNumericAnswer(0.25, '0.20', 'A', 'I', 0.015).ok, false);
+});
+
+console.log(`\nALL ${passed}/56 EM PHYSICS SSOT TESTS PASSED`);

@@ -2895,27 +2895,99 @@ export class EmSceneEngine {
     basePlate.position.set(0, -0.90, 0);
     coreGrp.add(basePlate);
 
-    // Animated eddy current rings inside core center
-    const eddyRings = new THREE.Group();
-    const eddyMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      emissive: 0xea580c,
-      emissiveIntensity: 0.7,
-      transparent: true,
-      opacity: 0.85,
+    const hardSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x3f4c5e,
+      metalness: 0.90,
+      roughness: 0.28,
+      emissive: 0x5c2b29,
+      emissiveIntensity: 0.08,
     });
-    for (const y of [-0.26, 0.05, 0.34]) {
-      const er = makeMesh(new THREE.TorusGeometry(0.16, 0.018, 10, 28), eddyMat, { cast: false });
-      er.rotation.x = Math.PI / 2;
-      er.position.set(0, y, 0.02);
-      eddyRings.add(er);
+    const coreAirGap = makeMesh(
+      new THREE.BoxGeometry(0.09, 0.395, 0.475),
+      new THREE.MeshStandardMaterial({ color: 0x05080f, roughness: 0.95, metalness: 0.0 }),
+      { cast: false, recv: false, name: 'txCoreAirGap' }
+    );
+    coreAirGap.position.set(0, 0.67, 0);
+    coreAirGap.visible = false;
+    coreGrp.add(coreAirGap);
+
+    // Physical eddy-current loops INSIDE the exposed top/bottom yoke cross-sections (YZ plane, perp to X-axis B flux)
+    const makeYokeLoopCurve = (cx, cy, halfY, halfZ, r) => {
+      const pts = [];
+      const corners = [
+        [halfY - r, halfZ - r, 0, Math.PI * 0.5],
+        [-halfY + r, halfZ - r, Math.PI * 0.5, Math.PI],
+        [-halfY + r, -halfZ + r, Math.PI, Math.PI * 1.5],
+        [halfY - r, -halfZ + r, Math.PI * 1.5, Math.PI * 2],
+      ];
+      for (const [py, pz, a0, a1] of corners) {
+        for (let i = 0; i <= 6; i++) {
+          const a = a0 + ((a1 - a0) * i) / 6;
+          pts.push(new THREE.Vector3(cx, cy + Math.sin(a) * r + py, Math.cos(a) * r + pz));
+        }
+      }
+      return new THREE.CatmullRomCurve3(pts, true);
+    };
+
+    const eddySolidGroup = new THREE.Group();
+    eddySolidGroup.name = 'txEddySolidLoops';
+    const eddySolidMat = new THREE.MeshStandardMaterial({
+      color: 0xfb923c,
+      emissive: 0xea580c,
+      emissiveIntensity: 0.95,
+      transparent: true,
+      opacity: 0.92,
+      roughness: 0.25,
+    });
+    const eddySolidPulseGeo = createCurrentPulseGeo(0.022, 0.068);
+    const eddySolidPulseMat = new THREE.MeshBasicMaterial({
+      color: 0xffedd5,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    });
+    const eddySolidLoops = [];
+    for (const [lx, ly] of [[-0.28, 0.67], [0, 0.67], [0.28, 0.67], [-0.20, -0.67], [0.20, -0.67]]) {
+      const curve = makeYokeLoopCurve(lx, ly, 0.198, 0.238, 0.04);
+      const tube = makeMesh(new THREE.TubeGeometry(curve, 36, 0.015, 8, true), eddySolidMat, { cast: false });
+      tube.renderOrder = 6;
+      eddySolidGroup.add(tube);
+      const pulses = [];
+      for (let k = 0; k < 2; k++) {
+        const pm = makeMesh(eddySolidPulseGeo, eddySolidPulseMat, { cast: false });
+        pm.renderOrder = 7;
+        eddySolidGroup.add(pm);
+        pulses.push(pm);
+      }
+      eddySolidLoops.push({ curve, pulses, dir: lx < 0 ? 1 : -1 });
     }
-    coreGrp.add(eddyRings);
+    eddySolidGroup.visible = false;
+    coreGrp.add(eddySolidGroup);
+
+    // Laminated core breaks each large YZ loop into 5 thin isolated Z-partitioned sliver loops
+    const eddyLamGroup = new THREE.Group();
+    eddyLamGroup.name = 'txEddyLamSlivers';
+    const eddyLamMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    for (const lx of [-0.28, 0, 0.28]) {
+      for (const lz of [-0.18, -0.09, 0, 0.09, 0.18]) {
+        const curve = makeYokeLoopCurve(lx, 0.67, 0.196, 0.026, 0.016);
+        const tube = makeMesh(new THREE.TubeGeometry(curve, 24, 0.006, 6, true), eddyLamMat, { cast: false });
+        tube.position.z = lz;
+        tube.renderOrder = 6;
+        eddyLamGroup.add(tube);
+      }
+    }
+    coreGrp.add(eddyLamGroup);
 
     // Build real superellipse wound coils on insulated bobbins + Kapton band + Nₚ/Nₛ silkscreen + terminal binding posts + AC current pulses
     const txPulseGeo = createCurrentPulseGeo(0.036, 0.11);
     const txLeadPulseGeo = createCurrentPulseGeo(0.030, 0.095);
-    const txPulseMat = createCurrentPulseMaterial(0.52);
+    const txPulseMat = createCurrentPulseMaterial(0.56);
 
     const makeCoilTagTex = (text, borderHex, textHex) => {
       const cv = document.createElement('canvas');
@@ -2939,7 +3011,7 @@ export class EmSceneEngine {
     const tagPrimaryTex = makeCoilTagTex('Nₚ', '#f59e0b', '#fde68a');
     const tagSecondaryTex = makeCoilTagTex('Nₛ', '#22d3ee', '#cffafe');
 
-    const buildRealCoil = (cx, partId, explodeX, nWindPulses, tagTex) => {
+    const buildRealCoil = (cx, partId, explodeX, nWindPulses, tagTex, copperMat) => {
       const root = new THREE.Group();
       root.name = partId;
       root.userData = { partId, stage: 0, explode: [explodeX, 0, 0] };
@@ -2954,7 +3026,7 @@ export class EmSceneEngine {
       const coreWrap = makeMesh(new RoundedBoxGeometry(0.56, 0.75, 0.64, 3, 0.04), fineWindingMat);
       body.add(coreWrap);
 
-      const coilTube = makeMesh(new THREE.BufferGeometry(), drawnCopperMat);
+      const coilTube = makeMesh(new THREE.BufferGeometry(), copperMat);
       body.add(coilTube);
 
       const band = makeMesh(new RoundedBoxGeometry(0.66, 0.14, 0.75, 2, 0.03), kaptonMat, { cast: false });
@@ -2991,6 +3063,7 @@ export class EmSceneEngine {
       const leadCurves = [];
       const leadMeshes = [];
       const leadPulses = [];
+      const postAnchors = [];
       const offsets = [-0.14, 0.14];
       for (let li = 0; li < offsets.length; li++) {
         const ox = offsets[li];
@@ -3004,8 +3077,11 @@ export class EmSceneEngine {
           { cast: false }
         );
         cap.position.set(cx + ox, -0.72, 0.36);
-        const lead = makeMesh(new THREE.BufferGeometry(), drawnCopperMat, { cast: false });
-        root.add(post, cap, lead);
+        const anchor = new THREE.Object3D();
+        anchor.position.set(cx + ox, -0.70, 0.36);
+        const lead = makeMesh(new THREE.BufferGeometry(), copperMat, { cast: false });
+        root.add(post, cap, anchor, lead);
+        postAnchors.push(anchor);
         leadMeshes.push(lead);
         leadCurves.push(null);
         const pGroup = [];
@@ -3025,12 +3101,14 @@ export class EmSceneEngine {
         windingPulses,
         leadCurves,
         leadPulses,
+        postAnchors,
         visTurns: 0,
         _key: '',
-        rebuildTurns(visTurns, halfH) {
+        rebuildTurns(visTurns, halfH, wireScale = 1.0) {
           const tCount = Math.max(3, Math.min(22, Math.round(visTurns)));
           const hh = THREE.MathUtils.clamp(halfH, 0.18, 0.435);
-          const key = `${tCount}|${hh.toFixed(3)}`;
+          const wScale = THREE.MathUtils.clamp(Number(wireScale) || 1.0, 0.55, 1.38);
+          const key = `${tCount}|${hh.toFixed(3)}|${wScale.toFixed(2)}`;
           if (this._key === key) return;
           this._key = key;
           this.visTurns = tCount;
@@ -3051,7 +3129,7 @@ export class EmSceneEngine {
             const ey = (u - 0.5) * ySpan;
             pts.push(new THREE.Vector3(ex, ey, ez));
           }
-          const wireR = THREE.MathUtils.clamp((ySpan / tCount) * 0.42, 0.015, 0.032);
+          const wireR = THREE.MathUtils.clamp((ySpan / tCount) * 0.42 * wScale, 0.011, 0.036);
           const newCurve = new THREE.CatmullRomCurve3(pts);
           coilTube.geometry.dispose();
           coilTube.geometry = new THREE.TubeGeometry(newCurve, total, wireR, 8, false);
@@ -3072,7 +3150,7 @@ export class EmSceneEngine {
             ];
             const lCurve = new THREE.CatmullRomCurve3(leadPts);
             leadMeshes[li].geometry.dispose();
-            leadMeshes[li].geometry = new THREE.TubeGeometry(lCurve, 16, 0.014, 8, false);
+            leadMeshes[li].geometry = new THREE.TubeGeometry(lCurve, 16, THREE.MathUtils.clamp(0.014 * wScale, 0.010, 0.022), 8, false);
             this.leadCurves[li] = lCurve;
           }
         },
@@ -3080,16 +3158,239 @@ export class EmSceneEngine {
       return built;
     };
 
-    const pBuilt = buildRealCoil(-0.82, 'txPrimary', -0.95, 10, tagPrimaryTex);
-    const sBuilt = buildRealCoil(0.82, 'txSecondary', 0.95, 8, tagSecondaryTex);
-    pBuilt.rebuildTurns(12, 0.30);
-    sBuilt.rebuildTurns(4, 0.20);
+    const pCopperMat = drawnCopperMat.clone();
+    const sCopperMat = drawnCopperMat.clone();
+    const pBuilt = buildRealCoil(-0.82, 'txPrimary', -0.95, 10, tagPrimaryTex, pCopperMat);
+    const sBuilt = buildRealCoil(0.82, 'txSecondary', 0.95, 8, tagSecondaryTex, sCopperMat);
+    pBuilt.rebuildTurns(12, 0.30, 1.0);
+    sBuilt.rebuildTurns(4, 0.20, 1.15);
+
+    // Left bench A.C./D.C. Power Supply Box (txSource, strictly clears coreGrp & txPrimary at explode 0..1)
+    const txSource = new THREE.Group();
+    txSource.name = 'txSource';
+    txSource.userData = { partId: 'txSource', stage: 0, explode: [-0.95, 0, 0.72] };
+    txSource.position.set(-1.08, -0.78, 0.96);
+
+    const srcBox = makeMesh(new RoundedBoxGeometry(0.64, 0.34, 0.44, 3, 0.03), darkInsulMat);
+    const srcTrim = makeMesh(new RoundedBoxGeometry(0.66, 0.04, 0.46, 2, 0.01), steelMat, { cast: false });
+    srcTrim.position.y = -0.15;
+    const srcCv = document.createElement('canvas');
+    srcCv.width = 256;
+    srcCv.height = 112;
+    const srcCtx = srcCv.getContext('2d');
+    const srcScreenTex = new THREE.CanvasTexture(srcCv);
+    srcScreenTex.colorSpace = THREE.SRGBColorSpace;
+    const srcScreen = makeMesh(
+      new THREE.PlaneGeometry(0.48, 0.20),
+      new THREE.MeshBasicMaterial({ map: srcScreenTex }),
+      { cast: false, recv: false }
+    );
+    srcScreen.position.set(0, 0.01, 0.224);
+
+    const srcTermAnchorL = new THREE.Object3D();
+    srcTermAnchorL.position.set(-0.18, 0.19, -0.06);
+    const srcTermAnchorR = new THREE.Object3D();
+    srcTermAnchorR.position.set(0.18, 0.19, -0.06);
+    for (const [tx, col] of [[-0.18, 0xdc2626], [0.18, 0x334155]]) {
+      const collar = makeMesh(new THREE.CylinderGeometry(0.042, 0.046, 0.04, 16), new THREE.MeshStandardMaterial({ color: col, roughness: 0.4 }), { cast: false });
+      collar.position.set(tx, 0.185, -0.06);
+      const cap = makeMesh(new THREE.CylinderGeometry(0.032, 0.032, 0.04, 16), brassMat, { cast: false });
+      cap.position.set(tx, 0.215, -0.06);
+      txSource.add(collar, cap);
+    }
+    const srcSwitchArm = makeMesh(new RoundedBoxGeometry(0.045, 0.11, 0.045, 2, 0.01), brassMat, { cast: false });
+    srcSwitchArm.position.set(0, 0.20, 0.08);
+    txSource.add(srcBox, srcTrim, srcScreen, srcTermAnchorL, srcTermAnchorR, srcSwitchArm);
+
+    let lastSrcScreenKey = '';
+    const updateSrcScreen = (sourceType, Vp, dcSteadyZero, lang) => {
+      const key = `${sourceType}|${Math.round(Vp)}|${dcSteadyZero ? 1 : 0}|${lang}`;
+      if (key === lastSrcScreenKey) return;
+      lastSrcScreenKey = key;
+      const isDc = sourceType === 'dc';
+      srcCtx.fillStyle = '#070d18';
+      srcCtx.fillRect(0, 0, 256, 112);
+      srcCtx.strokeStyle = isDc ? '#ef4444' : '#f59e0b';
+      srcCtx.lineWidth = 4;
+      srcCtx.strokeRect(4, 4, 248, 104);
+      srcCtx.fillStyle = isDc ? '#fca5a5' : '#fde68a';
+      srcCtx.font = 'bold 26px system-ui, sans-serif';
+      srcCtx.textAlign = 'center';
+      srcCtx.fillText(isDc ? (lang === 'zh' ? 'D.C. 直流電源' : 'D.C. SUPPLY') : 'A.C. 50 Hz', 128, 38);
+      srcCtx.fillStyle = '#e2e8f0';
+      srcCtx.font = 'bold 30px system-ui, sans-serif';
+      srcCtx.fillText(`Vₚ = ${Math.round(Vp)} V`, 128, 76);
+      srcCtx.fillStyle = isDc ? '#f87171' : '#38bdf8';
+      srcCtx.font = '15px system-ui, sans-serif';
+      srcCtx.fillText(isDc ? (dcSteadyZero ? 'ΔΦ/Δt = 0' : 'PULSE!') : '∿∿∿', 128, 98);
+      srcScreenTex.needsUpdate = true;
+    };
+    updateSrcScreen('ac', 220, false, 'zh');
+
+    // Right Bakelite Edison Lamp Holder + Multi-Layer Incandescent Bulb (txLoad)
+    const txLoad = new THREE.Group();
+    txLoad.name = 'txLoad';
+    txLoad.userData = { partId: 'txLoad', stage: 0, explode: [0.95, 0, 0.72] };
+    txLoad.position.set(1.08, -0.70, 0.96);
+
+    const txHolderBase = makeMesh(new RoundedBoxGeometry(0.62, 0.11, 0.40, 3, 0.022), darkInsulMat);
+    txHolderBase.position.set(0, -0.18, 0);
+    const txCeramicMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.58, metalness: 0.05 });
+    const txSocketDisc = makeMesh(new THREE.CylinderGeometry(0.14, 0.15, 0.05, 24), txCeramicMat, { cast: false });
+    txSocketDisc.position.set(0, -0.105, 0);
+    const txSocketRing = makeMesh(new THREE.TorusGeometry(0.128, 0.022, 10, 24), txCeramicMat, { cast: false });
+    txSocketRing.rotation.x = Math.PI / 2;
+    txSocketRing.position.set(0, -0.075, 0);
+    const loadTermAnchorL = new THREE.Object3D();
+    loadTermAnchorL.position.set(-0.21, -0.03, -0.08);
+    const loadTermAnchorR = new THREE.Object3D();
+    loadTermAnchorR.position.set(0.21, -0.03, -0.08);
+    for (const tx of [-0.21, 0.21]) {
+      const collar = makeMesh(new THREE.CylinderGeometry(0.038, 0.042, 0.04, 14), new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5 }), { cast: false });
+      collar.position.set(tx, -0.105, -0.08);
+      const cap = makeMesh(new THREE.CylinderGeometry(0.034, 0.034, 0.045, 14), brassMat, { cast: false });
+      cap.position.set(tx, -0.06, -0.08);
+      txLoad.add(collar, cap);
+    }
+    const loadSwitchArm = makeMesh(new RoundedBoxGeometry(0.12, 0.035, 0.04, 2, 0.008), brassMat, { cast: false });
+    loadSwitchArm.position.set(0, -0.10, 0.14);
+
+    const txBulbGrp = new THREE.Group();
+    txBulbGrp.position.set(0, 0.14, 0);
+    txBulbGrp.scale.setScalar(0.56);
+    for (let t = 0; t < 3; t++) {
+      const ring = makeMesh(new THREE.TorusGeometry(0.18, 0.024, 8, 28), brassMat, { cast: false });
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = -0.40 + t * 0.056;
+      txBulbGrp.add(ring);
+    }
+    const txBulbSocket = makeMesh(new THREE.CylinderGeometry(0.175, 0.155, 0.24, 24), brassMat, { cast: false });
+    txBulbSocket.position.y = -0.34;
+    const txStem = makeMesh(
+      new THREE.CylinderGeometry(0.034, 0.072, 0.34, 14),
+      new THREE.MeshPhysicalMaterial({ color: 0xdbeafe, roughness: 0.16, transparent: true, opacity: 0.45 }),
+      { cast: false }
+    );
+    txStem.position.y = -0.08;
+    const txFPts = [];
+    for (let i = 0; i <= 48; i++) {
+      const u = i / 48;
+      const a = u * 8 * Math.PI * 2;
+      txFPts.push(new THREE.Vector3(-0.08 + u * 0.16, 0.28 + Math.sin(u * Math.PI) * 0.04 + Math.cos(a) * 0.018, Math.sin(a) * 0.018));
+    }
+    const txFCurve = new THREE.CatmullRomCurve3(txFPts);
+    const txFilamentMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.35,
+      metalness: 0.65,
+    });
+    const txFilament = makeMesh(new THREE.TubeGeometry(txFCurve, 48, 0.015, 6, false), txFilamentMat, { cast: false });
+    const txFilamentAuraMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3b0,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const txFilamentAura = makeMesh(new THREE.TubeGeometry(txFCurve, 36, 0.032, 6, false), txFilamentAuraMat, { cast: false });
+    txFilamentAura.renderOrder = 6;
+    txFilamentAura.visible = false;
+    const txBulbGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xffc845,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const txBulbGlow = makeMesh(new THREE.SphereGeometry(0.28, 20, 14), txBulbGlowMat, { cast: false });
+    txBulbGlow.position.set(0, 0.29, 0);
+    txBulbGlow.renderOrder = 7;
+    txBulbGlow.visible = false;
+    const txPearPts = [
+      [0.185, -0.22], [0.20, -0.10], [0.24, 0.02], [0.33, 0.16],
+      [0.37, 0.30], [0.33, 0.44], [0.22, 0.56], [0.09, 0.62], [0.001, 0.635],
+    ].map(([r, y]) => new THREE.Vector2(r, y));
+    const txBulbGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xcbd5e1,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.06,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.24,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      reflectivity: 0.9,
+      depthWrite: false,
+      envMapIntensity: 1.75,
+    });
+    const txBulbGlass = makeMesh(new THREE.LatheGeometry(txPearPts, 32), txBulbGlassMat, { cast: false });
+    txBulbGlass.renderOrder = 8;
+    const { haloTex: txHaloTex, raysTex: txRaysTex } = createBulbGlowTextures();
+    const txBulbHaloSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: txHaloTex,
+        color: 0xffd25a,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: true,
+        toneMapped: false,
+      })
+    );
+    txBulbHaloSprite.position.set(0, 0.29, 0);
+    txBulbHaloSprite.renderOrder = 10;
+    txBulbHaloSprite.visible = false;
+    const txBulbRaysSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: txRaysTex,
+        color: 0xffe694,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: true,
+        toneMapped: false,
+      })
+    );
+    txBulbRaysSprite.position.set(0, 0.29, 0);
+    txBulbRaysSprite.renderOrder = 11;
+    txBulbRaysSprite.visible = false;
+    txBulbGrp.add(txBulbSocket, txStem, txFilament, txFilamentAura, txBulbGlow, txBulbGlass, txBulbHaloSprite, txBulbRaysSprite);
+    const txBulbLight = new THREE.PointLight(0xffbe42, 0, 4.8, 1.5);
+    txBulbLight.position.set(0, 0.29, 0);
+    txLoad.add(txHolderBase, txSocketDisc, txSocketRing, loadTermAnchorL, loadTermAnchorR, loadSwitchArm, txBulbGrp, txBulbLight);
 
     const txAssembly = new THREE.Group();
-    txAssembly.add(coreGrp, pBuilt.root, sBuilt.root);
+    txAssembly.add(coreGrp, pBuilt.root, sBuilt.root, txSource, txLoad);
     g.add(txAssembly);
 
-    // Alternating main magnetic flux Φ(t) mounted OUTSIDE txAssembly (hidden during explode >= 0.22)
+    // Dynamic flexible silicone leads mounted OUTSIDE txAssembly so they persist across 0%..100% explode!
+    const txLeadsGroup = new THREE.Group();
+    const txLeadMatPri = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.08, roughness: 0.45 });
+    const txLeadMatSec = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.08, roughness: 0.45 });
+    const txLeadMatOpen = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.65 });
+    const txLeadMeshes = [0, 1, 2, 3].map((i) => makeMesh(new THREE.BufferGeometry(), i < 2 ? txLeadMatPri : txLeadMatSec, { cast: false }));
+    const txLeadPulseGroups = txLeadMeshes.map(() => {
+      const arr = [];
+      for (let k = 0; k < 3; k++) {
+        const pm = makeMesh(txLeadPulseGeo, txPulseMat, { cast: false });
+        pm.renderOrder = 6;
+        pm.visible = false;
+        txLeadsGroup.add(pm);
+        arr.push(pm);
+      }
+      return arr;
+    });
+    txLeadMeshes.forEach((m) => txLeadsGroup.add(m));
+    g.add(txLeadsGroup);
+
+    // Alternating main magnetic flux Φ(t) mounted OUTSIDE txAssembly (smoothly fades across explode 0.30..0.55)
     const txFlux = createTransformerFluxController();
     g.add(txFlux.group);
 
@@ -3097,18 +3398,53 @@ export class EmSceneEngine {
 
     this.s5 = {
       txAssembly,
+      parts: [...txAssembly.children],
       txExploder,
       txFlux,
+      coreGrp,
       coreMeshes,
+      coreAirGap,
       lamMat,
       solidCoreMat,
-      eddyRings,
-      eddyMat,
+      hardSteelMat,
+      eddySolidGroup,
+      eddySolidMat,
+      eddySolidLoops,
+      eddyLamGroup,
+      eddyLamMat,
       pCoil: pBuilt.root,
       sCoil: sBuilt.root,
       sCoilBody: sBuilt.body,
       pBuilt,
       sBuilt,
+      pCopperMat,
+      sCopperMat,
+      txSource,
+      srcTermAnchorL,
+      srcTermAnchorR,
+      srcSwitchArm,
+      updateSrcScreen,
+      txLoad,
+      loadTermAnchorL,
+      loadTermAnchorR,
+      loadSwitchArm,
+      txFilamentMat,
+      txFilamentAura,
+      txFilamentAuraMat,
+      txBulbGlow,
+      txBulbGlowMat,
+      txBulbGlassMat,
+      txBulbHaloSprite,
+      txBulbRaysSprite,
+      txBulbLight,
+      txLeadsGroup,
+      txLeadMeshes,
+      txLeadCurves: [null, null, null, null],
+      txLeadPulseGroups,
+      txLeadMatPri,
+      txLeadMatSec,
+      txLeadMatOpen,
+      _txLeadsKey: '',
     };
   }
 
@@ -3134,6 +3470,20 @@ export class EmSceneEngine {
       for (const [obj, id, anchor, isExt] of defs) {
         const info = partCopy[id];
         if (!info) continue;
+        this.labels.add(obj, info.name, { id, anchor, note: info.short || '', isExt: Boolean(isExt) });
+      }
+    } else if (station === 5 && this.s5) {
+      const o = this.s5;
+      const defs = [
+        [o.coreGrp, 'txCore', [0, 0.90, 0.14]],
+        [o.pCoil, 'txPrimary', [-0.82, 0.56, 0.36]],
+        [o.sCoil, 'txSecondary', [0.82, 0.56, 0.36]],
+        [o.txSource, 'txSource', [0, 0.24, 0.12]],
+        [o.txLoad, 'txLoad', [0, 0.36, 0.0]],
+      ];
+      for (const [obj, id, anchor, isExt] of defs) {
+        const info = partCopy[id];
+        if (!obj || !info) continue;
         this.labels.add(obj, info.name, { id, anchor, note: info.short || '', isExt: Boolean(isExt) });
       }
     }
@@ -3171,7 +3521,16 @@ export class EmSceneEngine {
       case 's1IronCore':
         return [s1.ironCore].filter(Boolean);
       case 's5Core':
+      case 'txCore':
         return Array.isArray(s5.coreMeshes) ? s5.coreMeshes.filter(Boolean) : [];
+      case 'txPrimary':
+        return [s5.pCoil].filter(Boolean);
+      case 'txSecondary':
+        return [s5.sCoil].filter(Boolean);
+      case 'txSource':
+        return [s5.txSource].filter(Boolean);
+      case 'txLoad':
+        return [s5.txLoad].filter(Boolean);
       default:
         return [];
     }
@@ -3240,6 +3599,18 @@ export class EmSceneEngine {
     this.stageS5.visible = state.station === 5;
     this._s1WireActive = state.station === 1 && s.s1Mode === 'wire';
 
+    // Reset S5 bulb light/sprites whenever leaving station 5
+    if (state.station !== 5 && this.s5 && this.s5.txBulbLight) {
+      this._lastS5BulbGlow = 0;
+      this.s5.txBulbLight.intensity = 0;
+      this.s5.txBulbHaloSprite.visible = false;
+      this.s5.txBulbRaysSprite.visible = false;
+      this.s5.txFilamentMat.emissiveIntensity = 0;
+      this.s5.txBulbGlassMat.emissiveIntensity = 0;
+      this.s5.txFilamentAura.visible = false;
+      this.s5.txBulbGlow.visible = false;
+    }
+
     const animAllowed = p.animateCurrent !== false && !this._prefersReducedMotion;
     if (showMachine) {
       this.picker.setParts(this.machine.parts);
@@ -3268,8 +3639,8 @@ export class EmSceneEngine {
         updateCatapultPulse(this.s2.catapultShared, this.bFlowTime, animAllowed);
       }
     } else if (state.station === 5) {
-      this.picker.setParts([]);
-      this.labels.setEnabled(false);
+      this.picker.setParts(this.s5.parts || []);
+      this.labels.setEnabled(Boolean(p.showLabels));
       this._syncS5(s, p);
     }
 
@@ -4454,49 +4825,210 @@ export class EmSceneEngine {
     }
   }
 
+  _updateTxLeads(explodeT) {
+    const o = this.s5;
+    if (!o || !o.txLeadMeshes || !o.txSource || !o.txLoad) return;
+    this.stageS5.updateMatrixWorld(true);
+    const toStage = (obj) => {
+      const v = new THREE.Vector3();
+      obj.getWorldPosition(v);
+      return this.stageS5.worldToLocal(v);
+    };
+    const pA0 = toStage(o.srcTermAnchorL);
+    const pA1 = toStage(o.pBuilt.postAnchors[0]);
+    const pB0 = toStage(o.srcTermAnchorR);
+    const pB1 = toStage(o.pBuilt.postAnchors[1]);
+    const sA0 = toStage(o.sBuilt.postAnchors[0]);
+    const sA1 = toStage(o.loadTermAnchorL);
+    const sB0 = toStage(o.sBuilt.postAnchors[1]);
+    const sB1 = toStage(o.loadTermAnchorR);
+    const r2 = (v) => `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;
+    const key = `${explodeT.toFixed(3)}|${r2(pA0)}|${r2(pA1)}|${r2(sA0)}|${r2(sB1)}`;
+    if (o._txLeadsKey === key) return;
+    o._txLeadsKey = key;
+
+    const pairs = [
+      [pA0, pA1, -0.10, 0.06],
+      [pB0, pB1, 0.08, 0.06],
+      [sA0, sA1, -0.15, -0.04],
+      [sB0, sB1, 0.15, -0.04],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const [a, b, dx, zOff] = pairs[i];
+      const midZ = (a.z + b.z) * 0.5 + zOff;
+      const midY = Math.min(a.y, b.y) + 0.12;
+      const curve = new THREE.CatmullRomCurve3([
+        a,
+        new THREE.Vector3(a.x + dx * 0.55, a.y + 0.10, a.z - 0.05),
+        new THREE.Vector3((a.x + b.x) * 0.5 + dx, midY, midZ),
+        new THREE.Vector3(b.x + dx * 0.45, b.y + 0.08, b.z + zOff * 0.5),
+        b,
+      ]);
+      o.txLeadMeshes[i].geometry.dispose();
+      o.txLeadMeshes[i].geometry = new THREE.TubeGeometry(curve, 22, 0.017, 8, false);
+      o.txLeadCurves[i] = curve;
+    }
+  }
+
   _syncS5(s, p) {
     const o = this.s5;
     o.txExploder.set(p.explode);
+    const sourceType = s.txSourceType === 'dc' ? 'dc' : 'ac';
+    const loadConn = s.txLoadConnected !== false;
+    const copperThick = s.txCopperThick !== false;
+    const fluxClosed = s.txFluxClosed !== false;
+    const softIron = s.txSoftIron !== false;
+    const transient = Number(s.txDcTransient) || 0;
+
     const tx = computeTransformer({
       Vp: s.txVp,
       Np: s.txNp,
       Ns: s.txNs,
       coreType: s.s5Laminated ? 'laminated' : 'solid',
+      loadConnected: loadConn,
+      sourceType,
+      transientPulse: transient,
+      copperThick,
+      fluxClosed,
+      softIron,
     });
+
+    const coreMat = !softIron ? o.hardSteelMat : (s.s5Laminated ? o.lamMat : o.solidCoreMat);
     o.coreMeshes.forEach((m) => {
-      m.material = s.s5Laminated ? o.lamMat : o.solidCoreMat;
+      m.material = coreMat;
     });
+    o.coreAirGap.visible = !fluxClosed;
+
     const animFlow = (!p || p.animateCurrent !== false) && !this._prefersReducedMotion;
     const hideI = Boolean(p && p.quizHideMask && p.quizHideMask.I);
 
-    // Solid core shows strong glowing orange eddy loops; laminated suppresses them dramatically
-    o.eddyRings.visible = true;
-    o.eddyMat.opacity = s.s5Laminated ? 0.14 : 0.9;
-    const eddyPulse = animFlow ? Math.sin(this.pulseTime * 4) : 0;
-    const corePulse = animFlow ? Math.sin(this.pulseTime * 3) : 0;
-    o.eddyMat.emissiveIntensity = s.s5Laminated ? 0.15 : 0.8 + 0.35 * eddyPulse;
-    o.solidCoreMat.emissiveIntensity = s.s5Laminated ? 0.0 : 0.14 + 0.08 * corePulse;
-    if (animFlow) {
-      o.eddyRings.rotation.y = this.pulseTime * (s.s5Laminated ? 0.4 : 2.2);
+    // Physical eddy-current loops INSIDE exposed yoke cross-sections (zero under steady D.C.!)
+    const showEddy = !tx.dcSteadyZero;
+    o.eddySolidGroup.visible = showEddy && !s.s5Laminated;
+    o.eddyLamGroup.visible = showEddy && s.s5Laminated;
+    const eddyPulse = animFlow ? Math.sin(this.pulseTime * 4.2) : 0;
+    const corePulse = animFlow ? Math.sin(this.pulseTime * 3.0) : 0;
+    o.eddySolidMat.emissiveIntensity = 0.78 + 0.35 * eddyPulse;
+    o.solidCoreMat.emissiveIntensity = s.s5Laminated || tx.dcSteadyZero ? 0.0 : 0.14 + 0.08 * corePulse;
+    o.hardSteelMat.emissiveIntensity = softIron || tx.dcSteadyZero ? 0.0 : 0.16 + 0.08 * corePulse;
+    if (o.eddySolidGroup.visible) {
+      const eFlow = animFlow ? this.flowTime * 0.42 : 0;
+      o.eddySolidLoops.forEach((lp) => {
+        lp.pulses.forEach((pm, idx) => {
+          const u = ((eFlow * lp.dir + idx / lp.pulses.length) % 1 + 1) % 1;
+          orientPulseOnCurve(pm, lp.curve, u, lp.dir);
+        });
+      });
     }
-    // Independently update Primary (Nₚ, left) and Secondary (Nₛ, right) turns, wire gauge & bobbin height
+
+    // Independently update Primary (Nₚ) and Secondary (Nₛ) turns, wire gauge (thicker on lower-turn/high-I side & copperThick flag)
     const pNorm = THREE.MathUtils.clamp((tx.Np - 100) / 1900, 0, 1);
     const sNorm = THREE.MathUtils.clamp((tx.Ns - 20) / 1980, 0, 1);
     const pVisTurns = Math.round(3 + pNorm * 19);
     const sVisTurns = Math.round(3 + sNorm * 19);
     const pHalfH = 0.18 + pNorm * 0.255;
     const sHalfH = 0.18 + sNorm * 0.255;
-    if (o.pBuilt) o.pBuilt.rebuildTurns(pVisTurns, pHalfH);
-    if (o.sBuilt) o.sBuilt.rebuildTurns(sVisTurns, sHalfH);
-
-    // Alternating main magnetic flux Φ(t) linking primary & secondary (hidden during explode >= 0.22)
-    const acPhase = animFlow ? this.bFlowTime * 1.65 : 0.7;
-    if (o.txFlux) {
-      const showFlux = p.showBField !== false && !(p.quizHideMask && p.quizHideMask.B) && p.explode < 0.22;
-      o.txFlux.updateAC(acPhase, animFlow, showFlux);
+    const thickFactor = copperThick ? 1.0 : 0.68;
+    const pWireScale = thickFactor * (tx.Np <= tx.Ns ? 1.24 : 0.90);
+    const sWireScale = thickFactor * (tx.Ns < tx.Np ? 1.24 : 0.90);
+    if (o.pBuilt) o.pBuilt.rebuildTurns(pVisTurns, pHalfH, pWireScale);
+    if (o.sBuilt) o.sBuilt.rebuildTurns(sVisTurns, sHalfH, sWireScale);
+    if (o.pCopperMat && o.sCopperMat) {
+      const heatEmissive = copperThick || tx.dcSteadyZero ? 0.0 : 0.18;
+      o.pCopperMat.emissive.setHex(0xb45309);
+      o.sCopperMat.emissive.setHex(0xb45309);
+      o.pCopperMat.emissiveIntensity = heatEmissive;
+      o.sCopperMat.emissiveIntensity = heatEmissive;
     }
 
-    // Synchronized AC current chevrons on primary (I_p ∝ sin(acPhase)) & secondary (I_s ∝ -cos(acPhase))
+    // Update source faceplate & switch angles
+    if (o.updateSrcScreen) {
+      o.updateSrcScreen(sourceType, s.txVp, tx.dcSteadyZero, this.currentLang || 'zh');
+    }
+    if (o.srcSwitchArm) {
+      o.srcSwitchArm.rotation.z = sourceType === 'dc' ? -0.35 : 0.35;
+    }
+    if (o.loadSwitchArm) {
+      o.loadSwitchArm.rotation.z = loadConn ? 0.32 : -0.38;
+    }
+
+    // Main magnetic flux Φ(t) stays 100% visible at explode = 0.25 and fades smoothly over 0.30..0.55
+    const acPhase = animFlow ? this.bFlowTime * 1.65 : 0.7;
+    if (o.txFlux) {
+      const alphaMul = 1.0 - THREE.MathUtils.smoothstep(p.explode, 0.30, 0.55);
+      const showFlux = p.showBField !== false && !(p.quizHideMask && p.quizHideMask.B) && p.explode < 0.55;
+      o.txFlux.updateAC(acPhase, animFlow, showFlux, {
+        mode: sourceType,
+        transientPulse: transient,
+        leakage: !fluxClosed,
+        alphaMul,
+      });
+    }
+
+    // Secondary incandescent bulb glow (monotonic perceptual curve on |Vs|; dark when open-circuit or D.C. steady zero)
+    const rawVs = loadConn ? Math.abs(tx.Vs) : 0;
+    const glowLevel = rawVs > 0.05
+      ? THREE.MathUtils.clamp((Math.log1p(rawVs / 0.65) / Math.log1p(220 / 0.65)) * 1.18, 0, 1.35)
+      : 0;
+    this._lastS5BulbGlow = glowLevel;
+    if (glowLevel <= 0.005) {
+      o.txFilamentMat.color.copy(_BULB_FIL_OFF);
+      o.txFilamentMat.emissive.setHex(0x000000);
+      o.txFilamentMat.emissiveIntensity = 0;
+      o.txFilamentAura.visible = false;
+      o.txFilamentAuraMat.opacity = 0;
+      o.txBulbGlow.visible = false;
+      o.txBulbGlowMat.opacity = 0;
+      o.txBulbGlassMat.color.copy(_BULB_GLASS_OFF);
+      o.txBulbGlassMat.emissive.setHex(0x000000);
+      o.txBulbGlassMat.emissiveIntensity = 0;
+      o.txBulbGlassMat.opacity = 0.24;
+      o.txBulbHaloSprite.visible = false;
+      o.txBulbHaloSprite.material.opacity = 0;
+      o.txBulbRaysSprite.visible = false;
+      o.txBulbRaysSprite.material.opacity = 0;
+      o.txBulbLight.intensity = 0;
+    } else {
+      const tWarm = THREE.MathUtils.clamp(glowLevel / 1.15, 0, 1);
+      o.txFilamentMat.color.copy(_BULB_GOLD).lerp(_BULB_WHITE_HOT, THREE.MathUtils.clamp(tWarm * 1.1, 0, 1));
+      o.txFilamentMat.emissive.copy(_BULB_ORANGE).lerp(_BULB_WHITE_HOT, THREE.MathUtils.clamp(tWarm * 0.85, 0, 1));
+      o.txFilamentMat.emissiveIntensity = 1.8 + glowLevel * 3.8;
+      o.txFilamentAura.visible = true;
+      o.txFilamentAuraMat.color.copy(_BULB_GOLD).lerp(_BULB_WHITE_HOT, THREE.MathUtils.clamp(tWarm * 0.85, 0, 1));
+      o.txFilamentAuraMat.opacity = THREE.MathUtils.clamp(0.24 + glowLevel * 0.42, 0, 0.78);
+      o.txBulbGlow.visible = true;
+      o.txBulbGlowMat.color.copy(_BULB_ORANGE).lerp(_BULB_GOLD, THREE.MathUtils.clamp(tWarm * 0.95, 0, 1));
+      o.txBulbGlowMat.opacity = THREE.MathUtils.clamp(0.12 + glowLevel * 0.34, 0, 0.56);
+      o.txBulbGlassMat.color.copy(_BULB_GLASS_OFF).lerp(_BULB_GLASS_ON, THREE.MathUtils.clamp(glowLevel * 0.82, 0, 1));
+      o.txBulbGlassMat.emissive.copy(_BULB_ORANGE).lerp(_BULB_GOLD, THREE.MathUtils.clamp(tWarm * 0.82, 0, 1));
+      o.txBulbGlassMat.emissiveIntensity = THREE.MathUtils.clamp(0.28 + glowLevel * 0.82, 0, 1.38);
+      o.txBulbGlassMat.opacity = THREE.MathUtils.clamp(0.24 + glowLevel * 0.24, 0.24, 0.50);
+      o.txBulbHaloSprite.visible = true;
+      o.txBulbHaloSprite.material.color.copy(_BULB_ORANGE).lerp(_BULB_GOLD, THREE.MathUtils.clamp(tWarm * 0.9, 0, 1));
+      o.txBulbHaloSprite.material.opacity = THREE.MathUtils.clamp(0.20 + glowLevel * 0.60, 0, 0.86);
+      const haloScale = 1.35 + glowLevel * 1.15;
+      o.txBulbHaloSprite.scale.set(haloScale, haloScale, 1);
+      const raysOn = glowLevel > 0.24;
+      o.txBulbRaysSprite.visible = raysOn;
+      if (raysOn) {
+        o.txBulbRaysSprite.material.opacity = THREE.MathUtils.clamp((glowLevel - 0.22) * 0.40, 0, 0.40);
+        const raysScale = 1.55 + glowLevel * 1.10;
+        o.txBulbRaysSprite.scale.set(raysScale, raysScale, 1);
+        o.txBulbRaysSprite.material.rotation = this._prefersReducedMotion ? 0 : this.flowTime * 0.12;
+      }
+      o.txBulbLight.intensity = Math.pow(glowLevel, 1.15) * 4.5;
+    }
+
+    // Dynamic flexible silicone harness connecting txSource ↔ txPrimary & txSecondary ↔ txLoad
+    this._updateTxLeads(p.explode);
+    const secActive = loadConn && !tx.dcSteadyZero;
+    o.txLeadMeshes[2].material = secActive ? o.txLeadMatSec : o.txLeadMatOpen;
+    o.txLeadMeshes[3].material = secActive ? o.txLeadMatSec : o.txLeadMatOpen;
+
+    // Synchronized current chevrons on primary & secondary coils + external leads
+    const priVal = sourceType === 'dc' ? 0.72 : Math.sin(acPhase);
+    const secVal = sourceType === 'dc' ? (tx.dcSteadyZero ? 0 : transient) : (secActive ? -Math.cos(acPhase) : 0);
+
     const driveCoilPulses = (built, val, phaseShift) => {
       if (!built || !built.coilCurve) return;
       const mag = Math.abs(val);
@@ -4513,7 +5045,7 @@ export class EmSceneEngine {
       });
       if (built.leadCurves && built.leadPulses) {
         built.leadCurves.forEach((lc, li) => {
-          const lDir = li === 0 ? -sign : sign; // enters one post, exits the other
+          const lDir = li === 0 ? -sign : sign;
           const lDrift = animFlow ? this.flowTime * 0.55 * lDir : 0;
           built.leadPulses[li].forEach((lp, k) => {
             lp.visible = vis;
@@ -4525,8 +5057,26 @@ export class EmSceneEngine {
         });
       }
     };
-    driveCoilPulses(o.pBuilt, Math.sin(acPhase), 0);
-    driveCoilPulses(o.sBuilt, -Math.cos(acPhase), 0.17);
+    driveCoilPulses(o.pBuilt, priVal, 0);
+    driveCoilPulses(o.sBuilt, secVal, 0.17);
+
+    // Animate pulses along the 4 external flexible leads
+    const leadVals = [priVal, -priVal, secVal, -secVal];
+    for (let i = 0; i < 4; i++) {
+      const lc = o.txLeadCurves[i];
+      const val = leadVals[i];
+      const mag = Math.abs(val);
+      const sign = val >= 0 ? 1 : -1;
+      const vis = !hideI && Boolean(lc) && mag > 0.08 && (i < 2 || secActive);
+      const drift = animFlow ? this.flowTime * 0.58 * sign : 0;
+      o.txLeadPulseGroups[i].forEach((pm, k) => {
+        pm.visible = vis;
+        if (!vis) return;
+        const u = ((drift + (k + 0.2) / o.txLeadPulseGroups[i].length) % 1 + 1) % 1;
+        orientPulseOnCurve(pm, lc, u, sign);
+        pm.scale.setScalar(0.68 + 0.32 * mag);
+      });
+    }
   }
 
   auditExplodeOverlaps() {
@@ -4677,6 +5227,11 @@ export class EmSceneEngine {
       this.machine.genLoad &&
       this.machine.genLoad.visible
     );
+    const s5Active = Boolean(
+      this.stageS5 &&
+      this.stageS5.visible &&
+      this.activeStation === 5
+    );
     return {
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
@@ -4701,7 +5256,13 @@ export class EmSceneEngine {
         : null,
       solenoidHandSpinRad: Number((this.rightGripSolenoid && this.rightGripSolenoid.spinGroup ? this.rightGripSolenoid.spinGroup.rotation.y : 0).toFixed(4)),
       pbrStudioEnvActive: true,
-      s5FluxVisible: Boolean(s5.txFlux && s5.txFlux.group && s5.txFlux.group.visible),
+      s5FluxVisible: Boolean(s5Active && s5.txFlux && s5.txFlux.group && s5.txFlux.group.visible),
+      s5FluxLeakVisible: Boolean(s5Active && s5.txFlux && s5.txFlux.group && s5.txFlux.group.visible && s5.txFlux.leakGroup && s5.txFlux.leakGroup.visible),
+      s5EddySolidVisible: Boolean(s5Active && s5.eddySolidGroup && s5.eddySolidGroup.visible),
+      s5EddyLamVisible: Boolean(s5Active && s5.eddyLamGroup && s5.eddyLamGroup.visible),
+      s5BulbGlowLevel: s5Active ? Number((this._lastS5BulbGlow || 0).toFixed(3)) : 0,
+      s5BulbHaloVisible: Boolean(s5Active && s5.txBulbHaloSprite && s5.txBulbHaloSprite.visible && s5.txBulbHaloSprite.material.opacity > 0.05),
+      s5PickablePartsCount: Array.isArray(s5.parts) ? s5.parts.length : 0,
       s1BFieldVisible: Boolean(
         (s1.straight && s1.straight.visible && s1.straightField && s1.straightField.group.visible) ||
         (s1.coilGrp && s1.coilGrp.visible && s1.coilField && s1.coilField.group.visible) ||

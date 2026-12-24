@@ -47,6 +47,12 @@ export function createInitialState() {
       txNp: 1000,
       txNs: 50,
       s5VoltageKv: 100,
+      txSourceType: 'ac', // 'ac' | 'dc'
+      txLoadConnected: true,
+      txCopperThick: true,
+      txFluxClosed: true,
+      txSoftIron: true,
+      txDcTransient: 0,
     },
     learn: {
       activePreset: null,
@@ -83,6 +89,7 @@ export function createInitialState() {
       drawerOpen: false,
       sideCollapsed: false,
       camPreset: 'iso',
+      s5PlotTab: 'wave', // 'wave' | 'loss' | 'grid'
     },
     prefs: {
       lang: readSavedLang(),

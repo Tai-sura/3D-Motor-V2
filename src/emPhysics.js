@@ -670,18 +670,20 @@ export function computeEddyComparison({
   laminated = true,
   lamCount = 20,
   baseLossSolidW = 100,
+  sourceType = 'ac',
 } = {}) {
   const safeLam = Math.max(1, Math.round(lamCount));
   const scale = Math.pow(Math.max(0, B) / 0.5, 2) * Math.pow(Math.max(0, f) / 50, 2);
   const P_solid = baseLossSolidW * scale;
   const P_laminated = P_solid / (safeLam * safeLam);
-  const P_active = laminated ? P_laminated : P_solid;
+  const P_active = sourceType === 'dc' ? 0 : (laminated ? P_laminated : P_solid);
   const reductionFactor = P_laminated > 0 ? P_solid / P_laminated : 1;
   return {
     B,
     f,
     laminated,
     lamCount: safeLam,
+    sourceType,
     P_solid: cleanZero(P_solid),
     P_laminated: cleanZero(P_laminated),
     P_active: cleanZero(P_active),
@@ -697,20 +699,40 @@ export function computeTransformer({
   efficiency = 0.96,
   coreType = 'laminated', // 'laminated' | 'solid'
   loadConnected = true,
+  sourceType = 'ac', // 'ac' | 'dc'
+  transientPulse = 0,
+  copperThick = true,
+  fluxClosed = true,
+  softIron = true,
 } = {}) {
   const safeNp = Math.max(1, Math.round(Np));
   const safeNs = Math.max(1, Math.round(Ns));
   const turnsRatio = safeNs / safeNp;
-  const eff =
-    coreType === 'laminated'
-      ? clamp(efficiency, 0.1, 1.0)
-      : clamp(efficiency - 0.18, 0.1, 0.85);
-  const Vs = Math.max(0, Vp) * turnsRatio;
+  const fluxCoupling = fluxClosed ? 1.0 : 0.82;
+  const eddyPct = coreType === 'laminated' ? 0.8 : 18.8;
+  const copperPct = copperThick ? 1.6 : 9.6;
+  const leakagePct = fluxClosed ? 0.6 : 6.6;
+  const hysteresisPct = softIron ? 1.0 : 8.0;
+  const extraPenalty =
+    (coreType === 'solid' ? 0.18 : 0) +
+    (copperThick ? 0 : 0.08) +
+    (fluxClosed ? 0 : 0.06) +
+    (softIron ? 0 : 0.07);
+  const eff = clamp(clamp(efficiency, 0.1, 1.0) - extraPenalty, 0.35, 1.0);
+  const pulse = clamp(Number(transientPulse) || 0, 0, 1);
+  const dcSteadyZero = sourceType === 'dc' && pulse <= 0.01;
+  const Vs =
+    sourceType === 'dc'
+      ? dcSteadyZero
+        ? 0
+        : Math.max(0, Vp) * turnsRatio * fluxCoupling * pulse
+      : Math.max(0, Vp) * turnsRatio * fluxCoupling;
   const Is = loadConnected && R_load > 0 ? Vs / R_load : 0;
   const P_out = Vs * Is;
   const P_in = eff > 0 ? P_out / eff : 0;
   const P_loss = Math.max(0, P_in - P_out);
   const Ip = Vp > 0 ? P_in / Vp : 0;
+  const idealIp = Vp > 0 ? P_out / Vp : 0;
   const kind = safeNs > safeNp ? 'step_up' : safeNs < safeNp ? 'step_down' : 'isolating';
   return {
     Vp,
@@ -719,6 +741,7 @@ export function computeTransformer({
     turnsRatio,
     Vs: cleanZero(Vs),
     Ip: cleanZero(Ip),
+    idealIp: cleanZero(idealIp),
     Is: cleanZero(Is),
     P_in: cleanZero(P_in),
     P_out: cleanZero(P_out),
@@ -727,6 +750,20 @@ export function computeTransformer({
     coreType,
     kind,
     loadConnected,
+    sourceType,
+    dcSteadyZero,
+    transientPulse: cleanZero(pulse),
+    fluxCoupling,
+    copperThick,
+    fluxClosed,
+    softIron,
+    lossBreakdown: {
+      eddyPct,
+      copperPct,
+      leakagePct,
+      hysteresisPct,
+      totalLossPct: cleanZero((1 - eff) * 100),
+    },
   };
 }
 
@@ -827,6 +864,7 @@ const UNIT_FACTORS = Object.freeze({
   B: { T: 1, mT: 1e-3, 'μT': 1e-6, uT: 1e-6, microT: 1e-6 },
   F: { N: 1, mN: 1e-3 },
   V: { V: 1, mV: 1e-3 },
+  I: { A: 1, mA: 1e-3 },
   torque: { 'N m': 1, 'N·m': 1, 'mN m': 1e-3, 'mN·m': 1e-3 },
 });
 

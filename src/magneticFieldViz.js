@@ -23,7 +23,19 @@ export function createFluxShaderMaterial({
   pulseAmp = 0.45,
   phase = 0.0,
   flowDir = 1.0,
+  colorCore = null,
+  colorEdge = null,
 } = {}) {
+  const hasCustomColor = colorCore != null || colorEdge != null;
+  const uColorLow = hasCustomColor
+    ? new THREE.Color(colorEdge ?? 0x38bdf8)
+    : new THREE.Color(0.03, 0.52, 0.78);
+  const uColorMid = hasCustomColor
+    ? new THREE.Color(colorCore ?? 0xc084fc)
+    : new THREE.Color(0.13, 0.82, 0.93);
+  const uColorHigh = hasCustomColor
+    ? new THREE.Color(colorCore ?? 0xc084fc).lerp(new THREE.Color(0xffffff), 0.35)
+    : new THREE.Color(0.32, 0.90, 0.97);
   return new THREE.ShaderMaterial({
     uniforms: {
       uAlphaMin: { value: alphaMin },
@@ -33,6 +45,9 @@ export function createFluxShaderMaterial({
       uPulseAmp: { value: pulseAmp },
       uPhase: { value: phase },
       uFlowDir: { value: flowDir },
+      uColorLow: { value: uColorLow },
+      uColorMid: { value: uColorMid },
+      uColorHigh: { value: uColorHigh },
     },
     vertexShader: `
       attribute float aStrength;
@@ -61,6 +76,9 @@ export function createFluxShaderMaterial({
       uniform float uPulseAmp;
       uniform float uPhase;
       uniform float uFlowDir;
+      uniform vec3 uColorLow;
+      uniform vec3 uColorMid;
+      uniform vec3 uColorHigh;
       varying vec3 vNormalView;
       varying vec3 vViewDir;
       varying float vStrength;
@@ -69,18 +87,16 @@ export function createFluxShaderMaterial({
       void main() {
         float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
         float core = pow(max(clamp(ndv, 0.0, 1.0), 1e-4), 0.62);
-        vec3 cLow = vec3(0.03, 0.52, 0.78);   // deep sky-cyan (weak return / core-interior muted)
-        vec3 cMid = vec3(0.13, 0.82, 0.93);   // V2 electric cyan #22d3ee
-        vec3 cHigh = vec3(0.32, 0.90, 0.97);  // crisp ice-cyan (< 1.0, never flat white!)
         vec3 col = vStrength < 0.5
-          ? mix(cLow, cMid, vStrength * 2.0)
-          : mix(cMid, cHigh, (vStrength - 0.5) * 2.0);
+          ? mix(uColorLow, uColorMid, vStrength * 2.0)
+          : mix(uColorMid, uColorHigh, (vStrength - 0.5) * 2.0);
         float phaseCoord = fract(vArcT * uPulseFreq - uPhase * uFlowDir);
         float head = smoothstep(0.70, 0.92, phaseCoord) * (1.0 - smoothstep(0.92, 1.0, phaseCoord));
         float tail = smoothstep(0.16, 0.88, phaseCoord) * 0.48 * (1.0 - smoothstep(0.88, 0.98, phaseCoord));
         float pulse = clamp((head * 1.15 + tail) * uPulseAmp, 0.0, 1.0);
         col *= (0.70 + 0.28 * core + 0.16 * pulse);
-        col = mix(col, vec3(0.74, 0.97, 1.0), clamp(pulse * 0.72, 0.0, 0.76));
+        vec3 pulseTint = mix(uColorHigh, vec3(1.0), 0.55);
+        col = mix(col, pulseTint, clamp(pulse * 0.72, 0.0, 0.76));
         float alpha = mix(uAlphaMin, uAlphaMax, vStrength) * (0.54 + 0.42 * core);
         alpha = clamp(alpha + pulse * 0.34, 0.0, 0.96) * vEndFade * uPlaneWeight;
         if (alpha < 0.01) discard;
@@ -1532,6 +1548,17 @@ export function createTransformerFluxController() {
   const backMat = createFluxShaderMaterial({ alphaMin: 0.18, alphaMax: 0.48, planeWeight: 0.42, pulseFreq: 4.0, pulseAmp: 0.50, phase: 0.25 });
   const chevMat = new THREE.MeshBasicMaterial({ color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.90, toneMapped: false });
 
+  const leakMat = createFluxShaderMaterial({
+    colorCore: 0xc084fc,
+    colorEdge: 0x38bdf8,
+    alphaMin: 0.26,
+    alphaMax: 0.78,
+    pulseFreq: 3.4,
+    pulseAmp: 0.58,
+    phase: 0.15,
+  });
+  const leakChevMat = new THREE.MeshBasicMaterial({ color: 0xd8b4fe, transparent: true, opacity: 0.85, toneMapped: false });
+
   const makeRoundedRectPts = (hx, hy, r, z, stepsPerCorner = 10) => {
     const pts = [];
     const corners = [
@@ -1578,24 +1605,82 @@ export function createTransformerFluxController() {
     group.add(bMesh);
   });
 
+  // Stray leakage loops bulging out of primary limb (-0.82) into surrounding air (not linking secondary!)
+  const leakGroup = new THREE.Group();
+  leakGroup.name = 's5FluxLeakage';
+  leakGroup.visible = false;
+  const leakChevrons = [];
+  const leakSpecs = [
+    [
+      new THREE.Vector3(-0.82, 0.38, 0.28),
+      new THREE.Vector3(-1.38, 0.62, 0.22),
+      new THREE.Vector3(-1.66, 0.0, 0.14),
+      new THREE.Vector3(-1.38, -0.62, 0.22),
+      new THREE.Vector3(-0.82, -0.38, 0.28),
+    ],
+    [
+      new THREE.Vector3(-0.62, 0.66, 0.29),
+      new THREE.Vector3(-0.28, 1.18, 0.24),
+      new THREE.Vector3(0.0, 1.30, 0.16),
+      new THREE.Vector3(0.28, 1.18, 0.24),
+      new THREE.Vector3(0.62, 0.66, 0.29),
+    ],
+    [
+      new THREE.Vector3(-0.68, 0.56, -0.27),
+      new THREE.Vector3(-1.32, 0.92, -0.20),
+      new THREE.Vector3(-1.52, 0.15, -0.14),
+      new THREE.Vector3(-1.26, -0.58, -0.20),
+      new THREE.Vector3(-0.78, -0.42, -0.27),
+    ],
+  ];
+  leakSpecs.forEach((ctrl) => {
+    const curve = new THREE.CatmullRomCurve3(ctrl, false);
+    const pts = curve.getPoints(34);
+    const geo = buildStreamlineTube(pts, pts.map((_, i) => 0.55 + 0.3 * Math.sin((i / 34) * Math.PI)), {
+      rMin: 0.008,
+      rMax: 0.014,
+      radialSegs: 8,
+      closed: false,
+    });
+    const mesh = new THREE.Mesh(geo, leakMat);
+    mesh.renderOrder = 7;
+    leakGroup.add(mesh);
+    const cm = makeChevronAtArc(geo.userData, 0.5, chevGeo, leakChevMat, 0.88, 1);
+    leakGroup.add(cm);
+    leakChevrons.push(cm);
+  });
+  group.add(leakGroup);
+
   let lastPhase = null;
   let fluxArcShift = 0;
   return {
     group,
-    materials: [frontMat, backMat],
-    updateAC(phaseRad, animate, visible) {
-      group.visible = visible;
-      if (!visible) return;
-      const sVal = Math.sin(phaseRad);
+    leakGroup,
+    materials: [frontMat, backMat, leakMat],
+    updateAC(phaseRad, animate, visible, opts = {}) {
+      const mode = opts.mode || 'ac';
+      const transientPulse = Math.max(0, Math.min(1, Number(opts.transientPulse) || 0));
+      const leakage = Boolean(opts.leakage);
+      const alphaMul = Math.max(0, Math.min(1, opts.alphaMul ?? 1));
+      group.visible = Boolean(visible && alphaMul > 0.02);
+      if (!group.visible) return;
+
+      const isDc = mode === 'dc';
+      const dcSteady = isDc && transientPulse <= 0.02;
+      const sVal = isDc ? (dcSteady ? 0.72 : 0.45 + 0.55 * transientPulse) : Math.sin(phaseRad);
       const mag = Math.abs(sVal);
+      const visMag = Math.max(0.34, mag);
       const sign = sVal >= 0 ? 1 : -1;
       const visScale = 0.28 + 0.72 * mag;
-      frontMat.uniforms.uAlphaMin.value = 0.20 + 0.18 * mag;
-      frontMat.uniforms.uAlphaMax.value = 0.35 + 0.56 * mag;
-      backMat.uniforms.uAlphaMax.value = 0.18 + 0.30 * mag;
-      chevMat.opacity = mag < 0.1 ? 0.20 : 0.42 + 0.54 * mag;
+      const linkMul = leakage ? 0.72 : 1.0;
 
-      if (animate) {
+      frontMat.uniforms.uAlphaMin.value = (0.24 + 0.18 * visMag) * linkMul * alphaMul;
+      frontMat.uniforms.uAlphaMax.value = (0.42 + 0.50 * visMag) * linkMul * alphaMul;
+      backMat.uniforms.uAlphaMax.value = (0.20 + 0.28 * visMag) * linkMul * alphaMul;
+      chevMat.opacity = (0.38 + 0.56 * visMag) * linkMul * alphaMul;
+
+      const doFlow = animate && !dcSteady;
+      if (doFlow) {
         if (lastPhase === null || Math.abs(phaseRad - lastPhase) > 1.5) {
           lastPhase = phaseRad;
         }
@@ -1610,18 +1695,37 @@ export function createTransformerFluxController() {
       backMat.uniforms.uFlowDir.value = 1;
       frontMat.uniforms.uPhase.value = fluxArcShift * 4.0;
       backMat.uniforms.uPhase.value = fluxArcShift * 4.0 + 0.2;
-      frontMat.uniforms.uPulseAmp.value = animate ? 0.72 * (0.35 + 0.65 * mag) : 0.0;
-      backMat.uniforms.uPulseAmp.value = animate ? 0.50 * (0.35 + 0.65 * mag) : 0.0;
+      frontMat.uniforms.uPulseAmp.value = doFlow ? 0.72 * (0.35 + 0.65 * mag) : 0.0;
+      backMat.uniforms.uPulseAmp.value = doFlow ? 0.50 * (0.35 + 0.65 * mag) : 0.0;
 
       for (let i = 0; i < chevrons.length; i++) {
         const ch = chevrons[i];
         const gd = ch.userData.geoData;
-        const t = animate ? (((ch.userData.baseT + fluxArcShift) % 1) + 1) % 1 : ch.userData.baseT;
+        const t = doFlow ? (((ch.userData.baseT + fluxArcShift) % 1) + 1) % 1 : ch.userData.baseT;
         if (gd && sampleArcAtFrac(gd, t, _samplePos, _sampleTan)) {
           ch.position.copy(_samplePos);
           orientChevron(ch, _sampleTan, sign);
         }
         ch.scale.setScalar((ch.userData.baseScale ?? 0.96) * (0.75 + 0.25 * visScale));
+      }
+
+      leakGroup.visible = leakage;
+      if (leakage) {
+        leakMat.uniforms.uAlphaMin.value = (0.24 + 0.18 * mag) * alphaMul;
+        leakMat.uniforms.uAlphaMax.value = (0.48 + 0.36 * mag) * alphaMul;
+        leakMat.uniforms.uPhase.value = fluxArcShift * 3.5;
+        leakMat.uniforms.uPulseAmp.value = doFlow ? 0.64 * (0.35 + 0.65 * mag) : 0.0;
+        leakChevMat.opacity = (0.55 + 0.38 * mag) * alphaMul;
+        for (let i = 0; i < leakChevrons.length; i++) {
+          const ch = leakChevrons[i];
+          const gd = ch.userData.geoData;
+          const t = doFlow ? 0.22 + ((((ch.userData.baseT + fluxArcShift * 0.9) % 0.56) + 0.56) % 0.56) : ch.userData.baseT;
+          if (gd && sampleArcAtFrac(gd, t, _samplePos, _sampleTan)) {
+            ch.position.copy(_samplePos);
+            orientChevron(ch, _sampleTan, sign);
+          }
+          ch.scale.setScalar((ch.userData.baseScale ?? 0.88) * (0.78 + 0.22 * visScale));
+        }
       }
     },
     dispose() {

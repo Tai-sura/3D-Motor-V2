@@ -664,7 +664,7 @@ def verify_all_controls(browser, errors, report):
     assert solid_loss > lam_loss * 10
     set_slider("#stationControls input[aria-label*='Nₚ']", 200)
     set_slider("#stationControls input[aria-label*='Nₛ']", 1000)
-    set_slider("#stationControls input[aria-label*='V']", 400)
+    set_slider("#ctrlS5VoltageSlider", 400)
     page.wait_for_timeout(120)
     s5_snap = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
     assert s5_snap["tx"]["Vs"] > 1000 and s5_snap["grid"]["lossPct"] < 0.1
@@ -1335,6 +1335,123 @@ def verify_s4_bulb_glow(browser, errors, report):
     }
 
 
+def verify_s5_transformer_flagship(browser, errors, report):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=1)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[s5flag] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[s5flag] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(page)
+
+    # 1. Default S5 A.C. step-down at explode=0.25 with 'wave' tab
+    page.evaluate("""() => {
+      window.__sim.setStation(5);
+      window.__sim.setExplode(0.25);
+      window.__sim.setS5PlotTab('wave');
+    }""")
+    page.wait_for_function(
+        """() => {
+          const m = window.__sim.getSceneMetrics();
+          return m.activeStation === 5 && m.s5FluxVisible === true && m.s5BulbGlowLevel >= 0.50 && m.s5EddyLamVisible === true && m.s5PickablePartsCount === 5;
+        }""",
+        timeout=10000,
+    )
+    m_ac = page.evaluate("() => window.__sim.getSceneMetrics()")
+    page.wait_for_timeout(450)
+    page.screenshot(path=str(OUT_DIR / "qa_s5_ac_stepdown_wave.png"))
+
+    # 2. Solid core + air-gap leakage + thin copper + real #s5PlotTabs 'loss' click
+    page.evaluate("() => window.__sim.setS5LossFlags({ laminated: false, fluxClosed: false, copperThick: false })")
+    page.click("#s5PlotTabs button[data-s5tab='loss']")
+    page.wait_for_function(
+        "() => { const m = window.__sim.getSceneMetrics(); return m.s5EddySolidVisible === true && m.s5FluxLeakVisible === true; }",
+        timeout=10000,
+    )
+    snap_loss = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    assert snap_loss["tx"]["Vs"] < 10.0, f"Expected leakage Vs < 10.0 V, got {snap_loss['tx']['Vs']}"
+    assert snap_loss["tx"]["efficiency"] < 0.70, f"Expected degraded eff < 0.70, got {snap_loss['tx']['efficiency']}"
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(OUT_DIR / "qa_s5_solid_losses.png"))
+
+    # 3. D.C. input trap: steady Vs=0, dark bulb, zero eddy; transient pulse surges then decays to 0
+    page.evaluate("""() => {
+      window.__sim.setS5LossFlags({ laminated: true, fluxClosed: true, copperThick: true, softIron: true });
+      window.__sim.setS5SourceType('dc');
+      window.__sim.setS5PlotTab('wave');
+    }""")
+    page.wait_for_function(
+        "() => { const m = window.__sim.getSceneMetrics(); return m.s5BulbGlowLevel === 0 && m.s5EddySolidVisible === false && m.s5EddyLamVisible === false; }",
+        timeout=10000,
+    )
+    snap_dc0 = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    assert snap_dc0["tx"]["Vs"] == 0 and snap_dc0["eddy"]["P_active"] == 0, f"D.C. steady failed: {snap_dc0}"
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(OUT_DIR / "qa_s5_dc_zero.png"))
+
+    page.evaluate("() => window.__sim.triggerS5DcPulse()")
+    snap_pulse = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    assert snap_pulse["tx"]["Vs"] > 5.0, f"Expected D.C. transient Vs > 5 V, got {snap_pulse['tx']['Vs']}"
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s5BulbGlowLevel > 0.30", timeout=10000)
+    pulse_peak_glow = page.evaluate("() => window.__sim.getSceneMetrics().s5BulbGlowLevel")
+    page.wait_for_function(
+        "() => window.__sim.getState().sci.txDcTransient === 0 && window.__sim.getSceneMetrics().s5BulbGlowLevel === 0",
+        timeout=25000,
+    )
+
+    # 4. Open-circuit secondary in A.C.: Vs stays 11 V while Is, Ip, and bulb glow are 0
+    page.evaluate("() => { window.__sim.setS5SourceType('ac'); window.__sim.setS5LoadConnected(false); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s5BulbGlowLevel === 0", timeout=10000)
+    snap_oc = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    assert abs(snap_oc["tx"]["Vs"] - 11.0) < 0.05, f"Open-circuit Vs should stay 11 V: {snap_oc['tx']}"
+    assert snap_oc["tx"]["Is"] == 0 and snap_oc["tx"]["Ip"] == 0, f"Open-circuit Is/Ip should be 0: {snap_oc['tx']}"
+    page.evaluate("() => window.__sim.setS5LoadConnected(true)")
+
+    # 5. Grid schematic tab at 100 kV
+    page.click("#s5PlotTabs button[data-s5tab='grid']")
+    page.wait_for_function("() => window.__sim.getState().pres.s5PlotTab === 'grid' && window.__sim.getSceneMetrics().s5BulbGlowLevel >= 0.50", timeout=10000)
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(OUT_DIR / "qa_s5_grid_diagram.png"))
+
+    # 6. S5 explode=1.0 zero Box3 overlaps across all 5 parts
+    page.evaluate("() => window.__sim.setExplode(1)")
+    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().txExplode - 1) < 0.01", timeout=10000)
+    page.wait_for_timeout(500)
+    ov_s5 = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
+    assert ov_s5["partCount"] == 5, f"Expected 5 S5 parts, got {ov_s5['partCount']}"
+    assert not ov_s5["overlaps"], f"S5 explode=1 overlaps: {ov_s5['overlaps']}"
+    assert ov_s5["minGap"] is not None and ov_s5["minGap"] >= 0.20, f"S5 explode=1 minGap too small: {ov_s5['minGap']}"
+    page.screenshot(path=str(OUT_DIR / "qa_s5_explode_100.png"))
+
+    # 7. Part picker filtered to S5 (5 parts + placeholder = 6 options) & txCore exam points
+    opt_count = page.evaluate("() => document.querySelectorAll('#partPicker option').length")
+    assert opt_count == 6, f"Expected 6 #partPicker options on S5, got {opt_count}"
+    page.evaluate("() => window.__sim.pickPart('txCore')")
+    insp_txt = page.inner_text("#partInspectorBody")
+    assert "疊層軟鐵芯" in insp_txt and "渦流" in insp_txt, f"Unexpected txCore inspector copy: {insp_txt}"
+
+    # 8. q20 non-ideal efficiency numeric grading (A & mA valid; ideal 0.20 A rejected)
+    g_ok_a = page.evaluate("() => window.__sim.answerQuizNumeric('q20', '0.25', 'A')")
+    g_ok_ma = page.evaluate("() => window.__sim.answerQuizNumeric('q20', '250', 'mA')")
+    g_bad = page.evaluate("() => window.__sim.answerQuizNumeric('q20', '0.20', 'A')")
+    assert g_ok_a["ok"] is True and g_ok_ma["ok"] is True and g_bad["ok"] is False, f"q20 grading mismatch: {g_ok_a}, {g_ok_ma}, {g_bad}"
+
+    ctx.close()
+    report["s5Flagship"] = {
+        "acFluxVisible": m_ac["s5FluxVisible"],
+        "acBulbGlow": m_ac["s5BulbGlowLevel"],
+        "acPickableParts": m_ac["s5PickablePartsCount"],
+        "solidLeakVs": snap_loss["tx"]["Vs"],
+        "solidLeakEff": round(snap_loss["tx"]["efficiency"], 4),
+        "dcSteadyVs": snap_dc0["tx"]["Vs"],
+        "dcSteadyEddyW": snap_dc0["eddy"]["P_active"],
+        "dcPulsePeakVs": round(snap_pulse["tx"]["Vs"], 3),
+        "dcPulsePeakGlow": pulse_peak_glow,
+        "openCircuit": {"Vs": snap_oc["tx"]["Vs"], "Is": snap_oc["tx"]["Is"], "Ip": snap_oc["tx"]["Ip"]},
+        "explode5PartMinGap": ov_s5["minGap"],
+        "partPickerOptions": opt_count,
+        "q20GradingOk": True,
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -1361,6 +1478,7 @@ def main():
         verify_tour_choreography(browser, errors, report)
         verify_visual_upgrades_v2(browser, errors, report)
         verify_s4_bulb_glow(browser, errors, report)
+        verify_s5_transformer_flagship(browser, errors, report)
         browser.close()
 
     report["errors"] = errors

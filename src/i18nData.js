@@ -317,6 +317,31 @@ export const PART_INFO = {
     zh: { name: '外部電源 ／ 負載燈泡', short: '能量轉換介面', tag: 'core', desc: 'S3 摩打接直流電源（電能 → 機械能）；S4 發電機接手搖曲柄與負載燈泡（機械能 → 電能）。', exam: '【1M】S4 接上負載後產生感生電流，受楞次阻力矩阻礙轉動，證明能量守恆。' },
     en: { name: 'Power Supply / Load Bulb', short: 'Energy interface', tag: 'core', desc: 'DC pack drives S3 Motor (electrical → kinetic); hand crank & bulb load S4 Generator (kinetic → electrical).', exam: '[1M] Connecting a load draws induced current, creating opposing Lenz braking torque (conservation of energy).' },
   },
+  txCore: {
+    station: 5,
+    zh: { name: '疊層軟鐵芯（閉合磁路）', short: '集中磁通＋切斷渦流', tag: 'core', desc: '由多片絕緣矽鋼片疊合而成（閉合矩形磁路）。軟鐵易磁化及退磁，減低磁滯損耗；薄片絕緣層切斷大面積渦流迴路，大幅壓低渦流發熱。', exam: '【1M】閉合軟鐵芯集中磁力線減少漏磁；【1M】疊層絕緣片切斷大渦流迴路減低 I²R 損耗。' },
+    en: { name: 'Laminated Soft-Iron Core', short: 'Flux guide + low eddy', tag: 'core', desc: 'Closed rectangular stack of insulated silicon-steel sheets. Soft iron minimizes hysteresis; insulation slices break big eddy loops.', exam: '[1M] Closed soft-iron loop cuts flux leakage; [1M] laminations break eddy paths to reduce I²R heat.' },
+  },
+  txPrimary: {
+    station: 5,
+    zh: { name: '原線圈 Nₚ（輸入端）', short: '接 A.C. 產生交變磁通', tag: 'core', desc: '連接輸入電源 Vₚ。當通入交變電流（A.C.）時，在鐵芯內產生持續變化嘅磁通量 Φ(t)。線圈匝數與電壓比 Vₛ/Vₚ = Nₛ/Nₚ 掛鉤。', exam: '【1M】必須接交流電才能持續改變磁通 ΔΦ/Δt ≠ 0；【工程】電流較大一側應選用較粗銅線減低銅損 I²R。' },
+    en: { name: 'Primary Coil Nₚ (Input)', short: 'Drives alternating flux', tag: 'core', desc: 'Fed by input voltage Vₚ. Alternating current generates changing magnetic flux Φ(t) inside the core.', exam: '[1M] Requires A.C. so ΔΦ/Δt ≠ 0 continuously; [Eng.] higher-current winding uses thicker wire to reduce I²R loss.' },
+  },
+  txSecondary: {
+    station: 5,
+    zh: { name: '副線圈 Nₛ（輸出端）', short: '互感輸出 Vₛ = Vₚ·Nₛ/Nₚ', tag: 'core', desc: '繞在鐵芯另一側，接收耦合磁通 Φ(t) 並按法拉第定律感生輸出電動勢 Vₛ。Nₛ > Nₚ 為升壓；Nₛ < Nₚ 為降壓。', exam: '【1M】同頻輸出且 Vₛ/Vₚ = Nₛ/Nₚ（忽略漏磁）；【高危迷思】接穩態直流電時 Vₛ = 0 V！' },
+    en: { name: 'Secondary Coil Nₛ (Output)', short: 'Induced Vₛ = Vₚ·Nₛ/Nₚ', tag: 'core', desc: 'Links the alternating core flux Φ(t) to induce output e.m.f. Vₛ at the same frequency. Nₛ > Nₚ steps up.', exam: '[1M] Same frequency, Vₛ/Vₚ = Nₛ/Nₚ (no leakage); [Trap] steady D.C. input yields Vₛ = 0 V!' },
+  },
+  txSource: {
+    station: 5,
+    zh: { name: 'A.C. / D.C. 供電箱', short: '輸入電源與瞬態開關', tag: 'core', desc: '可切換 50 Hz 交流電（A.C.）或直流電（D.C.）。觀察直流電穩定後副線圈輸出歸零，但開關瞬間因磁通突變會閃出短脈衝。', exam: '【1M】D.C. 穩定態 ΔΦ/Δt = 0 故無持續感生；只有接通／斷開瞬間有短暫偏轉。' },
+    en: { name: 'A.C. / D.C. Bench Supply', short: 'Input & transient switch', tag: 'core', desc: 'Switch between 50 Hz A.C. and D.C. Steady D.C. gives zero output, while switching briefly induces a pulse.', exam: '[1M] Steady D.C. has ΔΦ/Δt = 0; only switch make/break events produce a momentary spike.' },
+  },
+  txLoad: {
+    station: 5,
+    zh: { name: '副線圈負載燈泡', short: '開路 vs 負載功耗', tag: 'core', desc: '接通後形成閉合副電路，產生 Iₛ 並點亮燈泡（同時原線圈 Iₚ 自動上升供應功率）。開路時 Vₛ 仍在但 Iₛ = Iₚ ≈ 0。', exam: '【1M】副線圈開路時無功率輸出；非理想變壓器計算 Iₚ 必先用 η = (VₛIₛ)/(VₚIₚ)。' },
+    en: { name: 'Secondary Load Bulb', short: 'Open vs loaded power', tag: 'core', desc: 'Completes the secondary circuit so Iₛ lights the bulb and draws matching power from Iₚ. Open circuit preserves Vₛ with Iₛ = 0.', exam: '[1M] Open secondary draws zero output power; for non-ideal transformers use η = (VₛIₛ)/(VₚIₚ).' },
+  },
 };
 
 export const PRESETS = [
@@ -444,6 +469,13 @@ export const PRESETS = [
       s.station = 5;
       s.sci.s5Laminated = true;
       s.sci.s5VoltageKv = 100;
+      s.sci.txSourceType = 'ac';
+      s.sci.txLoadConnected = true;
+      s.sci.txCopperThick = true;
+      s.sci.txFluxClosed = true;
+      s.sci.txSoftIron = true;
+      s.sci.txDcTransient = 0;
+      s.pres.s5PlotTab = 'grid';
       s.pres.explode = 0.25;
     },
   },
@@ -998,6 +1030,45 @@ export const QUIZ_QUESTIONS = [
     },
     demo: (s) => { s.station = 1; s.sci.s1Mode = 'solenoid'; s.sci.s1Turns = 100; s.sci.s1SolLength = 0.20; s.sci.s1Current = 2.0; s.sci.s1SoftIron = false; s.pres.camPreset = 'iso'; s.pres.viewingBack = false; },
   },
+  {
+    id: 'q19',
+    station: 5,
+    kind: 'choice',
+    zh: {
+      q: '【高危陷阱】把一個 12 V 直流電池（D.C.）接上理想變壓器原線圈（Nₚ = 200, Nₛ = 100）。閉合開關穩定後，副線圈的輸出電壓 Vₛ 是？而在開關剛閉合瞬間呢？',
+      opts: ['穩定後 6 V；瞬間 0 V', '穩定後 0 V；瞬間閃現短暫電壓脈衝', '穩定後 24 V；瞬間 24 V', '穩定後 0 V；瞬間亦永遠 0 V'],
+      hints: ['法拉第定律指出只有磁通量發生變化（ΔΦ/Δt ≠ 0）才會產生感生電動勢。', '穩態直流電的磁通恆定不變，但開關「剛接通」一刻電流由 0 升至穩態值。'],
+      exp: '【1M】穩定直流產生恆定磁通，ΔΦ/Δt = 0 ⇒ Vₛ = 0 V。【1A】開關接通／斷開瞬間磁通突變，副線圈會短暫閃現一個脈衝電壓。',
+    },
+    en: {
+      q: '[D.C. Trap] A 12 V D.C. battery is connected to the primary coil (Nₚ = 200, Nₛ = 100) of an ideal transformer. After reaching steady state, what is Vₛ? And at the instant the switch closes?',
+      opts: ['Steady 6 V; instant 0 V', 'Steady 0 V; brief voltage pulse at switch-on', 'Steady 24 V; instant 24 V', 'Steady 0 V; always 0 V even at switch-on'],
+      hints: ['Faraday’s law requires changing magnetic flux (ΔΦ/Δt ≠ 0) to induce e.m.f.', 'Steady D.C. produces constant flux, whereas closing the switch abruptly changes current from 0.'],
+      exp: '[1M] Steady D.C. gives constant flux (ΔΦ/Δt = 0) ⇒ Vₛ = 0 V. [1A] Switch make/break briefly changes flux, inducing a momentary pulse.',
+    },
+    ans: 1,
+    demo: (s) => { s.station = 5; s.sci.txSourceType = 'dc'; s.sci.txDcTransient = 0; s.sci.txVp = 12; s.sci.txNp = 200; s.sci.txNs = 100; s.pres.s5PlotTab = 'wave'; s.pres.explode = 0.25; s.pres.camPreset = 'iso'; },
+  },
+  {
+    id: 'q20',
+    station: 5,
+    kind: 'numeric',
+    quantity: 'I',
+    expectedSI: 0.25,
+    units: ['A', 'mA'],
+    defaultUnit: 'A',
+    zh: {
+      q: '【非理想效率計算】一個降壓變壓器接 220 V 交流電源（Nₚ = 1000, Nₛ = 100），副線圈輸出電流 Iₛ = 2.0 A，效率為 η = 80%。求原線圈電流 Iₚ（不可直接套用理想公式！）。',
+      hints: ['先求副線圈電壓 Vₛ = Vₚ × (Nₛ/Nₚ) = 220 × (100/1000) = 22 V。', '求輸出功率 P_out = VₛIₛ = 22 × 2.0 = 44 W。', '由 η = P_out / P_in ⇒ P_in = 44 / 0.80 = 55 W ⇒ Iₚ = P_in / Vₚ = 55 / 220 = 0.25 A（250 mA）。'],
+      exp: '【1M】Vₛ = 22 V，P_out = 44 W；由 η = 0.80 得 P_in = 44 / 0.80 = 55 W。【1A】Iₚ = 55 / 220 = 0.250 A（即 250 mA；理想誤算會得出 0.200 A）。',
+    },
+    en: {
+      q: '[Non-Ideal Efficiency] A step-down transformer on 220 V A.C. (Nₚ = 1000, Nₛ = 100) delivers Iₛ = 2.0 A at η = 80% efficiency. Find the primary current Iₚ.',
+      hints: ['First find secondary voltage: Vₛ = 220 × (100 / 1000) = 22 V.', 'Compute output power: P_out = VₛIₛ = 22 × 2.0 = 44 W.', 'Apply η = P_out / P_in ⇒ P_in = 44 / 0.80 = 55 W ⇒ Iₚ = 55 / 220 = 0.25 A (250 mA).'],
+      exp: '[1M] Vₛ = 22 V, P_out = 44 W, so P_in = 44 / 0.80 = 55 W. [1A] Iₚ = 55 / 220 = 0.250 A (250 mA; ignoring η wrongly yields 0.200 A).',
+    },
+    demo: (s) => { s.station = 5; s.sci.txSourceType = 'ac'; s.sci.txVp = 220; s.sci.txNp = 1000; s.sci.txNs = 100; s.sci.txLoadConnected = true; s.pres.s5PlotTab = 'loss'; s.pres.explode = 0.25; s.pres.camPreset = 'iso'; },
+  },
 ];
 
 export const STUDY_CONTENT = {
@@ -1008,7 +1079,7 @@ export const STUDY_CONTENT = {
       2: '單導線: F = BIl sin θ   ·   運動電荷: F = BQv sin θ',
       3: 'τ = NBIA cos θ（θ 為線圈面與磁場夾角）   ·   延伸: ε_b = kE ω',
       4: 'Φ = BA sin θ   ·   ε = −NΔΦ/Δt   ·   正弦 V_rms = V₀ / √2',
-      5: 'Vs / Vp = Ns / Np   ·   P_loss = I²R（同功率 V×10 ⇒ 損耗÷100）',
+      5: 'Vₛ/Vₚ = Nₛ/Nₚ   ·   η = (VₛIₛ)/(VₚIₚ)   ·   P_loss = I²R（D.C.: ΔΦ/Δt = 0）',
     },
     stepsByStation: {
       0: [
@@ -1037,9 +1108,9 @@ export const STUDY_CONTENT = {
         '3. 雙滑環保持輸出交流（A.C.）；分瓣換向器作機械整流輸出脈動直流（D.C.）。',
       ],
       5: [
-        '1. 原線圈交流電流產生交變磁通，經閉合軟鐵芯耦合至副線圈。',
-        '2. 採用絕緣疊層矽鋼片切斷大渦流迴路，減少 I²R 鐵芯熱損耗。',
-        '3. 升壓高壓輸電可在相同功率下大幅減低電流 I，令電纜損耗 I²R 急降。',
+        '1. 原線圈通入交流電產生交變磁通 Φ(t)，經閉合軟鐵芯耦合至副線圈（接穩態 D.C. 時 ΔΦ/Δt = 0 ⇒ Vₛ = 0）。',
+        '2. 四大損耗與改善：①渦流（疊層絕緣片）②銅損 I²R（低阻粗銅線）③漏磁（閉合環形軟鐵芯）④磁滯（易磁化退磁軟鐵）。',
+        '3. 非理想變壓器先用 η = VₛIₛ/(VₚIₚ) 求 Iₚ；高壓輸電升壓 ×10 ⇒ 電流 ÷10 ⇒ 電纜損耗 ÷100。',
       ],
     },
     glossaryHead: ['中文術語', 'English Term', '核心意義'],
@@ -1056,6 +1127,10 @@ export const STUDY_CONTENT = {
       ['電磁感應', 'Electromagnetic induction', '磁通變化率產生感生電動勢 ε'],
       ['楞次定律', 'Lenz’s law', '感生電流必產生反抗運動之阻力'],
       ['疊層軟鐵芯', 'Laminated soft-iron core', '集中磁通並大幅壓低渦電流損耗'],
+      ['互感', 'Mutual induction', '原線圈交變電流經磁通感應副線圈'],
+      ['漏磁損耗', 'Flux leakage', '部分磁力線未穿過副線圈而散失'],
+      ['銅損', 'Copper loss (I²R)', '線圈電阻引起之焦耳發熱損耗'],
+      ['磁滯損耗', 'Hysteresis loss', '反覆磁化與退磁消耗的能量'],
     ],
   },
   en: {
@@ -1065,7 +1140,7 @@ export const STUDY_CONTENT = {
       2: 'Wire: F = BIl sin θ   ·   Charge: F = BQv sin θ',
       3: 'τ = NBIA cos θ (θ = coil plane to B)   ·   Ext: ε_b = kE ω',
       4: 'Φ = BA sin θ   ·   ε = −NΔΦ/Δt   ·   Sine V_rms = V₀ / √2',
-      5: 'Vs / Vp = Ns / Np   ·   P_loss = I²R (const P: V×10 ⇒ loss÷100)',
+      5: 'Vₛ/Vₚ = Nₛ/Nₚ   ·   η = (VₛIₛ)/(VₚIₚ)   ·   P_loss = I²R (D.C.: ΔΦ/Δt = 0)',
     },
     stepsByStation: {
       0: [
@@ -1094,9 +1169,9 @@ export const STUDY_CONTENT = {
         '3. Slip rings pass AC through; split-ring commutator rectifies output to DC.',
       ],
       5: [
-        '1. Alternating primary current creates alternating flux in the closed iron core.',
-        '2. Insulated laminations break up eddy-current loops to slash I²R heating.',
-        '3. High-voltage transmission cuts line current I at constant power, slashing I²R cable loss.',
+        '1. Primary A.C. drives alternating flux Φ(t) through the closed soft-iron core (steady D.C. gives ΔΦ/Δt = 0 ⇒ Vₛ = 0).',
+        '2. 4 loss reductions: ①Eddy (laminations) ②Copper I²R (thick copper) ③Flux leakage (closed core) ④Hysteresis (soft iron).',
+        '3. Non-ideal transformers require η = VₛIₛ/(VₚIₚ) to find Iₚ; HV grid V×10 ⇒ I÷10 ⇒ I²R loss÷100.',
       ],
     },
     glossaryHead: ['Chinese', 'English Term', 'Key Meaning'],
@@ -1113,6 +1188,10 @@ export const STUDY_CONTENT = {
       ['電磁感應', 'Electromagnetic induction', 'Rate of flux change induces ε'],
       ['楞次定律', 'Lenz’s law', 'Induced current opposes its cause'],
       ['疊層軟鐵芯', 'Laminated soft-iron core', 'Focuses flux, cuts eddy losses'],
+      ['互感', 'Mutual induction', 'Primary A.C. links flux to secondary'],
+      ['漏磁損耗', 'Flux leakage', 'Stray flux missing secondary coil'],
+      ['銅損', 'Copper loss (I²R)', 'Joule heating in coil resistance'],
+      ['磁滯損耗', 'Hysteresis loss', 'Energy lost magnetizing/demagnetizing'],
     ],
   },
 };

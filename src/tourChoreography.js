@@ -737,10 +737,18 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: true,
         cam: 'iso',
+        camOverride: { pos: [3.35, 1.85, 5.45], target: [0, -0.95, 0.25] },
         apply: (s) => {
           s.station = 5;
           s.sci.s5Laminated = false;
           s.sci.s5VoltageKv = 10;
+          s.sci.txSourceType = 'ac';
+          s.sci.txLoadConnected = true;
+          s.sci.txCopperThick = true;
+          s.sci.txFluxClosed = true;
+          s.sci.txSoftIron = true;
+          s.sci.txDcTransient = 0;
+          s.pres.s5PlotTab = 'loss';
           s.pres.explode = 0.25;
           s.pres.paused = false;
           s.pres.viewingBack = false;
@@ -755,9 +763,9 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '🧱 Laminated Core: Eddy Loss 100 W → 0.250 W',
         spotlight: 's5Core',
         highlight2D: true,
-        cam: 'iso',
         apply: (s) => {
           s.sci.s5Laminated = true;
+          s.pres.s5PlotTab = 'loss';
         },
       },
       {
@@ -770,9 +778,9 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '⚡ Step Up 10 → 100 kV (×10): Cable I²R Loss ÷100!',
         spotlight: null,
         highlight2D: true,
-        cam: 'iso',
         apply: (s) => {
           s.sci.s5Laminated = true;
+          s.pres.s5PlotTab = 'grid';
         },
         lerp: (s, u) => {
           s.sci.s5VoltageKv = Math.round(10 + 90 * u);

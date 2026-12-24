@@ -52,7 +52,7 @@ const CAM_PRESETS = {
   s1: { pos: [2.6, 2.0, 3.8], target: [0, 0, 0] },
   s2: { pos: [2.4, 1.85, 3.9], target: [0, 0, 0] },
   s2Charge: { pos: [2.45, 3.25, 3.35], target: [0, -0.05, 0] },
-  s5: { pos: [2.9, 1.9, 4.2], target: [0, 0, 0] },
+  s5: { pos: [3.05, 1.95, 4.45], target: [0, -0.14, 0.08] },
 };
 
 const CAM_EXPLODED = {
@@ -130,8 +130,8 @@ function getCameraForStation(station, camName = 'iso', explodeT = 0) {
       cam = { pos: [0, 0.35, 4.8 + ex * 1.4], target: [0, 0, 0], up: [0, 1, 0] };
     } else {
       cam = {
-        pos: lerpArr(CAM_PRESETS.s5.pos, [4.2, 2.35, 5.7], ex),
-        target: [0, 0, 0],
+        pos: lerpArr(CAM_PRESETS.s5.pos, [4.35, 2.40, 5.85], ex),
+        target: lerpArr(CAM_PRESETS.s5.target, [0, -0.10, 0.05], ex),
         up: [0, 1, 0],
       };
     }
@@ -281,6 +281,7 @@ const dom = {
   paperBackBanner: $('paperBackBanner'),
   btnQuizReveal3D: $('btnQuizReveal3D'),
   quizReveal3DText: $('quizReveal3DText'),
+  s5PlotTabs: $('s5PlotTabs'),
 };
 
 const engine = new EmSceneEngine(dom.glCanvas, dom.labelsOverlay, {
@@ -370,6 +371,7 @@ function updateStaticCopy() {
   renderStudyDrawer();
   refreshEngineLabels();
   syncCamHudUI();
+  syncS5PlotTabsUI();
   updateTransportUI();
   updateTourUI();
   syncPaperBackState();
@@ -378,22 +380,45 @@ function updateStaticCopy() {
   updateTelemetry();
 }
 
+function syncS5PlotTabsUI() {
+  if (!dom.s5PlotTabs) return;
+  const show = state.station === 5;
+  dom.s5PlotTabs.classList.toggle('hidden', !show);
+  const zh = isZh();
+  const labels = zh
+    ? { wave: '波形', loss: '損耗', grid: '電網' }
+    : { wave: 'Wave', loss: 'Loss', grid: 'Grid' };
+  const curTab = state.pres.s5PlotTab || 'wave';
+  dom.s5PlotTabs.querySelectorAll('.s5-plot-tab').forEach((btn) => {
+    const key = btn.getAttribute('data-s5tab');
+    if (key && labels[key]) btn.textContent = labels[key];
+    const active = key === curTab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+}
+
 function populatePartPicker() {
   if (!dom.partPicker) return;
   const zh = isZh();
+  const wantS5 = state.station === 5;
   dom.partPicker.innerHTML = '';
   const placeholder = document.createElement('option');
   placeholder.value = '';
   placeholder.textContent = t('partPickerPlaceholder');
   dom.partPicker.appendChild(placeholder);
   for (const [id, entry] of Object.entries(PART_INFO)) {
+    const isS5Entry = entry.station === 5;
+    if (wantS5 !== isS5Entry) continue;
     const info = zh ? entry.zh : entry.en;
     const opt = document.createElement('option');
     opt.value = id;
     opt.textContent = info.name;
     dom.partPicker.appendChild(opt);
   }
-  dom.partPicker.value = state.learn.selectedPart || '';
+  const cur = state.learn.selectedPart;
+  const curValid = cur && PART_INFO[cur] && ((PART_INFO[cur].station === 5) === wantS5);
+  dom.partPicker.value = curValid ? cur : '';
 }
 
 function renderStudyDrawer() {
@@ -420,6 +445,16 @@ function renderStudyDrawer() {
     }
   } else if (state.station === 4 && !state.sci.genLoadConnected) {
     condText = zh ? '開路：感生電動勢 ε 存在，但 I_ind = 0、楞次阻力 = 0。' : 'Open circuit: ε present, I_ind = 0, Lenz drag = 0.';
+  } else if (state.station === 5) {
+    if (state.sci.txSourceType === 'dc') {
+      condText = zh ? '⚠ D.C. 直流輸入：穩定態 ΔΦ/Δt = 0 ⇒ Vₛ = 0 V；僅開關瞬間出現短暫感生脈衝！' : '⚠ D.C. input: steady ΔΦ/Δt = 0 ⇒ Vₛ = 0 V; only switch make/break induces a brief pulse.';
+      condWarn = true;
+    } else if (state.sci.txLoadConnected === false) {
+      condText = zh ? '副線圈開路空載：Vₛ 存在，但 Iₛ = 0、Iₚ ≈ 0（無功率輸出）。' : 'Secondary open: Vₛ remains, while Iₛ = 0 and Iₚ ≈ 0 (zero output power).';
+    } else if (!state.sci.s5Laminated || state.sci.txCopperThick === false || state.sci.txFluxClosed === false || state.sci.txSoftIron === false) {
+      condText = zh ? '⚠ 非理想變壓器：存在明顯損耗，求 Iₚ 必須使用 η = VₛIₛ / (VₚIₚ)。' : '⚠ Non-ideal transformer: significant losses active; compute Iₚ using η = VₛIₛ / (VₚIₚ).';
+      condWarn = true;
+    }
   }
   const rowsHtml = data.glossaryRows
     .map(([z, e, d]) => `<tr><td>${z}</td><td>${e}</td><td>${d}</td></tr>`)
@@ -494,13 +529,15 @@ function updateMobileCaption(partId) {
 }
 
 function renderInspector() {
-  const show = state.station === 0 || state.station === 3 || state.station === 4;
+  const show = state.station === 0 || state.station === 3 || state.station === 4 || state.station === 5;
   dom.inspectorBlock.classList.toggle('hidden', !show);
   if (!show) return;
 
+  const wantS5 = state.station === 5;
   const pid = state.learn.selectedPart;
-  if (dom.partPicker) dom.partPicker.value = pid && PART_INFO[pid] ? pid : '';
-  if (!pid || !PART_INFO[pid]) {
+  const pidValid = pid && PART_INFO[pid] && ((PART_INFO[pid].station === 5) === wantS5);
+  if (dom.partPicker) dom.partPicker.value = pidValid ? pid : '';
+  if (!pidValid) {
     dom.partTag.classList.add('hidden');
     dom.partInspectorBody.innerHTML = `<p style="color:var(--muted)">${t('partEmpty')}</p>`;
     return;
@@ -1404,6 +1441,52 @@ function renderStationControls() {
     const s5ExpInp = s5ExpWrap.querySelector('input');
     if (s5ExpInp) s5ExpInp.id = 'ctrlExplodeSlider';
     grp.appendChild(s5ExpWrap);
+
+    const scenRow = document.createElement('div');
+    scenRow.className = 's5-scenario-row';
+    const scenarios = [
+      {
+        label: zh ? '手機降壓\n220→11 V' : 'Charger\n220→11 V',
+        run: () => {
+          s.txSourceType = 'ac'; s.txDcTransient = 0; s.txVp = 220; s.txNp = 1000; s.txNs = 50;
+          s.txLoadConnected = true; s.s5Laminated = true; s.txCopperThick = true; s.txFluxClosed = true; s.txSoftIron = true;
+          p.s5PlotTab = 'wave'; p.explode = 0.25;
+        },
+      },
+      {
+        label: zh ? 'D.C. 陷阱\nVₛ = 0 V' : 'D.C. Trap\nVₛ = 0 V',
+        run: () => {
+          s.txSourceType = 'dc'; s.txDcTransient = 0; s.txVp = 12; s.txNp = 200; s.txNs = 100;
+          s.txLoadConnected = true; p.s5PlotTab = 'wave'; p.explode = 0.25;
+        },
+      },
+      {
+        label: zh ? '高壓輸電\n10→100 kV' : 'HV Grid\n10→100 kV',
+        run: () => {
+          s.txSourceType = 'ac'; s.txDcTransient = 0; s.s5Laminated = true; s.s5VoltageKv = 100;
+          s.txLoadConnected = true; p.s5PlotTab = 'grid'; p.explode = 0.25;
+        },
+      },
+    ];
+    scenarios.forEach((sc) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 's5-scenario-btn';
+      b.textContent = sc.label;
+      b.style.whiteSpace = 'pre-line';
+      b.addEventListener('click', () => {
+        sc.run();
+        const cam = getCameraForStation(5, p.camPreset, p.explode);
+        engine.flyTo(cam.pos, cam.target, 320, cam.up || [0, 1, 0]);
+        syncS5PlotTabsUI();
+        renderStationControls();
+        renderStudyDrawer();
+        updateTelemetry();
+      });
+      scenRow.appendChild(b);
+    });
+    grp.appendChild(scenRow);
+
     grp.appendChild(
       mkSegGroup(
         zh ? '變壓器鐵芯結構' : 'Core Structure',
@@ -1412,10 +1495,50 @@ function renderStationControls() {
           { value: false, label: t('solidCore') },
         ],
         s.s5Laminated,
-        (v) => { s.s5Laminated = v; renderStationControls(); updateTelemetry(); },
+        (v) => { s.s5Laminated = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
         'active-cyan'
       )
     );
+    grp.appendChild(
+      mkSegGroup(
+        zh ? '輸入電源類型' : 'Input Source Type',
+        [
+          { value: 'ac', label: zh ? 'A.C. 50 Hz' : 'A.C. 50 Hz' },
+          { value: 'dc', label: zh ? 'D.C. 直流' : 'D.C. Steady' },
+        ],
+        s.txSourceType || 'ac',
+        (v) => {
+          s.txSourceType = v;
+          s.txDcTransient = 0;
+          renderStationControls();
+          renderStudyDrawer();
+          updateTelemetry();
+        },
+        'active'
+      )
+    );
+    if ((s.txSourceType || 'ac') === 'dc') {
+      const pulseBtn = document.createElement('button');
+      pulseBtn.type = 'button';
+      pulseBtn.id = 'btnS5DcPulse';
+      pulseBtn.className = 's5-pulse-btn';
+      pulseBtn.textContent = zh ? '⚡ 開關通斷瞬態（體驗短暫感生）' : '⚡ Switch Make/Break Pulse';
+      pulseBtn.addEventListener('click', () => {
+        s.txDcTransient = 1.0;
+        updateTelemetry();
+      });
+      grp.appendChild(pulseBtn);
+    }
+
+    const s5VpWrap = mkSlider(
+      zh ? '輸入電壓 Vₚ' : 'Input Voltage Vₚ',
+      { min: 12, max: 240, step: 4, value: s.txVp, format: (v) => `${v} V` },
+      (v) => { s.txVp = v; updateTelemetry(); }
+    );
+    const s5VpInp = s5VpWrap.querySelector('input');
+    if (s5VpInp) s5VpInp.id = 'ctrlS5VpSlider';
+    grp.appendChild(s5VpWrap);
+
     grp.appendChild(
       mkSlider(
         zh ? '原線圈匝數 Nₚ' : 'Primary Turns Nₚ',
@@ -1438,6 +1561,39 @@ function renderStationControls() {
     const s5VoltInp = s5VoltWrap.querySelector('input');
     if (s5VoltInp) s5VoltInp.id = 'ctrlS5VoltageSlider';
     grp.appendChild(s5VoltWrap);
+
+    const s5Toggles = document.createElement('div');
+    s5Toggles.className = 'toggle-grid';
+    const loadOn = s.txLoadConnected !== false;
+    const cuThick = s.txCopperThick !== false;
+    const fxClosed = s.txFluxClosed !== false;
+    const softFe = s.txSoftIron !== false;
+    s5Toggles.append(
+      mkSwitch(
+        loadOn ? (zh ? '接燈泡負載' : 'Bulb Load ON') : (zh ? '開路空載' : 'Open Secondary'),
+        loadOn,
+        (v) => { s.txLoadConnected = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }
+      ),
+      mkSwitch(
+        cuThick ? (zh ? '粗低阻銅線' : 'Thick Copper') : (zh ? '細高阻銅線' : 'Thin Copper'),
+        cuThick,
+        (v) => { s.txCopperThick = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
+        !cuThick
+      ),
+      mkSwitch(
+        fxClosed ? (zh ? '閉合鐵芯' : 'Closed Core') : (zh ? '漏磁氣隙' : 'Air-Gap Leak'),
+        fxClosed,
+        (v) => { s.txFluxClosed = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
+        !fxClosed
+      ),
+      mkSwitch(
+        softFe ? (zh ? '軟鐵低磁滯' : 'Soft Iron') : (zh ? '硬鋼高磁滯' : 'Hard Steel'),
+        softFe,
+        (v) => { s.txSoftIron = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
+        !softFe
+      )
+    );
+    grp.appendChild(s5Toggles);
   }
 
   root.appendChild(grp);
@@ -1492,9 +1648,21 @@ function getPhysicsSnapshot() {
     });
   }
   if (state.station === 5) {
+    const sourceType = s.txSourceType === 'dc' ? 'dc' : 'ac';
     return {
-      eddy: computeEddyComparison({ B: 0.5, f: 50, laminated: s.s5Laminated }),
-      tx: computeTransformer({ Vp: s.txVp, Np: s.txNp, Ns: s.txNs, coreType: s.s5Laminated ? 'laminated' : 'solid' }),
+      eddy: computeEddyComparison({ B: 0.5, f: 50, laminated: s.s5Laminated, sourceType }),
+      tx: computeTransformer({
+        Vp: s.txVp,
+        Np: s.txNp,
+        Ns: s.txNs,
+        coreType: s.s5Laminated ? 'laminated' : 'solid',
+        loadConnected: s.txLoadConnected !== false,
+        sourceType,
+        transientPulse: Number(s.txDcTransient) || 0,
+        copperThick: s.txCopperThick !== false,
+        fluxClosed: s.txFluxClosed !== false,
+        softIron: s.txSoftIron !== false,
+      }),
       grid: computeGridTransmission({ P_gen: 1e6, V_trans: s.s5VoltageKv * 1000, R_cable: 2 }),
     };
   }
@@ -1726,14 +1894,48 @@ function updateTelemetry() {
 
   if (state.station === 5) {
     const { eddy, tx, grid } = snap;
+    const kindLabel = tx.kind === 'step_up'
+      ? (zh ? '升壓變壓器' : 'Step-Up')
+      : tx.kind === 'step_down'
+        ? (zh ? '降壓變壓器' : 'Step-Down')
+        : (zh ? '1:1 隔離' : '1:1 Isolating');
+    let banner = '';
+    let bannerCls = 'status-ok';
+    const noPowerTransfer = tx.dcSteadyZero || s.txLoadConnected === false;
+    const effStr = noPowerTransfer ? 'N/A' : `${formatSigFigs(tx.efficiency * 100, 3)}%`;
+    if (tx.dcSteadyZero) {
+      banner = zh
+        ? '⚠ D.C. 直流輸入：恆定磁通 ΔΦ/Δt = 0，副線圈 Vₛ = 0.00 V（可按「開關通斷瞬態」；理想模型略去原線圈直流銅阻發熱）。'
+        : '⚠ Steady D.C.: constant flux (ΔΦ/Δt = 0), Vₛ = 0.00 V. Press Switch Pulse (ideal model ignores primary D.C. copper heat).';
+      bannerCls = 'status-err';
+    } else if (tx.sourceType === 'dc') {
+      banner = zh
+        ? `⚡ 開關瞬態脈衝：磁通突變產生短暫 Vₛ ≈ ${formatSigFigs(tx.Vs, 3)} V，隨即歸零。`
+        : `⚡ Switch transient: changing flux induces brief Vₛ ≈ ${formatSigFigs(tx.Vs, 3)} V before decaying to 0.`;
+      bannerCls = 'status-warn';
+    } else if (s.txLoadConnected === false) {
+      banner = zh
+        ? `${kindLabel}（開路空載）：Vₛ = ${formatSigFigs(tx.Vs, 3)} V 存在，但 Iₛ = 0、Iₚ ≈ 0。`
+        : `${kindLabel} (Open Secondary): Vₛ = ${formatSigFigs(tx.Vs, 3)} V present; Iₛ = 0, Iₚ ≈ 0.`;
+      bannerCls = 'status-off';
+    } else {
+      banner = zh
+        ? `${kindLabel} (Nₛ/Nₚ = ${formatSigFigs(tx.turnsRatio, 3)}×)：P_in ${formatSigFigs(tx.P_in, 3)} W → P_out ${formatSigFigs(tx.P_out, 3)} W（效率 ${effStr}）。`
+        : `${kindLabel} (Nₛ/Nₚ = ${formatSigFigs(tx.turnsRatio, 3)}×): P_in ${formatSigFigs(tx.P_in, 3)} W → P_out ${formatSigFigs(tx.P_out, 3)} W (η = ${effStr}).`;
+      bannerCls = tx.efficiency >= 0.9 ? 'status-ok' : 'status-warn';
+    }
     setMetrics(
       [
-        { k: zh ? '變壓輸出 Vₛ' : 'Output Vₛ', v: `${formatSigFigs(tx.Vs, 3)} V`, cls: 'is-gold' },
-        { k: zh ? '渦流損耗' : 'Eddy Loss', v: `${formatSigFigs(eddy.P_active, 3)} W`, cls: s.s5Laminated ? 'is-green' : 'is-red' },
-        { k: zh ? '輸電電流 I' : 'Line I', v: `${formatSigFigs(grid.I_line, 3)} A`, cls: 'is-cyan' },
+        { k: zh ? '輸入 Vₚ / Iₚ' : 'Input Vₚ / Iₚ', v: `${formatSigFigs(tx.Vp, 3)} V · ${formatSigFigs(tx.Ip, 3)} A`, cls: 'is-gold' },
+        { k: zh ? '輸出 Vₛ / Iₛ' : 'Output Vₛ / Iₛ', v: `${formatSigFigs(tx.Vs, 3)} V · ${formatSigFigs(tx.Is, 3)} A`, cls: tx.dcSteadyZero ? 'is-red' : 'is-cyan' },
+        { k: zh ? '效率 η / 損耗' : 'Eff. η / Loss', v: `${effStr} · ${formatSigFigs(tx.P_loss, 3)} W`, cls: noPowerTransfer ? '' : (tx.efficiency >= 0.9 ? 'is-green' : 'is-red') },
+        { k: zh ? '渦流示意損耗' : 'Eddy Loss', v: `${formatSigFigs(eddy.P_active, 3)} W`, cls: tx.dcSteadyZero || s.s5Laminated ? 'is-green' : 'is-red' },
+        { k: zh ? '輸電電流 I' : 'Grid Line I', v: `${formatSigFigs(grid.I_line, 3)} A`, cls: 'is-cyan' },
         { k: zh ? '電纜損耗 %' : 'Cable Loss', v: `${formatSigFigs(grid.lossPct, 3)}%`, cls: grid.lossPct < 1 ? 'is-green' : 'is-red' },
       ],
-      `S5 · Vₛ=${formatSigFigs(tx.Vs, 3)} V · Loss=${formatSigFigs(grid.lossPct, 3)}%`
+      `S5 · ${tx.sourceType === 'dc' ? 'D.C.' : 'A.C.'} · Vₛ=${formatSigFigs(tx.Vs, 3)} V · η=${effStr}`,
+      banner,
+      bannerCls
     );
     return;
   }
@@ -1851,12 +2053,14 @@ function setStation(id) {
     state.pres.camPreset = 'iso';
   }
   syncCamHudUI();
+  syncS5PlotTabsUI();
   const cam = getCameraForStation(next, state.pres.camPreset, state.pres.explode);
   engine.flyTo(cam.pos, cam.target, 680, cam.up || [0, 1, 0]);
   syncS0OverlayVisibility();
   renderStationTabs();
   renderPresetButtons();
   renderStationControls();
+  populatePartPicker();
   renderInspector();
   renderStudyDrawer();
   refreshEngineLabels();
@@ -2109,6 +2313,7 @@ function syncTourChoreography(curSec, { force = false } = {}) {
     const prevExplode = state.pres.explode;
     let effectiveCam = null;
     let effectiveCamOverride = null;
+    let effectiveCamCueIdx = -1;
 
     if (def && def.cues && def.cues.length > 0) {
       // Idempotently replay Beat 0..cueIdx so scrub forward/back always yields exact state
@@ -2123,6 +2328,7 @@ function syncTourChoreography(curSec, { force = false } = {}) {
         if (c.cam) {
           effectiveCam = c.cam;
           effectiveCamOverride = c.camOverride || null;
+          effectiveCamCueIdx = i;
         }
       }
       if (typeof ev.cue.lerp === 'function') {
@@ -2136,7 +2342,7 @@ function syncTourChoreography(curSec, { force = false } = {}) {
       effectiveCam = state.pres.camPreset;
     }
 
-    const camKey = effectiveCamOverride ? `${effectiveCam}:${ev.cueIdx}` : effectiveCam;
+    const camKey = effectiveCamOverride ? `${effectiveCam}:${effectiveCamCueIdx}` : effectiveCam;
     if (effectiveCam && !tourUserOrbited && (force || camKey !== tourLastCamKey)) {
       state.pres.camPreset = effectiveCam;
       tourLastCamKey = camKey;
@@ -2179,8 +2385,10 @@ function syncTourChoreography(curSec, { force = false } = {}) {
 
     syncS0OverlayVisibility();
     syncPaperBackState();
+    syncS5PlotTabsUI();
     renderStationTabs();
     renderStationControls();
+    populatePartPicker();
     renderInspector();
     renderStudyDrawer();
     refreshEngineLabels();
@@ -2228,6 +2436,7 @@ function syncLiveControlSliders() {
     syncById('ctrlS2AngleSlider', s.s2AngleDeg);
     syncById('ctrlS2FieldBSlider', Number(s.s2FieldB ?? s.fieldB));
   } else if (state.station === 5) {
+    syncById('ctrlS5VpSlider', s.txVp);
     syncById('ctrlS5VoltageSlider', s.s5VoltageKv);
   }
   syncById('ctrlExplodeSlider', p.explode);
@@ -3058,9 +3267,27 @@ document.addEventListener('keydown', (e) => {
 // =========================================================================
 let telemetryTick = 0;
 
+if (dom.s5PlotTabs) {
+  dom.s5PlotTabs.querySelectorAll('.s5-plot-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.getAttribute('data-s5tab');
+      if (tab === 'wave' || tab === 'loss' || tab === 'grid') {
+        state.pres.s5PlotTab = tab;
+        syncS5PlotTabsUI();
+      }
+    });
+  });
+}
+
 function tick(nowMs) {
   const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
+
+  // Smoothly decay S5 D.C. switch make/break transient pulse back to 0 V steady state
+  if (state.sci.txDcTransient > 0) {
+    state.sci.txDcTransient = Math.max(0, state.sci.txDcTransient - dt * 1.25);
+    if (state.station === 5) updateTelemetry();
+  }
 
   // Always advance 2D/3D conventional-current animation phase even while paused
   if (state.pres.animateCurrent !== false) {
@@ -3227,6 +3454,50 @@ window.__sim = {
     if ([0.25, 0.5, 1, 1.5, 2].includes(n)) {
       state.pres.speed = n;
       updateTransportUI();
+    }
+  },
+  setS5SourceType: (t) => {
+    if (t === 'ac' || t === 'dc') {
+      state.sci.txSourceType = t;
+      state.sci.txDcTransient = 0;
+      renderStationControls();
+      renderStudyDrawer();
+      updateTelemetry();
+    }
+  },
+  triggerS5DcPulse: () => {
+    state.sci.txSourceType = 'dc';
+    state.sci.txDcTransient = 1.0;
+    renderStationControls();
+    renderStudyDrawer();
+    updateTelemetry();
+  },
+  setS5LoadConnected: (v) => {
+    state.sci.txLoadConnected = Boolean(v);
+    renderStationControls();
+    renderStudyDrawer();
+    updateTelemetry();
+  },
+  setS5PlotTab: (tab) => {
+    if (tab === 'wave' || tab === 'loss' || tab === 'grid') {
+      state.pres.s5PlotTab = tab;
+      syncS5PlotTabsUI();
+    }
+  },
+  setS5LossFlags: ({ laminated, copperThick, fluxClosed, softIron } = {}) => {
+    if (typeof laminated === 'boolean') state.sci.s5Laminated = laminated;
+    if (typeof copperThick === 'boolean') state.sci.txCopperThick = copperThick;
+    if (typeof fluxClosed === 'boolean') state.sci.txFluxClosed = fluxClosed;
+    if (typeof softIron === 'boolean') state.sci.txSoftIron = softIron;
+    renderStationControls();
+    renderStudyDrawer();
+    updateTelemetry();
+  },
+  setS5Vp: (v) => {
+    if (Number.isFinite(Number(v))) {
+      state.sci.txVp = Math.max(12, Math.min(240, Number(v)));
+      renderStationControls();
+      updateTelemetry();
     }
   },
   applyPreset,

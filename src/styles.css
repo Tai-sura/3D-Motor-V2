@@ -780,7 +780,6 @@ body.theatre-mode .stage2d {
   font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
 }
 .tour-dot:hover {
   border-color: var(--cyan);
@@ -950,6 +949,82 @@ body.tour-highlight-2d #btnTour2D {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.s5-plot-tabs {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  z-index: 4;
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(9, 14, 26, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(6px);
+}
+.s5-plot-tabs.hidden {
+  display: none;
+}
+.s5-plot-tab {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.s5-plot-tab:hover {
+  color: var(--text);
+}
+.s5-plot-tab.active {
+  background: rgba(34, 211, 238, 0.18);
+  color: #67e8f9;
+  box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.45);
+}
+.s5-scenario-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.s5-scenario-btn {
+  padding: 6px 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+.s5-scenario-btn:hover {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+}
+.s5-pulse-btn {
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 146, 60, 0.65);
+  background: rgba(234, 88, 12, 0.20);
+  color: #fed7aa;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.s5-pulse-btn:hover {
+  background: rgba(234, 88, 12, 0.34);
 }
 
 /* SIDE PANEL */
