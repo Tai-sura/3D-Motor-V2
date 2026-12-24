@@ -440,4 +440,17 @@ test('EM-050', 'computeStraightWireB quick-action ratio identities (I×2 -> B×2
   approx(r2.B / base.B, 0.5, 1e-12);
 });
 
-console.log(`\nALL ${passed}/50 EM PHYSICS SSOT TESTS PASSED`);
+test('EM-051', 'computeChargeForce oblique decomposition & formatAutoPrefix pN/fN', () => {
+  const c90 = computeChargeForce({ B: 0.25, angleDeg: 90 });
+  const c30 = computeChargeForce({ B: 0.25, angleDeg: 30 });
+  const c150 = computeChargeForce({ B: 0.25, angleDeg: 150 });
+  approx(c30.F, 0.5 * c90.F, 1e-12);
+  approx(c150.F, 0.5 * c90.F, 1e-12);
+  approx(c30.vPerp, c30.v * 0.5, 1e-6);
+  approx(c30.vParallel, c30.v * Math.cos(Math.PI / 6), 1e-6);
+  approx(c150.vParallel, -c30.vParallel, 1e-6);
+  assert.equal(formatAutoPrefix(1.6e-14, 'N', 3), '16.0 fN');
+  assert.equal(formatAutoPrefix(2.5e-11, 'N', 3), '25.0 pN');
+});
+
+console.log(`\nALL ${passed}/51 EM PHYSICS SSOT TESTS PASSED`);

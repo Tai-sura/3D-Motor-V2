@@ -493,16 +493,38 @@ def verify_all_controls(browser, errors, report):
 
     page.click("#stationControls button[data-value='wire']")
     page.wait_for_timeout(150)
-    set_slider("#stationControls input[aria-label*='夾角'], #stationControls input[aria-label*='Angle']", 0)
+    page.click("#stationControls .kf-btn[data-s2-angle='0']")
     page.wait_for_timeout(100)
     assert page.evaluate("() => window.__sim.getPhysicsSnapshot().F") == 0
+    page.evaluate("() => window.__sim.setS2Angle(45)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ThetaProtractorVisible === true", timeout=10000)
+    m_s2w = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m_s2w["s2ThetaProtractorVisible"] is True, f"S2 wire protractor not visible at 45 deg: {m_s2w}"
+    assert m_s2w["eyeVisible"] is False, "Eye rig must never be visible on S2"
     page.click("#stationControls button[data-value='charge']")
     page.wait_for_timeout(120)
+    assert page.evaluate("() => window.__sim.getPhysicsSnapshot().isStraight") is False
+    page.click("#stationControls .kf-btn[data-s2-angle='0']")
+    page.wait_for_timeout(100)
     assert page.evaluate("() => window.__sim.getPhysicsSnapshot().isStraight") is True
+    page.click("#stationControls .kf-btn[data-s2-angle='30']")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ChargeHelixVisible === true", timeout=10000)
+    m_s2c = page.evaluate("() => window.__sim.getSceneMetrics()")
+    fa_s2c = page.evaluate("() => window.__sim.auditForceArrows()")
+    assert m_s2c["s2ChargeHelixVisible"] is True, f"S2 charge 3D helix not visible at 30 deg: {m_s2c}"
+    assert m_s2c["s2ThetaProtractorVisible"] is True, f"S2 charge theta protractor not visible at 30 deg: {m_s2c}"
+    assert len(fa_s2c["overlaps"]) == 0, f"S2 charge force overlaps at 30 deg: {fa_s2c}"
+    assert m_s2c["eyeVisible"] is False, "Eye rig must never be visible on S2 charge"
 
-    # ---- S3 Bidirectional handMode <-> btnTogHand + live #ctrlAngleSlider + btnReset ----
-    page.evaluate("() => { window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.jumpToAngle(15); }")
-    page.wait_for_timeout(200)
+    # ---- S3 Bidirectional handMode <-> btnTogHand + live #ctrlAngleSlider + realistic eye + coil θ arc + btnReset ----
+    page.evaluate("() => { window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.setShowEye(true); window.__sim.jumpToAngle(35); }")
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.activeStation === 3 && m.eyeVisible === true && m.machineThetaVisible === true; }", timeout=10000)
+    m_s3 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m_s3["realisticHumanEyeActive"] is True, f"Realistic human eye not active: {m_s3}"
+    assert m_s3["eyeVisible"] is True, f"Realistic human eye not visible on S3 when showEye=true: {m_s3}"
+    assert m_s3["machineThetaVisible"] is True, f"Machine coil theta arc not visible on S3 simple build: {m_s3}"
+    page.evaluate("() => { window.__sim.setShowEye(false); window.__sim.jumpToAngle(15); }")
+    page.wait_for_timeout(120)
     # Cam HUD comm/back MUST be visible on S3
     assert "hidden" not in (page.get_attribute(".cam-hud button[data-cam='comm']", "class") or "")
     page.click("#stationControls button[data-value='none']")

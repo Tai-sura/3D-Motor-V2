@@ -90,7 +90,7 @@ export function formatSI(val, unit = '', sf = PRECISION_POLICY.physicsDisplaySf)
 
 export function formatAutoPrefix(val, baseUnit, sf = 3) {
   if (!Number.isFinite(val)) return `∞ ${baseUnit}`.trim();
-  const v = cleanZero(val);
+  const v = cleanZero(val, 1e-24);
   const abs = Math.abs(v);
   if (abs === 0) return `${formatSigFigs(0, sf)} ${baseUnit}`;
   if (abs >= 1e6) return `${formatSigFigs(v / 1e6, sf)} M${baseUnit}`;
@@ -98,7 +98,11 @@ export function formatAutoPrefix(val, baseUnit, sf = 3) {
   if (abs >= 1) return `${formatSigFigs(v, sf)} ${baseUnit}`;
   if (abs >= 1e-3) return `${formatSigFigs(v * 1e3, sf)} m${baseUnit}`;
   if (abs >= 1e-6) return `${formatSigFigs(v * 1e6, sf)} μ${baseUnit}`;
-  return `${formatSigFigs(v * 1e9, sf)} n${baseUnit}`;
+  if (abs >= 1e-9) return `${formatSigFigs(v * 1e9, sf)} n${baseUnit}`;
+  if (abs >= 1e-12) return `${formatSigFigs(v * 1e12, sf)} p${baseUnit}`;
+  if (abs >= 1e-15) return `${formatSigFigs(v * 1e15, sf)} f${baseUnit}`;
+  if (abs >= 1e-18) return `${formatSigFigs(v * 1e18, sf)} a${baseUnit}`;
+  return `${formatSigFigs(v, sf)} ${baseUnit}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -265,10 +269,12 @@ export function computeChargeForce({
     B,
     Q: absQ,
     v: absV,
+    vPerp: cleanZero(vPerp, 1e-12),
+    vParallel: cleanZero(absV * Math.cos(thetaRad), 1e-12),
     m,
     chargeSign,
     angleDeg,
-    F: cleanZero(F),
+    F: cleanZero(F, 1e-24),
     radius,
     period,
     isStraight: !Number.isFinite(radius),

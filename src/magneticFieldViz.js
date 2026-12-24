@@ -1262,7 +1262,7 @@ export function createChargeUniformField() {
       const pts = [];
       const strengths = [];
       for (let i = 0; i <= 18; i++) {
-        const y = 0.64 - (1.28 * i) / 18;
+        const y = 0.86 - (1.72 * i) / 18;
         pts.push(new THREE.Vector3(x, y, z));
         strengths.push(ix === 0 && iz === 0 ? 0.82 : 0.56);
       }

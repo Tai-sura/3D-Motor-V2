@@ -452,6 +452,8 @@ export function renderCrossSection2D(canvas, state) {
         const yNullNorm = Math.max(-0.74, Math.min(0.74, kVis / bVis));
         const nx = cx;
         const ny = cy - (yNullNorm / 0.85) * ySpan;
+        const sparseY = iSign > 0 ? cy - ySpan * 0.78 : cy + ySpan * 0.78;
+        const denseY = iSign > 0 ? cy + ySpan * 0.78 : cy - ySpan * 0.78;
         ctx.strokeStyle = '#fb7185';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
@@ -462,12 +464,16 @@ export function renderCrossSection2D(canvas, state) {
         ctx.stroke();
         ctx.fillStyle = '#fda4af';
         ctx.font = '700 9px system-ui';
-        ctx.textAlign = 'left';
-        ctx.fillText('B=0', nx + 8, ny + 1);
+        const crowdedRight = iSign < 0 && Math.abs(ny - sparseY) < 26;
+        if (crowdedRight) {
+          ctx.textAlign = 'right';
+          ctx.fillText('B=0', nx - 8, ny + 1);
+        } else {
+          ctx.textAlign = 'left';
+          ctx.fillText('B=0', nx + 8, ny + 1);
+        }
 
         // Dense / Sparse visual badges with dark pill backing
-        const sparseY = iSign > 0 ? cy - ySpan * 0.78 : cy + ySpan * 0.78;
-        const denseY = iSign > 0 ? cy + ySpan * 0.78 : cy - ySpan * 0.78;
         const drawPill = (label, py, color) => {
           ctx.font = '700 9px system-ui';
           const tw = ctx.measureText(label).width + 8;
@@ -493,6 +499,45 @@ export function renderCrossSection2D(canvas, state) {
         const clampedEnd = Math.max(cy - unit * 0.80, Math.min(cy + unit * 0.80, rawEnd));
         drawArrow2D(ctx, cx, cy + dir * 13, cx, clampedEnd, C.violet, 2.8);
       }
+
+      // Compact top-left top-view θ corner inset so wire rotation angle is always visible in 2D
+      {
+        const ix = 10;
+        const iy = 24;
+        const iw = 62;
+        const ih = 38;
+        ctx.save();
+        ctx.fillStyle = 'rgba(9,13,22,0.86)';
+        ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+        ctx.lineWidth = 1;
+        ctx.fillRect(ix, iy, iw, ih);
+        ctx.strokeRect(ix, iy, iw, ih);
+        const ocx = ix + 18;
+        const ocy = iy + ih - 12;
+        const tRad = (s.s2AngleDeg * Math.PI) / 180;
+        drawArrow2D(ctx, ocx - 6, ocy, ocx + 34, ocy, C.cyan, 1.5);
+        if (Math.sin(tRad) > 0.04) {
+          ctx.fillStyle = 'rgba(251,191,36,0.28)';
+          ctx.beginPath();
+          ctx.moveTo(ocx, ocy);
+          ctx.arc(ocx, ocy, 15, 0, -tRad, true);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(ocx, ocy);
+        ctx.lineTo(ocx + Math.cos(tRad) * 24, ocy - Math.sin(tRad) * 24);
+        ctx.stroke();
+        ctx.fillStyle = '#fde68a';
+        ctx.font = '700 8.5px system-ui';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillText(`θ ${Math.round(s.s2AngleDeg)}°`, ix + iw - 4, iy + 3);
+        ctx.restore();
+      }
+
       ctx.fillStyle = C.muted;
       ctx.font = '10px system-ui';
       ctx.textAlign = 'center';
@@ -506,54 +551,176 @@ export function renderCrossSection2D(canvas, state) {
         h - 8
       );
     } else {
-      // Moving electron (chargeSign = -1) in B = ⊗ (-Z, into page)
-      // At top: v = +X, B = -Z => v × B = +Y; since q < 0, F = q(v × B) = -Y (downward toward center, CW circle!)
+      // Moving electron (chargeSign = -1): 2-zone vector decomposition + top-down orbit
       const cf = computeChargeForce({ B: s.fieldB, angleDeg: s.s2AngleDeg, chargeSign: -1 });
-      drawBadge(ctx, cx - unit * 0.92, cy - unit * 0.56, 7.5, -1, C.cyan);
-      drawBadge(ctx, cx + unit * 0.92, cy - unit * 0.56, 7.5, -1, C.cyan);
+      const tRad = (s.s2AngleDeg * Math.PI) / 180;
+      const sinT = Math.sin(tRad);
+      const cosT = Math.cos(tRad);
+      const degInt = Math.round(s.s2AngleDeg);
+
+      const splitX = Math.round(w * 0.51);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(71,85,105,0.45)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(splitX, 24);
+      ctx.lineTo(splitX, h - 18);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // ---- LEFT ZONE: v & B angle θ decomposition ----
+      const lcx = Math.round(splitX * 0.44);
+      const lcy = Math.round(h * 0.46);
+      const vecLen = Math.min(splitX * 0.36, h * 0.30, 52);
+      ctx.fillStyle = C.muted;
+      ctx.font = '600 9px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(zh ? 'v 與 B 夾角分解' : 'v & B Angle Split', splitX * 0.5, 29);
+
+      // Reference B arrow pointing straight down (+Y canvas)
+      drawArrow2D(ctx, lcx, lcy - vecLen * 0.15, lcx, lcy + vecLen * 0.96, C.cyan, 2.0);
       ctx.fillStyle = C.cyan;
-      ctx.font = '600 9.5px system-ui';
+      ctx.font = '700 9.5px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('B', lcx, lcy + vecLen * 1.12);
+
+      // Velocity vector tilted by θ away from B (down = +π/2 in canvas coords)
+      const vx = lcx + sinT * vecLen;
+      const vy = lcy + cosT * vecLen;
+
+      // Translucent amber angle sector from B (+Y) to v
+      if (sinT > 0.03) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(251,191,36,0.24)';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(lcx, lcy);
+        ctx.arc(lcx, lcy, Math.min(26, vecLen * 0.52), Math.PI / 2, Math.PI / 2 - tRad, true);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(lcx, lcy, Math.min(26, vecLen * 0.52), Math.PI / 2, Math.PI / 2 - tRad, true);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Dashed projections for v⊥ (teal) and v∥ (amber) when oblique
+      if (sinT > 0.04 && Math.abs(cosT) > 0.04) {
+        ctx.save();
+        ctx.setLineDash([2.5, 2.5]);
+        ctx.strokeStyle = 'rgba(45,212,191,0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(lcx, vy);
+        ctx.lineTo(vx, vy);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(251,191,36,0.72)';
+        ctx.beginPath();
+        ctx.moveTo(vx, lcy);
+        ctx.lineTo(vx, vy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+        drawArrow2D(ctx, lcx, lcy, vx, lcy, '#2dd4bf', 1.6);
+        drawArrow2D(ctx, lcx, lcy, lcx, vy, '#fbbf24', 1.6);
+        ctx.fillStyle = '#5eead4';
+        ctx.font = '700 8.5px system-ui';
+        ctx.textAlign = 'left';
+        ctx.fillText('v⊥', vx + 3, lcy + 2);
+        ctx.fillStyle = '#fde68a';
+        ctx.textAlign = 'right';
+        ctx.fillText('v∥', lcx - 7, (lcy + vy) * 0.5 + 3);
+      }
+
+      drawArrow2D(ctx, lcx, lcy, vx, vy, C.green, 2.4);
+      ctx.fillStyle = C.green;
+      ctx.font = '700 9.5px system-ui';
       ctx.textAlign = 'left';
-      ctx.fillText('B (⊗)', cx - unit * 0.92 + 12, cy - unit * 0.56 + 1);
-      if (cf.isStraight) {
-        drawArrow2D(ctx, cx - unit * 0.8, cy, cx + unit * 0.8, cy, C.green, 2);
+      ctx.fillText('v', vx + 4, vy - 2);
+
+      // Electron dot at vertex
+      ctx.fillStyle = C.gold;
+      ctx.beginPath();
+      ctx.arc(lcx, lcy, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Clear θ pill readout
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '700 10px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(`θ = ${degInt}°`, splitX * 0.5, h - 8);
+
+      // ---- RIGHT ZONE: B (⊗) top-down orbit ----
+      const rcx = Math.round(splitX + (w - splitX) * 0.5);
+      const rcy = Math.round(h * 0.50);
+      const rBase = Math.min((w - splitX) * 0.36, h * 0.30, 46);
+      ctx.fillStyle = C.muted;
+      ctx.font = '600 9px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(zh ? 'B(⊗) 俯視軌道' : 'Top Orbit (B ⊗)', rcx, 29);
+
+      drawBadge(ctx, rcx + rBase * 0.88, rcy - rBase * 0.82, 6.5, -1, C.cyan);
+
+      if (cf.isStraight || sinT < 0.03) {
+        ctx.strokeStyle = C.green;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(rcx, rcy, 5.5, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.fillStyle = C.gold;
         ctx.beginPath();
-        ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+        ctx.arc(rcx, rcy, 4.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = C.muted;
-        ctx.font = '10px system-ui';
+        ctx.font = '9.5px system-ui';
         ctx.textAlign = 'center';
-        ctx.fillText(zh ? 'e⁻ 平行 B：直線勻速 (F=0)' : 'e⁻ parallel B: straight (F=0)', cx, h - 8);
+        ctx.fillText(zh ? '直線 (F = 0)' : 'Line (F = 0)', rcx, h - 8);
       } else {
-        const rPlot = Math.min(0.84, Math.max(0.32, (0.2 / Math.max(0.05, s.fieldB)) * 0.62)) * unit;
-        ctx.strokeStyle = 'rgba(34,211,238,0.5)';
+        const bFactor = Math.min(1.0, Math.max(0.55, 0.22 / Math.max(0.05, s.fieldB)));
+        const rPlot = Math.max(15, (0.30 + 0.56 * sinT) * rBase * bFactor);
+        const isOblique = Math.abs(cosT) > 0.03;
+        if (isOblique) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(56,189,248,0.28)';
+          ctx.setLineDash([2, 3]);
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(rcx, rcy, rPlot * 0.72, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+        ctx.strokeStyle = 'rgba(34,211,238,0.68)';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(cx, cy, rPlot, 0, Math.PI * 2);
+        ctx.arc(rcx, rcy, rPlot, 0, Math.PI * 2);
         ctx.stroke();
-        const px = cx;
-        const py = cy - rPlot;
-        const fArrowPx = Math.min(26, Math.max(12, rPlot - 4));
-        drawArrow2D(ctx, px, py, px + 32, py, C.green, 2.2);
-        drawArrow2D(ctx, px, py, px, py + fArrowPx, C.violet, 2.2);
+        const px = rcx;
+        const py = rcy - rPlot;
+        const fArrowPx = Math.min(20, Math.max(9, rPlot - 4));
+        drawArrow2D(ctx, px, py, px + Math.max(14, 24 * sinT), py, C.green, 2.0);
+        drawArrow2D(ctx, px, py, px, py + fArrowPx, C.violet, 2.0);
         ctx.fillStyle = C.gold;
         ctx.beginPath();
-        ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+        ctx.arc(px, py, 5.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#0f172a';
-        ctx.font = '700 8px system-ui';
+        ctx.font = '700 7px system-ui';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('−', px, py + 0.5);
-        ctx.fillStyle = C.green;
-        ctx.font = '600 10px system-ui';
-        ctx.fillText('v', px + 39, py);
-        ctx.fillStyle = C.violet;
-        ctx.fillText('F', px + 9, py + 24);
         ctx.fillStyle = C.muted;
-        ctx.font = '10px system-ui';
-        ctx.fillText(zh ? 'e⁻ 順時針圓周運動' : 'e⁻ CW circular orbit', cx, h - 8);
+        ctx.font = '9.5px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          isOblique
+            ? (zh ? '3D 螺旋 (v∥≠0)' : '3D Helix (v∥≠0)')
+            : (zh ? 'e⁻ 順時針圓周' : 'e⁻ CW circle'),
+          rcx,
+          h - 8
+        );
       }
     }
     return;
@@ -1456,14 +1623,31 @@ export function renderGraph2D(canvas, state) {
       : computeWireForce({ B: s.fieldB, I: s.s2Current, L: 0.2, angleDeg: s.s2AngleDeg }).F;
     const px = padL + (Math.min(180, Math.max(0, s.s2AngleDeg)) / 180) * gw;
     const py = rawMax <= 0 ? padT + gh : padT + gh - (curF / fMax) * gh * 0.9;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(245,158,11,0.45)';
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px, padT + gh);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
     ctx.fillStyle = C.gold;
     ctx.beginPath();
     ctx.arc(px, py, 4.5, 0, Math.PI * 2);
     ctx.fill();
+    const angLbl = `θ=${Math.round(s.s2AngleDeg)}°`;
+    const angX = Math.min(padL + gw - 22, Math.max(padL + 22, px));
+    const angY = Math.max(padT + 11, py - 11);
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '700 9px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(angLbl, angX, angY);
     ctx.fillStyle = C.muted;
     ctx.font = '9.5px system-ui';
     ctx.textAlign = 'right';
-    ctx.fillText(isCharge ? formatSigFigs(rawMax, 3) : formatAutoPrefix(rawMax, 'N'), padL - 5, padT + 7);
+    ctx.fillText(rawMax <= 0 ? '0.00 N' : formatAutoPrefix(rawMax, 'N'), padL - 5, padT + 7);
     ctx.textAlign = 'center';
     ctx.fillText('0°', padL, h - 6);
     ctx.fillText('90°', padL + gw / 2, h - 6);

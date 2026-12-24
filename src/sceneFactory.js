@@ -25,6 +25,7 @@ import {
   createPolarDiscMap,
   createBadgeTexture,
   createStudioEnvironment,
+  createHumanEyeMaps,
 } from './texturesPbr.js';
 import {
   createStraightWireField,
@@ -123,8 +124,319 @@ function createVectorArrow(colorHex, shaftR = 0.042, headR = 0.11, headLen = 0.2
     shaft.scale.set(hScale, bodyLen, hScale);
     head.scale.setScalar(hScale);
     head.position.set(0, bodyLen - effHeadLen * 0.08, 0);
+    g.userData._curLen = safe;
   };
   g.setLength(0.8);
+  return g;
+}
+
+/**
+ * Reusable zero-allocation 3D translucent angle protractor with dynamic pill badge.
+ * Sweeps in local XY plane from startAngle in direction sweepSign (+1 CCW / -1 CW).
+ */
+function createAngleProtractor3D({
+  innerR = 0,
+  outerR = 0.44,
+  colorHex = 0xfbbf24,
+  badgeRadius = 0.58,
+  refLen = 0.54,
+  refColor = 0x22d3ee,
+  renderOrder = 10,
+} = {}) {
+  const group = new THREE.Group();
+  const segs = 36;
+  const triCount = innerR > 0 ? segs * 2 : segs;
+  const positions = new Float32Array(triCount * 3 * 3);
+  const sectorGeo = new THREE.BufferGeometry();
+  sectorGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const sectorMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.28,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const sectorMesh = new THREE.Mesh(sectorGeo, sectorMat);
+  sectorMesh.renderOrder = renderOrder;
+
+  const arcPts = new Float32Array((segs + 1) * 3);
+  const arcGeo = new THREE.BufferGeometry();
+  arcGeo.setAttribute('position', new THREE.BufferAttribute(arcPts, 3));
+  const arcMat = new THREE.LineBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const arcLine = new THREE.Line(arcGeo, arcMat);
+  arcLine.renderOrder = renderOrder + 1;
+
+  const refPts = new Float32Array([0, 0, 0, refLen, 0, 0]);
+  const refGeo = new THREE.BufferGeometry();
+  refGeo.setAttribute('position', new THREE.BufferAttribute(refPts, 3));
+  const refLine = new THREE.Line(
+    refGeo,
+    new THREE.LineBasicMaterial({
+      color: refColor,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      toneMapped: false,
+    })
+  );
+  refLine.renderOrder = renderOrder;
+
+  const badgeCv = document.createElement('canvas');
+  badgeCv.width = 240;
+  badgeCv.height = 76;
+  const bCtx = badgeCv.getContext('2d');
+  const badgeTex = new THREE.CanvasTexture(badgeCv);
+  badgeTex.colorSpace = THREE.SRGBColorSpace;
+  const badgeMat = new THREE.SpriteMaterial({
+    map: badgeTex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const badge = new THREE.Sprite(badgeMat);
+  badge.scale.set(0.46, 0.146, 1);
+  badge.renderOrder = renderOrder + 4;
+
+  let lastLabel = '';
+  const drawBadge = (text) => {
+    if (text === lastLabel) return;
+    lastLabel = text;
+    bCtx.clearRect(0, 0, 240, 76);
+    bCtx.fillStyle = 'rgba(11, 18, 32, 0.90)';
+    bCtx.strokeStyle = 'rgba(251, 191, 36, 0.92)';
+    bCtx.lineWidth = 4;
+    bCtx.beginPath();
+    if (typeof bCtx.roundRect === 'function') {
+      bCtx.roundRect(6, 6, 228, 64, 18);
+    } else {
+      bCtx.rect(6, 6, 228, 64);
+    }
+    bCtx.fill();
+    bCtx.stroke();
+    bCtx.fillStyle = '#fef08a';
+    bCtx.font = 'bold 30px system-ui, -apple-system, sans-serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillText(text, 120, 40);
+    badgeTex.needsUpdate = true;
+  };
+
+  group.add(sectorMesh, arcLine, refLine, badge);
+
+  const update = (
+    angleRad,
+    labelText,
+    { showSector = true, showRef = true, badgeZOff = 0.03, startAngle = 0, sweepSign = 1 } = {}
+  ) => {
+    const absA = Math.max(0, Math.min(Math.PI, Math.abs(angleRad)));
+    const visSector = showSector && absA > 0.025;
+    sectorMesh.visible = visSector;
+    arcLine.visible = visSector;
+    refLine.visible = showRef;
+
+    if (showRef) {
+      const rp = refGeo.attributes.position.array;
+      rp[0] = Math.cos(startAngle) * innerR;
+      rp[1] = Math.sin(startAngle) * innerR;
+      rp[2] = 0;
+      rp[3] = Math.cos(startAngle) * refLen;
+      rp[4] = Math.sin(startAngle) * refLen;
+      rp[5] = 0;
+      refGeo.attributes.position.needsUpdate = true;
+    }
+
+    if (visSector) {
+      const pos = sectorGeo.attributes.position.array;
+      const ap = arcGeo.attributes.position.array;
+      let ptr = 0;
+      for (let i = 0; i < segs; i++) {
+        const a0 = startAngle + sweepSign * ((absA * i) / segs);
+        const a1 = startAngle + sweepSign * ((absA * (i + 1)) / segs);
+        const c0 = Math.cos(a0);
+        const s0 = Math.sin(a0);
+        const c1 = Math.cos(a1);
+        const s1 = Math.sin(a1);
+        if (innerR > 0) {
+          pos[ptr++] = c0 * innerR; pos[ptr++] = s0 * innerR; pos[ptr++] = 0;
+          pos[ptr++] = c0 * outerR; pos[ptr++] = s0 * outerR; pos[ptr++] = 0;
+          pos[ptr++] = c1 * outerR; pos[ptr++] = s1 * outerR; pos[ptr++] = 0;
+
+          pos[ptr++] = c0 * innerR; pos[ptr++] = s0 * innerR; pos[ptr++] = 0;
+          pos[ptr++] = c1 * outerR; pos[ptr++] = s1 * outerR; pos[ptr++] = 0;
+          pos[ptr++] = c1 * innerR; pos[ptr++] = s1 * innerR; pos[ptr++] = 0;
+        } else {
+          pos[ptr++] = 0; pos[ptr++] = 0; pos[ptr++] = 0;
+          pos[ptr++] = c0 * outerR; pos[ptr++] = s0 * outerR; pos[ptr++] = 0;
+          pos[ptr++] = c1 * outerR; pos[ptr++] = s1 * outerR; pos[ptr++] = 0;
+        }
+        ap[i * 3] = c0 * outerR;
+        ap[i * 3 + 1] = s0 * outerR;
+        ap[i * 3 + 2] = 0.004;
+      }
+      const aEnd = startAngle + sweepSign * absA;
+      ap[segs * 3] = Math.cos(aEnd) * outerR;
+      ap[segs * 3 + 1] = Math.sin(aEnd) * outerR;
+      ap[segs * 3 + 2] = 0.004;
+      sectorGeo.attributes.position.needsUpdate = true;
+      arcGeo.attributes.position.needsUpdate = true;
+    }
+
+    drawBadge(labelText);
+    if (absA < 0.08) {
+      const rx = Math.cos(startAngle) * badgeRadius * 0.68;
+      const ry = Math.sin(startAngle) * badgeRadius * 0.68 + 0.16;
+      badge.position.set(rx, ry, badgeZOff);
+    } else {
+      const midA = startAngle + sweepSign * absA * 0.5;
+      badge.position.set(Math.cos(midA) * badgeRadius, Math.sin(midA) * badgeRadius, badgeZOff);
+    }
+  };
+
+  return { group, update, sectorMesh, arcLine, badge };
+}
+
+/**
+ * Procedural PBR anatomical human eye rig (STRICTLY mounted on S3 Motor / S4 Generator only).
+ * Faces -Z (gazing into the front of the rotating coil/commutator) with iris, pupil,
+ * glossy cornea dome, sculpted skin eyelids, pink lid margin, medial caruncle, upper lashes,
+ * and delicate sight-line rays so it reads unmistakably from both front and 3/4 views.
+ */
+function createRealisticHumanEyeRig(eyeMaps) {
+  const g = new THREE.Group();
+  g.name = 'realisticHumanEyeRig';
+  g.userData.isRealisticHumanEye = true;
+
+  const eyeR = 0.155;
+  const eyeballMat = new THREE.MeshPhysicalMaterial({
+    map: eyeMaps.map,
+    normalMap: eyeMaps.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: eyeMaps.roughnessMap,
+    roughness: 0.85,
+    metalness: 0.0,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.10,
+    envMapIntensity: 1.45,
+  });
+  // Rotate +PI/2 around X so north pole (alpha=0 pupil/iris) points strictly along +Z (matches Object3D.lookAt!)
+  const eyeball = new THREE.Mesh(new THREE.SphereGeometry(eyeR, 40, 28), eyeballMat);
+  eyeball.rotation.x = Math.PI / 2;
+  eyeball.castShadow = false;
+  eyeball.receiveShadow = true;
+  g.add(eyeball);
+
+  // Subtle glossy cornea dome slightly proud of iris for wet studio catchlight
+  const corneaMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.18,
+    roughness: 0.025,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.015,
+    reflectivity: 1.0,
+    depthWrite: false,
+  });
+  const cornea = new THREE.Mesh(new THREE.SphereGeometry(eyeR * 1.045, 32, 20), corneaMat);
+  cornea.scale.set(1.0, 1.0, 1.08);
+  cornea.renderOrder = 6;
+  g.add(cornea);
+
+  // Warm sculpted anatomical eyelids wrapping cleanly around +Z aperture
+  // Under rotation.x = +PI/2: phi in [PI, 2*PI] maps to +Y (UPPER lid); phi in [0, PI] maps to -Y (LOWER lid).
+  const lidSkinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdfb095,
+    roughness: 0.55,
+    metalness: 0.0,
+    sheen: 0.35,
+    sheenColor: new THREE.Color(0xffd8c4),
+    side: THREE.DoubleSide,
+  });
+  const rimPinkMat = new THREE.MeshStandardMaterial({
+    color: 0xc97b72,
+    roughness: 0.34,
+    metalness: 0.0,
+  });
+  const lashMat = new THREE.MeshStandardMaterial({
+    color: 0x1a120e,
+    roughness: 0.65,
+    metalness: 0.04,
+  });
+
+  // Upper eyelid shell (+Y, slim anatomical lid framing front half of white sclera)
+  const upperLidGeo = new THREE.SphereGeometry(eyeR * 1.095, 36, 16, Math.PI * 1.02, Math.PI * 0.96, 0.30, Math.PI * 0.34);
+  const upperLid = new THREE.Mesh(upperLidGeo, lidSkinMat);
+  upperLid.rotation.x = Math.PI / 2;
+  upperLid.position.set(0, 0.022, -0.008);
+  g.add(upperLid);
+
+  // Lower eyelid shell (-Y, slim anatomical lid)
+  const lowerLidGeo = new THREE.SphereGeometry(eyeR * 1.088, 36, 16, Math.PI * 0.02, Math.PI * 0.96, 0.34, Math.PI * 0.30);
+  const lowerLid = new THREE.Mesh(lowerLidGeo, lidSkinMat);
+  lowerLid.rotation.x = Math.PI / 2;
+  lowerLid.position.set(0, -0.020, -0.010);
+  g.add(lowerLid);
+
+  // Almond palpebral pink rim curves & upper eyelash fringe facing +Z
+  const makeLidArc = (isUpper) => {
+    const pts = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = (i / 20) * 2 - 1;
+      const arch = Math.cos(t * Math.PI * 0.5);
+      const x = t * (eyeR * 1.05);
+      const y = isUpper ? (0.010 + arch * 0.095) : (-0.010 - arch * 0.078);
+      const z = Math.sqrt(Math.max(0.002, (eyeR * 1.075) ** 2 - x * x - y * y));
+      pts.push(new THREE.Vector3(x, y, z));
+    }
+    return new THREE.CatmullRomCurve3(pts);
+  };
+  const upperCurve = makeLidArc(true);
+  const lowerCurve = makeLidArc(false);
+  g.add(
+    new THREE.Mesh(new THREE.TubeGeometry(upperCurve, 28, 0.010, 8, false), rimPinkMat),
+    new THREE.Mesh(new THREE.TubeGeometry(lowerCurve, 28, 0.0085, 8, false), rimPinkMat),
+    new THREE.Mesh(new THREE.TubeGeometry(upperCurve, 28, 0.013, 8, false), lashMat)
+  );
+
+  // Individual upper eyelash tufts sweeping gently outward & forward (+Z)
+  const lashGeo = new THREE.ConeGeometry(0.0044, 0.048, 5);
+  lashGeo.translate(0, 0.024, 0);
+  for (let i = 1; i <= 11; i++) {
+    const u = i / 12;
+    const p = upperCurve.getPoint(u);
+    const lash = new THREE.Mesh(lashGeo, lashMat);
+    lash.position.copy(p);
+    lash.rotation.set(0.76, (u - 0.5) * 0.72, -(u - 0.5) * 0.85);
+    g.add(lash);
+  }
+
+  // Subtle flesh medial caruncle bead at inner corner (-X)
+  const caruncle = new THREE.Mesh(new THREE.SphereGeometry(0.020, 12, 10), rimPinkMat);
+  caruncle.position.set(-eyeR * 1.00, -0.002, 0.040);
+  g.add(caruncle);
+
+  // Subtle cyan-white gaze sight-lines extending forward (+Z) toward coil center
+  const rayMat = new THREE.LineBasicMaterial({
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+  });
+  for (const sx of [-0.068, 0.068]) {
+    const rg = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(sx, 0, 0.19),
+      new THREE.Vector3(sx * 1.55, 0, 0.82),
+    ]);
+    g.add(new THREE.Line(rg, rayMat));
+  }
+
   return g;
 }
 
@@ -425,6 +737,7 @@ export class EmSceneEngine {
       odot: createBadgeTexture('odot', '#111827', '#f59e0b', '#f59e0b'),
       otimes: createBadgeTexture('otimes', '#111827', '#f59e0b', '#f59e0b'),
       open: createBadgeTexture('open', '#1e293b', '#94a3b8', '#64748b'),
+      humanEye: createHumanEyeMaps(512, aniso),
     };
 
     // Scene roots for each station
@@ -1093,6 +1406,16 @@ export class EmSceneEngine {
     forceArrow.position.set(0, 0.06, 0);
     single.add(forceArrow);
 
+    const wireThetaRig = createAngleProtractor3D({
+      outerR: 0.48,
+      badgeRadius: 0.66,
+      refLen: 0.68,
+      renderOrder: 9,
+    });
+    wireThetaRig.group.position.set(0, 0.072, 0);
+    wireThetaRig.group.rotation.x = Math.PI / 2;
+    single.add(wireThetaRig.group);
+
     const flemingLeftSlot = new THREE.Group();
     flemingLeftSlot.position.set(0, 0.92, 0.35);
     single.add(flemingLeftSlot);
@@ -1176,7 +1499,7 @@ export class EmSceneEngine {
     }
     parallel.add(w1, w2, parallelField.group, pF1, pF2);
 
-    // Sub-mode 3: Moving Charge Cyclotron (F = BQv sin θ)
+    // Sub-mode 3: Moving Charge Cyclotron / Oblique Helix (F = BQv sin θ)
     const charge = new THREE.Group();
     const orbitR = 0.95;
     const track = makeMesh(
@@ -1186,6 +1509,28 @@ export class EmSceneEngine {
     );
     track.rotation.x = Math.PI / 2;
     charge.add(track);
+
+    const helixPts = new Float32Array(181 * 3);
+    const helixGeo = new THREE.BufferGeometry();
+    helixGeo.setAttribute('position', new THREE.BufferAttribute(helixPts, 3));
+    const helixLine = new THREE.Line(
+      helixGeo,
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.90, toneMapped: false })
+    );
+    helixLine.visible = false;
+    charge.add(helixLine);
+
+    const straightGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, -0.80, 0),
+      new THREE.Vector3(0, 0.80, 0),
+    ]);
+    const straightLine = new THREE.Line(
+      straightGeo,
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78, toneMapped: false })
+    );
+    straightLine.visible = false;
+    charge.add(straightLine);
+
     const chargeField = createChargeUniformField();
     charge.add(chargeField.group);
     const particle = makeMesh(
@@ -1194,7 +1539,19 @@ export class EmSceneEngine {
     );
     const vArr = createVectorArrow(VEC_COLORS.v, 0.032, 0.08, 0.18);
     const fArr = createVectorArrow(VEC_COLORS.F, 0.032, 0.08, 0.18);
-    charge.add(particle, vArr, fArr);
+    const vPerpArr = createVectorArrow(0x2dd4bf, 0.018, 0.052, 0.12);
+    const vParArr = createVectorArrow(0xfbbf24, 0.018, 0.052, 0.12);
+    const bRefArr = createVectorArrow(VEC_COLORS.B, 0.016, 0.044, 0.105);
+    vPerpArr.visible = false;
+    vParArr.visible = false;
+    bRefArr.visible = false;
+    const chargeThetaRig = createAngleProtractor3D({
+      outerR: 0.40,
+      badgeRadius: 0.56,
+      refLen: 0.50,
+      renderOrder: 10,
+    });
+    charge.add(particle, vArr, fArr, vPerpArr, vParArr, bRefArr, chargeThetaRig.group);
 
     g.add(single, parallel, charge);
     this.s2 = {
@@ -1210,6 +1567,7 @@ export class EmSceneEngine {
       wirePivot,
       sBeads,
       forceArrow,
+      wireThetaRig,
       flemingLeftSlot,
       parallel,
       w1,
@@ -1222,10 +1580,17 @@ export class EmSceneEngine {
       charge,
       chargeField,
       track,
+      helixLine,
+      straightLine,
       orbitR,
       particle,
       vArr,
       fArr,
+      vPerpArr,
+      vParArr,
+      bRefArr,
+      chargeThetaRig,
+      _lastHelixKey: '',
     };
   }
 
@@ -2018,34 +2383,32 @@ export class EmSceneEngine {
     root.add(directLeadsGroup);
     this._lastDirectKey = '';
 
-    // 10c. 3D Stylized Orange Eye Indicator (mounted on root outside assembly)
-    const eyeGroup = new THREE.Group();
-    const eyeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.36 });
-    const scleraMat = new THREE.MeshStandardMaterial({ color: 0xfff7ed, roughness: 0.35 });
-    const irisMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22 });
-    const lid1 = makeMesh(new THREE.CylinderGeometry(0.016, 0.016, 0.28, 10), eyeMat, { cast: false });
-    lid1.rotation.z = Math.PI / 2 - 0.36;
-    lid1.position.set(0, 0.06, 0);
-    const lid2 = makeMesh(new THREE.CylinderGeometry(0.016, 0.016, 0.28, 10), eyeMat, { cast: false });
-    lid2.rotation.z = Math.PI / 2 + 0.36;
-    lid2.position.set(0, -0.06, 0);
-    const eyeball = makeMesh(new THREE.SphereGeometry(0.075, 16, 12), scleraMat, { cast: false });
-    eyeball.position.set(0, 0, -0.025);
-    const iris = makeMesh(new THREE.SphereGeometry(0.042, 12, 10), irisMat, { cast: false });
-    iris.position.set(0, 0, -0.072);
-    eyeGroup.add(lid1, lid2, eyeball, iris);
-    eyeGroup.position.set(0, 0.08, 2.38);
-    eyeGroup.scale.setScalar(1.08);
+    // 10c. Procedural PBR Realistic Human Eye Indicator (STRICTLY S3/S4 only, mounted outside assembly)
+    const eyeGroup = createRealisticHumanEyeRig(this.tex.humanEye);
+    eyeGroup.position.set(-1.34, 0.32, 1.18);
+    eyeGroup.scale.setScalar(1.04);
+    eyeGroup.lookAt(0.28, 0.08, 0.58);
     eyeGroup.visible = false;
     root.add(eyeGroup);
 
-    // 11. DYNAMIC 3D VECTOR OVERLAYS (F, v, Pink Inertia Arc, Dual Fleming Left GLB / Right Hand)
+    // 11. DYNAMIC 3D VECTOR OVERLAYS (F, v, Pink Inertia Arc, Coil θ Protractor, Dual Fleming Left GLB / Right Hand)
     const vectorRig = new THREE.Group();
     const fArrowA = createVectorArrow(VEC_COLORS.F, 0.036, 0.095, 0.21);
     const fArrowB = createVectorArrow(VEC_COLORS.F, 0.036, 0.095, 0.21);
     const vArrowA = createVectorArrow(VEC_COLORS.v, 0.036, 0.095, 0.21);
     const vArrowB = createVectorArrow(VEC_COLORS.v, 0.036, 0.095, 0.21);
     vectorRig.add(fArrowA, fArrowB, vArrowA, vArrowB);
+
+    const machineThetaRig = createAngleProtractor3D({
+      innerR: 0.275,
+      outerR: 0.415,
+      badgeRadius: 0.54,
+      refLen: 0.46,
+      renderOrder: 7,
+    });
+    machineThetaRig.group.position.set(0, 0, 0.46);
+    machineThetaRig.group.visible = false;
+    vectorRig.add(machineThetaRig.group);
 
     // Pink curved INERTIA arrow displayed strictly in 90° insulating gap
     const inertiaGroup = new THREE.Group();
@@ -2181,6 +2544,7 @@ export class EmSceneEngine {
       grommetR,
       eyeGroup,
       inertiaGroup,
+      machineThetaRig,
       vectorRig,
       fArrowA,
       fArrowB,
@@ -3087,6 +3451,16 @@ export class EmSceneEngine {
           ? THREE.MathUtils.clamp(0.24 + 0.56 * sinT * (Math.abs(s.s2Current) / 8), 0.22, 0.80)
           : THREE.MathUtils.clamp(0.18 + 0.17 * sinT * (Math.abs(s.s2Current) / 8), 0.18, 0.35)
       );
+      if (o.wireThetaRig) {
+        const degInt = Math.round(s.s2AngleDeg);
+        const wLbl = degInt === 0 ? 'θ = 0° (∥ B)' : degInt === 180 ? 'θ = 180° (反∥ B)' : `θ = ${degInt}°`;
+        o.wireThetaRig.group.visible = showV;
+        o.wireThetaRig.update((s.s2AngleDeg * Math.PI) / 180, wLbl, {
+          showSector: sinT > 0.025,
+          showRef: showB,
+          badgeZOff: -0.10,
+        });
+      }
       if (this.flemingLeftS2) {
         const showHand = showH && !hideI && sinT > 0.03 && hasI;
         this.flemingLeftS2.group.visible = showHand;
@@ -3169,42 +3543,150 @@ export class EmSceneEngine {
       });
     } else {
       o.chargeField.group.visible = showB;
-      const sinT = Math.abs(Math.sin((s.s2AngleDeg * Math.PI) / 180));
+      const thetaRad = (s.s2AngleDeg * Math.PI) / 180;
+      const sinT = Math.sin(thetaRad);
+      const cosT = Math.cos(thetaRad);
+      const degInt = Math.round(s.s2AngleDeg);
+      const showVecs = !mask.F && (!p || p.showVectors !== false);
       const up = new THREE.Vector3(0, 1, 0);
-      if (sinT < 0.03) {
-        // Straight uniform motion parallel to B (-Y) -> F = 0
+      const bAxis = new THREE.Vector3(0, -1, 0);
+      const basisMat = new THREE.Matrix4();
+      const zOut = new THREE.Vector3();
+
+      if (Math.abs(sinT) < 0.025) {
+        // Case 1: Straight uniform motion parallel / anti-parallel to B (-Y) -> F = 0
         o.track.visible = false;
-        const yPos = -(((this.pulseTime * 1.1) % 2.0 + 2.0) % 2.0) + 1.0;
+        o.helixLine.visible = false;
+        o.straightLine.visible = true;
+        const u = ((this.pulseTime * 0.55) % 1 + 1) % 1;
+        const yPos = cosT >= 0 ? 0.74 - u * 1.48 : -0.74 + u * 1.48;
         o.particle.position.set(0, yPos, 0);
-        o.vArr.visible = !mask.F && (!p || p.showVectors !== false);
+        o.vArr.visible = showVecs;
         o.vArr.position.copy(o.particle.position);
-        o.vArr.quaternion.setFromUnitVectors(up, new THREE.Vector3(0, -1, 0));
-        o.vArr.setLength(0.65);
+        o.vArr.quaternion.setFromUnitVectors(up, new THREE.Vector3(0, cosT >= 0 ? -1 : 1, 0));
+        o.vArr.setLength(0.62);
         o.fArr.visible = false;
-      } else {
+        o.vPerpArr.visible = false;
+        o.vParArr.visible = false;
+        o.bRefArr.visible = showVecs && showB;
+        o.bRefArr.position.copy(o.particle.position);
+        o.bRefArr.quaternion.setFromUnitVectors(up, bAxis);
+        o.bRefArr.setLength(0.48);
+        o.chargeThetaRig.group.visible = showVecs;
+        o.chargeThetaRig.group.position.copy(o.particle.position);
+        const uDummy = new THREE.Vector3(0, 0, 1);
+        zOut.crossVectors(bAxis, uDummy);
+        basisMat.makeBasis(bAxis, uDummy, zOut);
+        o.chargeThetaRig.group.quaternion.setFromRotationMatrix(basisMat);
+        o.chargeThetaRig.update(thetaRad, degInt === 0 ? 'θ = 0° (∥ B)' : 'θ = 180° (反∥ B)', {
+          showSector: false,
+          showRef: showB,
+        });
+      } else if (Math.abs(cosT) < 0.025) {
+        // Case 2: Pure flat circular cyclotron orbit at 90 deg
         o.track.visible = true;
-        const rScale = THREE.MathUtils.clamp((0.25 / Math.max(0.05, s.fieldB)) * sinT, 0.42, 1.32);
+        o.helixLine.visible = false;
+        o.straightLine.visible = false;
+        const rScale = THREE.MathUtils.clamp((0.25 / Math.max(0.05, s.fieldB)) * Math.abs(sinT), 0.42, 1.32);
         const rCur = o.orbitR * rScale;
         o.track.scale.setScalar(rScale);
         const a = this.pulseTime * (1.1 + s.fieldB * 1.6);
         const px = Math.cos(a) * rCur;
         const pz = Math.sin(a) * rCur;
         o.particle.position.set(px, 0, pz);
-        // Velocity tangent CW from +Y: (-sin a, 0, cos a)
-        const vDir = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).normalize();
-        // Force inward for electron (q<0) in B=-Y: q(v x B) = (-cos a, 0, -sin a)
+        const uPerp = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).normalize();
         const fDir = new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a)).normalize();
-        o.vArr.visible = !mask.F && (!p || p.showVectors !== false);
+        o.vArr.visible = showVecs;
         o.vArr.position.copy(o.particle.position);
-        o.vArr.quaternion.setFromUnitVectors(up, vDir);
+        o.vArr.quaternion.setFromUnitVectors(up, uPerp);
         o.vArr.setLength(0.65);
+        o.vPerpArr.visible = false;
+        o.vParArr.visible = false;
+        o.bRefArr.visible = showVecs && showB;
+        o.bRefArr.position.copy(o.particle.position);
+        o.bRefArr.quaternion.setFromUnitVectors(up, bAxis);
+        o.bRefArr.setLength(0.48);
         o.fArr.visible = showV;
         o.fArr.position.copy(o.particle.position);
         o.fArr.quaternion.setFromUnitVectors(up, fDir);
-        const rawFLen = THREE.MathUtils.clamp(0.32 + s.fieldB * 0.65 * sinT, 0.26, 0.68);
+        const rawFLen = THREE.MathUtils.clamp(0.32 + s.fieldB * 0.65 * Math.abs(sinT), 0.26, 0.68);
         const maxCentripetal = Math.max(0.16, rCur - 0.08);
         o.fArr.setLength(Math.min(rawFLen, maxCentripetal));
-        o.fArr.userData._curLen = Math.min(rawFLen, maxCentripetal);
+        o.chargeThetaRig.group.visible = showVecs;
+        o.chargeThetaRig.group.position.copy(o.particle.position);
+        zOut.crossVectors(bAxis, uPerp);
+        basisMat.makeBasis(bAxis, uPerp, zOut);
+        o.chargeThetaRig.group.quaternion.setFromRotationMatrix(basisMat);
+        o.chargeThetaRig.update(thetaRad, `θ = ${degInt}°`, { showSector: true, showRef: showB });
+      } else {
+        // Case 3: Oblique finite-height looping 3D helix enclosed cleanly inside uniform B volume
+        o.track.visible = false;
+        o.straightLine.visible = false;
+        o.helixLine.visible = true;
+        const rScale = THREE.MathUtils.clamp((0.25 / Math.max(0.05, s.fieldB)) * Math.abs(sinT), 0.34, 1.25);
+        const rCur = o.orbitR * rScale;
+        const omegaVis = 1.1 + s.fieldB * 1.6;
+        const yStart = cosT > 0 ? 0.74 : -0.74;
+        const yEnd = -yStart;
+        const tSpan = 1.48 / Math.max(0.18, 1.15 * Math.abs(cosT));
+        const deltaA = THREE.MathUtils.clamp(omegaVis * tSpan, Math.PI * 1.8, Math.PI * 5.8);
+        const helixKey = `${rCur.toFixed(3)}|${deltaA.toFixed(3)}|${yStart}`;
+        if (o._lastHelixKey !== helixKey) {
+          o._lastHelixKey = helixKey;
+          const posArr = o.helixLine.geometry.attributes.position.array;
+          for (let i = 0; i <= 180; i++) {
+            const u = i / 180;
+            const ang = u * deltaA;
+            posArr[i * 3] = Math.cos(ang) * rCur;
+            posArr[i * 3 + 1] = yStart + u * (yEnd - yStart);
+            posArr[i * 3 + 2] = Math.sin(ang) * rCur;
+          }
+          o.helixLine.geometry.attributes.position.needsUpdate = true;
+        }
+        const uCur = (((this.pulseTime * omegaVis) / deltaA) % 1 + 1) % 1;
+        const a = uCur * deltaA;
+        const px = Math.cos(a) * rCur;
+        const py = yStart + uCur * (yEnd - yStart);
+        const pz = Math.sin(a) * rCur;
+        o.particle.position.set(px, py, pz);
+
+        const uPerp = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).normalize();
+        const vDir = new THREE.Vector3(-sinT * Math.sin(a), -cosT, sinT * Math.cos(a)).normalize();
+        const fDir = new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a)).normalize();
+
+        o.vArr.visible = showVecs;
+        o.vArr.position.copy(o.particle.position);
+        o.vArr.quaternion.setFromUnitVectors(up, vDir);
+        o.vArr.setLength(0.66);
+
+        o.vPerpArr.visible = showVecs;
+        o.vPerpArr.position.copy(o.particle.position);
+        o.vPerpArr.quaternion.setFromUnitVectors(up, uPerp);
+        o.vPerpArr.setLength(Math.max(0.12, 0.66 * Math.abs(sinT)));
+
+        o.vParArr.visible = showVecs;
+        o.vParArr.position.copy(o.particle.position);
+        o.vParArr.quaternion.setFromUnitVectors(up, new THREE.Vector3(0, cosT > 0 ? -1 : 1, 0));
+        o.vParArr.setLength(Math.max(0.12, 0.66 * Math.abs(cosT)));
+
+        o.bRefArr.visible = showVecs && showB;
+        o.bRefArr.position.copy(o.particle.position);
+        o.bRefArr.quaternion.setFromUnitVectors(up, bAxis);
+        o.bRefArr.setLength(0.50);
+
+        o.fArr.visible = showV;
+        o.fArr.position.copy(o.particle.position);
+        o.fArr.quaternion.setFromUnitVectors(up, fDir);
+        const rawFLen = THREE.MathUtils.clamp(0.32 + s.fieldB * 0.65 * Math.abs(sinT), 0.24, 0.66);
+        const maxCentripetal = Math.max(0.16, rCur - 0.08);
+        o.fArr.setLength(Math.min(rawFLen, maxCentripetal));
+
+        o.chargeThetaRig.group.visible = showVecs;
+        o.chargeThetaRig.group.position.copy(o.particle.position);
+        zOut.crossVectors(bAxis, uPerp);
+        basisMat.makeBasis(bAxis, uPerp, zOut);
+        o.chargeThetaRig.group.quaternion.setFromRotationMatrix(basisMat);
+        o.chargeThetaRig.update(thetaRad, `θ = ${degInt}°`, { showSector: true, showRef: showB });
       }
     }
   }
@@ -3281,8 +3763,38 @@ export class EmSceneEngine {
     m.fanSpin.rotation.z = -theta;
     m.crankArm.rotation.z = -theta;
 
-    // 3D Orange Eye front marker
-    m.eyeGroup.visible = (state.station === 3 || state.station === 4) && Boolean(p.showEye) && showOverlays;
+    // 3D Procedural PBR Realistic Human Eye (STRICTLY S3/S4 only; hidden in Eye View camera so view stays clear)
+    m.eyeGroup.visible =
+      (state.station === 3 || state.station === 4) &&
+      Boolean(p.showEye) &&
+      showOverlays &&
+      p.camPreset !== 'front';
+
+    // 3D Coil-Plane θ Protractor (S3/S4 simple textbook build only, zero negative scale)
+    if (m.machineThetaRig) {
+      const showTheta =
+        (state.station === 3 || state.station === 4) &&
+        showOverlays &&
+        p.showVectors &&
+        !mask.F &&
+        explodeT < 0.12 &&
+        viewMode !== 'exterior' &&
+        !isPractical;
+      m.machineThetaRig.group.visible = showTheta;
+      if (showTheta) {
+        const twoPi = Math.PI * 2;
+        const tNorm = ((theta % twoPi) + twoPi) % twoPi;
+        const degFull = Math.round((tNorm * 180) / Math.PI) % 360;
+        const sweepA = tNorm % Math.PI;
+        m.machineThetaRig.update(sweepA, `θ = ${degFull}°`, {
+          showSector: sweepA > 0.035,
+          showRef: Boolean(p.showBField) && s.magnetEnabled,
+          badgeZOff: 0.06,
+          startAngle: Math.PI,
+          sweepSign: -1,
+        });
+      }
+    }
 
     const animFlow = p.animateCurrent !== false && !this._prefersReducedMotion;
 
@@ -3871,6 +4383,14 @@ export class EmSceneEngine {
       lamCoreVisible: Boolean(this.machine && this.machine.lamCoreMesh && this.machine.lamCoreMesh.visible),
       armaturePulsesVisible: Boolean(this.machine && this.machine.currentBeads && this.machine.currentBeads.some((b) => b.visible)),
       currentPulseOpacity: Number(this.s1 && this.s1.straightBeads && this.s1.straightBeads[0] ? this.s1.straightBeads[0].material.opacity : 1),
+      realisticHumanEyeActive: Boolean(this.machine && this.machine.eyeGroup && this.machine.eyeGroup.userData && this.machine.eyeGroup.userData.isRealisticHumanEye),
+      eyeVisible: Boolean(this.machine && this.machine.eyeGroup && this.machine.eyeGroup.visible && this.stageMachine.visible),
+      s2ChargeHelixVisible: Boolean(s2.charge && s2.charge.visible && s2.helixLine && s2.helixLine.visible),
+      s2ThetaProtractorVisible: Boolean(
+        (s2.single && s2.single.visible && s2.wireThetaRig && s2.wireThetaRig.group.visible) ||
+        (s2.charge && s2.charge.visible && s2.chargeThetaRig && s2.chargeThetaRig.group.visible)
+      ),
+      machineThetaVisible: Boolean(this.machine && this.machine.machineThetaRig && this.machine.machineThetaRig.group.visible && this.stageMachine.visible),
     };
   }
 }

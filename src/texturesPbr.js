@@ -583,3 +583,136 @@ export function createStudioEnvironment(renderer) {
   }
   return tex;
 }
+
+/**
+ * Procedural PBR human eye maps using seamless polar equirectangular layout:
+ * +Y pole (canvas y = 0, alpha = 0) is the pupil center; rotating mesh.rotation.x = Math.PI/2
+ * aims the iris/pupil directly along +Z (matching Object3D.lookAt() toward the motor/generator coil).
+ */
+export function createHumanEyeMaps(size = 512, anisotropy = 8) {
+  const S = size;
+  const ca = makeCanvas(S, S);
+  const cr = makeCanvas(S, S);
+  const xa = ca.getContext('2d');
+  const xr = cr.getContext('2d');
+  const ia = xa.createImageData(S, S);
+  const ir = xr.createImageData(S, S);
+  const hBuf = new Float32Array(S * S);
+
+  const smooth = (e0, e1, x) => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  for (let y = 0; y < S; y++) {
+    const v = y / (S - 1);
+    const alpha = v * Math.PI; // 0 at pupil pole, PI at posterior
+    for (let x = 0; x < S; x++) {
+      const phi = (x / S) * Math.PI * 2;
+      const idx = (y * S + x) * 4;
+
+      // Periodic azimuthal frequencies so wrapS has zero seam
+      const fiberA = Math.sin(phi * 48 + Math.sin(phi * 7) * 1.4);
+      const fiberB = Math.sin(phi * 96 + 1.2 + Math.cos(phi * 13) * 0.9);
+      const fiberC = Math.cos(phi * 23 + alpha * 18);
+      const crypt = Math.max(0, Math.sin(phi * 14 + 0.6) * Math.sin((alpha - 0.24) * 28));
+      const microNoise = (hash2(Math.cos(phi) * 37 + 19, Math.sin(phi) * 37 + alpha * 55) - 0.5);
+
+      let r = 243;
+      let g = 237;
+      let b = 230;
+      let rough = 48; // ~0.19 glossy wet sclera/iris
+      let height = 0.5;
+
+      if (alpha < 0.56) {
+        // Sclera base color outside limbal transition
+        const sclR = 246;
+        const sclG = 240;
+        const sclB = 234;
+
+        // Iris warm East Asian rich chestnut / golden-amber collarette (vivid at 3/4 distance)
+        const radialT = smooth(0.155, 0.475, alpha);
+        const collarette = Math.exp(-Math.pow((alpha - 0.30) / 0.075, 2));
+        const fiberVal = fiberA * 0.45 + fiberB * 0.35 + fiberC * 0.2;
+        const irisR = 54 + collarette * 124 + fiberVal * 32 - crypt * 28 + radialT * 12 + microNoise * 12;
+        const irisG = 32 + collarette * 76 + fiberVal * 20 - crypt * 18 + radialT * 6 + microNoise * 8;
+        const irisB = 18 + collarette * 32 + fiberVal * 10 - crypt * 10 + microNoise * 6;
+
+        // Crisp dark limbal ring framing the outer iris (0.43..0.54)
+        const limbusMask = smooth(0.43, 0.47, alpha) * (1 - smooth(0.495, 0.54, alpha));
+        const liR = irisR * (1 - limbusMask * 0.72) + 18 * limbusMask * 0.72;
+        const liG = irisG * (1 - limbusMask * 0.75) + 12 * limbusMask * 0.75;
+        const liB = irisB * (1 - limbusMask * 0.76) + 10 * limbusMask * 0.76;
+
+        // Pupil velvet black center (0..0.178 with subtle feather)
+        const pupilMix = smooth(0.150, 0.178, alpha);
+        const piR = 4 * (1 - pupilMix) + liR * pupilMix;
+        const piG = 5 * (1 - pupilMix) + liG * pupilMix;
+        const piB = 8 * (1 - pupilMix) + liB * pupilMix;
+
+        // Soft feathered iris -> sclera limbus blend
+        const scleraMix = smooth(0.498, 0.538, alpha);
+        r = piR * (1 - scleraMix) + sclR * scleraMix;
+        g = piG * (1 - scleraMix) + sclG * scleraMix;
+        b = piB * (1 - scleraMix) + sclB * scleraMix;
+
+        // Stromal radial fiber relief for subtle normal map depth under studio lighting
+        height = 0.5 + pupilMix * (1 - scleraMix) * (fiberVal * 0.18 + collarette * 0.16 - crypt * 0.14) - limbusMask * 0.12;
+        rough = Math.round(pupilMix * (1 - scleraMix) * 56 + (1 - pupilMix * (1 - scleraMix)) * 46);
+      } else {
+        // Warm ivory sclera fading smoothly to soft shaded ivory-rose (#d6c8c1) posteriorly
+        const backTint = smooth(0.88, 1.85, alpha);
+        const speck = microNoise * 6;
+        r = 246 - backTint * 32 + speck;
+        g = 240 - backTint * 40 + speck;
+        b = 234 - backTint * 41 + speck;
+        height = 0.5 + microNoise * 0.03;
+        rough = 48 + Math.round(backTint * 59);
+      }
+
+      ia.data[idx] = Math.min(255, Math.max(0, Math.round(r)));
+      ia.data[idx + 1] = Math.min(255, Math.max(0, Math.round(g)));
+      ia.data[idx + 2] = Math.min(255, Math.max(0, Math.round(b)));
+      ia.data[idx + 3] = 255;
+
+      ir.data[idx] = rough;
+      ir.data[idx + 1] = rough;
+      ir.data[idx + 2] = rough;
+      ir.data[idx + 3] = 255;
+      hBuf[y * S + x] = height;
+    }
+  }
+  xa.putImageData(ia, 0, 0);
+  xr.putImageData(ir, 0, 0);
+
+  // Subtle deterministic branching scleral capillaries emerging from outer eye toward limbus
+  xa.save();
+  xa.lineCap = 'round';
+  for (let v = 0; v < 20; v++) {
+    const basePhi = ((v + 0.35 * (hash2(v, 9.2) - 0.5)) / 20) * Math.PI * 2;
+    let x = (basePhi / (Math.PI * 2)) * S;
+    let y = (0.34 + 0.08 * hash2(v, 1.7)) * S;
+    const targetY = (0.165 + 0.045 * hash2(v, 4.3)) * S;
+    xa.strokeStyle = `rgba(182, 68, 66, ${(0.09 + 0.10 * hash2(v, 6.1)).toFixed(3)})`;
+    xa.lineWidth = 0.8 + hash2(v, 2.5) * 0.7;
+    xa.beginPath();
+    xa.moveTo(x, y);
+    for (let st = 0; st < 8; st++) {
+      y -= (y - targetY) * 0.25 + 2.5;
+      x += (hash2(v * 11 + st, st * 3.1) - 0.5) * 9;
+      xa.lineTo(((x % S) + S) % S, Math.max(targetY, y));
+    }
+    xa.stroke();
+  }
+  xa.restore();
+
+  const cn = heightToNormalCanvas(hBuf, S, S, 1.85);
+  const map = finalizeTex(ca, { srgb: true, repeat: [1, 1], anisotropy });
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  const normalMap = finalizeTex(cn, { srgb: false, repeat: [1, 1], anisotropy });
+  normalMap.wrapT = THREE.ClampToEdgeWrapping;
+  const roughnessMap = finalizeTex(cr, { srgb: false, repeat: [1, 1], anisotropy });
+  roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
+  return { map, normalMap, roughnessMap };
+}
+

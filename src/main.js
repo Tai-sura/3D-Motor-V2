@@ -945,13 +945,56 @@ function renderStationControls() {
         )
       );
     } else if (s.s2Mode === 'wire' || s.s2Mode === 'charge') {
-      grp.appendChild(
-        mkSlider(
-          zh ? '夾角 θ (相對 B)' : 'Angle θ to B',
-          { min: 0, max: 180, step: 5, value: s.s2AngleDeg, format: (v) => `${v}°` },
-          (v) => { s.s2AngleDeg = v; updateTelemetry(); }
-        )
+      const s2AngWrap = mkSlider(
+        zh ? '夾角 θ (相對 B)' : 'Angle θ to B',
+        { min: 0, max: 180, step: 5, value: s.s2AngleDeg, format: (v) => `${v}°` },
+        (v) => {
+          s.s2AngleDeg = v;
+          grp.querySelectorAll('.kf-btn[data-s2-angle]').forEach((kb) => {
+            kb.classList.toggle('active', Math.abs(Math.round(v) - Number(kb.dataset.s2Angle)) <= 2);
+          });
+          updateTelemetry();
+        }
       );
+      const s2AngInp = s2AngWrap.querySelector('input');
+      const s2AngVal = s2AngWrap.querySelector('.ctrl-val');
+      if (s2AngInp) s2AngInp.id = 'ctrlS2AngleSlider';
+      grp.appendChild(s2AngWrap);
+
+      const s2Presets = s.s2Mode === 'wire'
+        ? [
+            { deg: 0, label: zh ? '0° 平行' : '0° Parallel' },
+            { deg: 30, label: zh ? '30° 半力' : '30° Half F' },
+            { deg: 90, label: zh ? '90° 最大' : '90° Max' },
+            { deg: 180, label: zh ? '180° 反平行' : '180° Anti-∥' },
+          ]
+        : [
+            { deg: 0, label: zh ? '0° 直線' : '0° Line' },
+            { deg: 30, label: zh ? '30° 螺旋' : '30° Helix' },
+            { deg: 90, label: zh ? '90° 圓周' : '90° Circle' },
+            { deg: 150, label: zh ? '150° 反螺旋' : '150° Rev-Helix' },
+          ];
+      const angRow = document.createElement('div');
+      angRow.className = 'kf-row';
+      s2Presets.forEach((ap) => {
+        const kb = document.createElement('button');
+        kb.type = 'button';
+        kb.className = `kf-btn${Math.abs(Math.round(s.s2AngleDeg) - ap.deg) <= 2 ? ' active' : ''}`;
+        kb.dataset.s2Angle = String(ap.deg);
+        kb.textContent = ap.label;
+        kb.addEventListener('click', () => {
+          s.s2AngleDeg = ap.deg;
+          if (s2AngInp) s2AngInp.value = String(ap.deg);
+          if (s2AngVal) s2AngVal.textContent = `${ap.deg}°`;
+          angRow.querySelectorAll('.kf-btn[data-s2-angle]').forEach((b) => {
+            b.classList.toggle('active', Number(b.dataset.s2Angle) === ap.deg);
+          });
+          updateTelemetry();
+        });
+        angRow.appendChild(kb);
+      });
+      grp.appendChild(angRow);
+
       if (s.s2Mode === 'wire') {
         const tg = document.createElement('div');
         tg.className = 'toggle-grid';
@@ -2452,6 +2495,7 @@ window.__sim = {
     }
   },
   setS2ShowCatapult: (v) => { state.sci.s2ShowCatapult = Boolean(v); renderStationControls(); updateTelemetry(); },
+  setS2Angle: (deg) => { state.sci.s2AngleDeg = Math.max(0, Math.min(180, Number(deg) || 0)); renderStationControls(); updateTelemetry(); },
   jumpToAngle: (deg) => { state.sci.thetaRad = normalizeAngleRad((Number(deg) * Math.PI) / 180); state.pres.paused = true; motorOmega = 0; gapKickActive = false; renderStationControls(); updateTransportUI(); updateTelemetry(); },
   setRingType: (r) => {
     if (['commutator', 'slip', 'direct'].includes(r)) {
