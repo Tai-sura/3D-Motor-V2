@@ -2258,6 +2258,21 @@ window.__sim = {
     renderStationControls();
     updateTelemetry();
   },
+  setS1Current: (valA) => {
+    if (Number.isFinite(Number(valA))) state.sci.s1Current = Math.max(-8, Math.min(8, Number(valA)));
+    renderStationControls();
+    updateTelemetry();
+  },
+  setS1Turns: (turns) => {
+    if (Number.isFinite(Number(turns))) state.sci.s1Turns = Math.max(40, Math.min(400, Math.round(Number(turns))));
+    renderStationControls();
+    updateTelemetry();
+  },
+  setS1SoftIron: (on) => {
+    state.sci.s1SoftIron = Boolean(on);
+    renderStationControls();
+    updateTelemetry();
+  },
   setS2Mode: (m) => {
     if (['wire', 'parallel', 'charge'].includes(m)) {
       state.sci.s2Mode = m;

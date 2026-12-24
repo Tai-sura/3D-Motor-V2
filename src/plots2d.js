@@ -218,37 +218,125 @@ export function renderCrossSection2D(canvas, state) {
         h - 8
       );
     } else if (s.s1Mode === 'solenoid') {
-      drawTitle(ctx, zh ? '1:1 截面 · 長螺線管磁極' : '1:1 Section · Solenoid Poles');
-      const bw = unit * 1.45;
-      const bh = unit * 0.72;
+      const solLen = Math.max(0.08, Math.min(0.4, Number(s.s1SolLength) || 0.2));
+      const res = computeSolenoidB({
+        I: s.s1Current,
+        N: s.s1Turns,
+        length: solLen,
+        softIronCore: s.s1SoftIron,
+      });
+      const bw = Math.min(w - 58, unit * (0.68 + ((solLen - 0.08) / 0.32) * 1.12));
+      const bh = unit * 0.68;
+
+      // Title & core regime badge (stack cleanly on narrow mobile canvases)
+      drawTitle(ctx, zh ? (w < 260 ? '螺線管截面' : '1:1 截面 · 長螺線管磁極') : (w < 260 ? 'Solenoid Section' : '1:1 Section · Solenoid Poles'));
+      ctx.save();
+      ctx.font = '700 9.5px system-ui';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = s.s1SoftIron ? C.gold : C.muted;
+      ctx.fillText(
+        s.s1SoftIron
+          ? (w < 260 ? (zh ? '鐵芯×200' : 'Iron×200') : (zh ? '軟鐵芯 μᵣ=200' : 'Iron μᵣ=200'))
+          : (w < 260 ? (zh ? '空氣芯' : 'Air') : (zh ? '空氣芯 μᵣ=1' : 'Air μᵣ=1')),
+        w - 8,
+        7
+      );
+      ctx.restore();
+
+      const hasI = Math.abs(s.s1Current) >= 1e-6;
+      const dir = s.s1Current > 0 ? 1 : -1;
+
+      // Outer dashed return arcs (brighter/double when soft iron concentrates flux)
+      if (!mask.B && hasI) {
+        const arcCount = s.s1SoftIron ? 2 : 1;
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        for (const sgn of [-1, 1]) {
+          for (let ai = 0; ai < arcCount; ai++) {
+            const lift = bh * (0.68 + ai * 0.36);
+            ctx.strokeStyle = s.s1SoftIron
+              ? (ai === 0 ? 'rgba(56,189,248,0.88)' : 'rgba(103,232,249,0.58)')
+              : 'rgba(34,211,238,0.36)';
+            ctx.lineWidth = s.s1SoftIron ? (ai === 0 ? 1.7 : 1.2) : 1.1;
+            ctx.beginPath();
+            ctx.moveTo(cx - bw * 0.48, cy + sgn * bh * 0.16);
+            ctx.bezierCurveTo(
+              cx - bw * 0.56, cy + sgn * lift,
+              cx + bw * 0.56, cy + sgn * lift,
+              cx + bw * 0.48, cy + sgn * bh * 0.16
+            );
+            ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // Solenoid coil frame & soft-iron core interior contrast
+      if (s.s1SoftIron) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(148,163,184,0.34)';
+        ctx.fillRect(cx - bw * 0.46, cy - bh * 0.34, bw * 0.92, bh * 0.68);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(cx - bw * 0.46, cy - bh * 0.34, bw * 0.92, bh * 0.68);
+        ctx.strokeStyle = 'rgba(226,232,240,0.16)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let hx = cx - bw * 0.42; hx < cx + bw * 0.44; hx += 9) {
+          ctx.moveTo(hx, cy - bh * 0.32);
+          ctx.lineTo(hx + 6, cy + bh * 0.32);
+        }
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = 'rgba(9,13,22,0.45)';
+        ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+      }
+
       ctx.strokeStyle = C.gold;
       ctx.lineWidth = 1.8;
       ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
-      if (s.s1SoftIron) {
-        ctx.fillStyle = 'rgba(100,116,139,0.5)';
-        ctx.fillRect(cx - bw * 0.44, cy - bh * 0.3, bw * 0.88, bh * 0.6);
+
+      // Dynamic winding cross-section dots/crosses reflecting N
+      const turnCount = Math.max(3, Math.min(13, Math.round(3 + ((s.s1Turns - 40) / 360) * 10)));
+      const badgeR = Math.min(5.2, Math.max(2.9, (bw * 0.42) / turnCount));
+      for (let i = 0; i < turnCount; i++) {
+        const u = turnCount === 1 ? 0.5 : i / (turnCount - 1);
+        const wx = cx - bw * 0.42 + bw * 0.84 * u;
+        drawBadge(ctx, wx, cy - bh / 2, badgeR, !mask.I && hasI ? dir : 0, C.gold);
+        drawBadge(ctx, wx, cy + bh / 2, badgeR, !mask.I && hasI ? -dir : 0, C.gold);
       }
-      const hasI = Math.abs(s.s1Current) >= 1e-6;
-      const dir = s.s1Current > 0 ? 1 : -1;
-      for (let i = 0; i < 5; i++) {
-        const wx = cx - bw * 0.38 + (bw * 0.76 * i) / 4;
-        drawBadge(ctx, wx, cy - bh / 2, 5.5, !mask.I && hasI ? dir : 0, C.gold);
-        drawBadge(ctx, wx, cy + bh / 2, 5.5, !mask.I && hasI ? -dir : 0, C.gold);
-      }
+
+      // Dynamic axial field-line density & brightness
       if (!mask.B && hasI) {
-        for (const dy of [-0.14, 0, 0.14]) {
-          drawArrow2D(ctx, cx - bw * 0.4 * dir, cy + dy * unit, cx + bw * 0.4 * dir, cy + dy * unit, C.cyan, 1.8);
+        const nArr = s.s1SoftIron
+          ? (res.B_center >= 0.8 ? 7 : 5)
+          : (res.B_air >= 0.015 ? 5 : res.B_air >= 0.004 ? 3 : 1);
+        const arrCol = s.s1SoftIron ? '#38bdf8' : 'rgba(34,211,238,0.85)';
+        const arrLw = s.s1SoftIron ? 2.0 : 1.4;
+        const innerHalf = bh * 0.30;
+        for (let ai = 0; ai < nArr; ai++) {
+          const frac = nArr === 1 ? 0 : (ai / (nArr - 1)) * 2 - 1;
+          const ay = cy + frac * innerHalf;
+          drawArrow2D(ctx, cx - bw * 0.41 * dir, ay, cx + bw * 0.41 * dir, ay, arrCol, arrLw);
         }
         ctx.fillStyle = C.text;
         ctx.font = '700 12px system-ui';
         ctx.textAlign = 'center';
-        ctx.fillText(dir > 0 ? 'S' : 'N', cx - bw / 2 - 14, cy + 4);
-        ctx.fillText(dir > 0 ? 'N' : 'S', cx + bw / 2 + 14, cy + 4);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(dir > 0 ? 'S' : 'N', cx - bw / 2 - 13, cy);
+        ctx.fillText(dir > 0 ? 'N' : 'S', cx + bw / 2 + 13, cy);
+        ctx.fillStyle = s.s1SoftIron ? C.gold : C.muted;
+        ctx.font = '10px system-ui';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(`N=${s.s1Turns} · ℓ=${formatSigFigs(solLen * 100, 3)} cm`, cx, h - 7);
       } else if (!hasI) {
         ctx.fillStyle = C.muted;
         ctx.font = '10px system-ui';
         ctx.textAlign = 'center';
-        ctx.fillText('I = 0 · B = 0', cx, h - 8);
+        ctx.fillText('I = 0 · B = 0', cx, h - 7);
       }
     } else {
       drawTitle(ctx, zh ? '1:1 橫截面 · 磁場方向' : '1:1 Cross-Section · B Direction');
@@ -891,63 +979,260 @@ export function renderGraph2D(canvas, state) {
   if (state.station === 1) {
     if (s.s1Mode === 'solenoid') {
       const solLen = Math.max(0.08, Math.min(0.4, Number(s.s1SolLength) || 0.2));
+      const res = computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: solLen, softIronCore: s.s1SoftIron });
+      const bScale = s.s1SoftIron ? (res.B_center > 3.85 ? 10.5 : 4.0) : 0.05;
+      const barW = w >= 300 ? 34 : 0;
+      const gwPlot = Math.max(60, gw - (barW ? barW + 16 : 0));
+      const span = 0.56;
+
+      const narrow = w < 380;
       drawTitle(
         ctx,
-        zh
-          ? `螺線管軸向 B(x) · ℓ=${formatSigFigs(solLen * 100, 3)} cm (管口 ≈ B/2)`
-          : `Solenoid B(x) · ℓ=${formatSigFigs(solLen * 100, 3)} cm (ends ≈ B/2)`
+        narrow
+          ? `B(x) · ℓ=${formatSigFigs(solLen * 100, 3)}cm`
+          : zh
+            ? `螺線管軸向 B(x) · ℓ=${formatSigFigs(solLen * 100, 3)} cm`
+            : `Solenoid B(x) · ℓ=${formatSigFigs(solLen * 100, 3)} cm`
       );
-      const res = computeSolenoidB({ I: s.s1Current, N: s.s1Turns, length: solLen, softIronCore: s.s1SoftIron });
-      const bMax = Math.max(res.B_center, 1e-9);
-      const span = 0.56;
-      drawAxes(padT + gh);
-
-      // Dashed B/2 horizontal reference & ±ℓ/2 coil mouth markers
+      // Fixed-regime scale badge on top right of plot area
       ctx.save();
-      ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = 'rgba(245,158,11,0.55)';
-      ctx.lineWidth = 1.1;
-      const yHalf = padT + gh - 0.46 * gh;
-      ctx.beginPath();
-      ctx.moveTo(padL, yHalf);
-      ctx.lineTo(padL + gw, yHalf);
-      ctx.stroke();
-      const xL = padL + ((-solLen / 2 + span / 2) / span) * gw;
-      const xR = padL + ((solLen / 2 + span / 2) / span) * gw;
-      ctx.strokeStyle = 'rgba(148,163,184,0.45)';
-      ctx.beginPath();
-      ctx.moveTo(xL, padT);
-      ctx.lineTo(xL, padT + gh);
-      ctx.moveTo(xR, padT);
-      ctx.lineTo(xR, padT + gh);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = C.gold;
-      ctx.font = '9px system-ui';
-      ctx.textAlign = 'left';
-      ctx.fillText('B/2', padL + 4, yHalf - 5);
-      ctx.fillStyle = C.muted;
-      ctx.textAlign = 'center';
-      ctx.fillText('−ℓ/2', xL, h - 6);
-      ctx.fillText('+ℓ/2', xR, h - 6);
+      ctx.font = '700 9.5px system-ui';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = s.s1SoftIron ? C.gold : C.cyan;
+      ctx.fillText(
+        s.s1SoftIron
+          ? narrow
+            ? `×200 · ${formatAutoPrefix(bScale, 'T')}`
+            : zh
+              ? `軟鐵芯 ×200 · 滿量程 ${formatAutoPrefix(bScale, 'T')}`
+              : `Iron ×200 · Scale ${formatAutoPrefix(bScale, 'T')}`
+          : narrow
+            ? `${zh ? '空氣' : 'Air'} · ${formatAutoPrefix(bScale, 'T')}`
+            : zh
+              ? `空氣芯 · 滿量程 ${formatAutoPrefix(bScale, 'T')}`
+              : `Air · Scale ${formatAutoPrefix(bScale, 'T')}`,
+        narrow ? w - 8 : padL + gwPlot,
+        8
+      );
       ctx.restore();
 
-      ctx.strokeStyle = C.cyan;
-      ctx.lineWidth = 2.2;
+      // Grid & axes confined to gwPlot so log10 bar sits cleanly right
+      ctx.strokeStyle = C.grid;
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (gh * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(padL + gwPlot, y);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = C.axis;
       ctx.beginPath();
+      ctx.moveTo(padL, padT);
+      ctx.lineTo(padL, padT + gh);
+      ctx.lineTo(padL + gwPlot, padT + gh);
+      ctx.stroke();
+
+      const yBase = padT + gh;
+      const yOf = (bVal) => yBase - Math.min(1, Math.max(0, bVal / bScale)) * gh * 0.92;
+      const xOf = (xM) => padL + ((xM + span / 2) / span) * gwPlot;
+      const xL = xOf(-solLen / 2);
+      const xR = xOf(solLen / 2);
+
+      // Coil mouth markers (±ℓ/2)
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = 'rgba(148,163,184,0.45)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(xL, padT);
+      ctx.lineTo(xL, yBase);
+      ctx.moveTo(xR, padT);
+      ctx.lineTo(xR, yBase);
+      ctx.stroke();
+
+      // Sample curve points across [-span/2, +span/2]
+      const pts = [];
+      const airPts = [];
       for (let i = 0; i <= 120; i++) {
         const u = i / 120;
         const xM = (u - 0.5) * span;
-        const y = res.B_center < 1e-9 ? padT + gh : padT + gh - (res.sampleAxialB(xM) / bMax) * gh * 0.92;
-        const x = padL + u * gw;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        const bVal = res.B_center < 1e-9 ? 0 : res.sampleAxialB(xM);
+        pts.push([padL + u * gwPlot, yOf(bVal)]);
+        if (s.s1SoftIron) {
+          const bAirAtX = res.B_center < 1e-9 ? 0 : bVal / Math.max(1, res.muR);
+          airPts.push([padL + u * gwPlot, yOf(bAirAtX)]);
+        }
       }
+
+      // Area gradient fill under active curve
+      ctx.setLineDash([]);
+      const grad = ctx.createLinearGradient(0, padT, 0, yBase);
+      if (s.s1SoftIron) {
+        grad.addColorStop(0, 'rgba(245,158,11,0.30)');
+        grad.addColorStop(1, 'rgba(34,211,238,0.04)');
+      } else {
+        grad.addColorStop(0, 'rgba(34,211,238,0.16)');
+        grad.addColorStop(1, 'rgba(34,211,238,0.02)');
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(padL, yBase);
+      for (const [px, py] of pts) ctx.lineTo(px, py);
+      ctx.lineTo(padL + gwPlot, yBase);
+      ctx.closePath();
+      ctx.fill();
+
+      // Same-scale air baseline when soft iron core is inserted
+      if (s.s1SoftIron && res.B_center > 1e-9) {
+        ctx.strokeStyle = 'rgba(34,211,238,0.72)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        airPts.forEach(([px, py], i) => {
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Active B(x) stroke
+      ctx.strokeStyle = s.s1SoftIron ? '#38bdf8' : C.cyan;
+      ctx.lineWidth = s.s1SoftIron ? 2.6 : 2.1;
+      ctx.beginPath();
+      pts.forEach(([px, py], i) => {
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
       ctx.stroke();
-      ctx.fillStyle = C.muted;
+
+      // Dynamic B/2 dashed line & peak highlight
+      const yPeak = yOf(res.B_center);
+      const yHalf = yOf(res.B_center * 0.5);
+      if (res.B_center > 1e-9) {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = 'rgba(245,158,11,0.72)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(padL, yHalf);
+        ctx.lineTo(padL + gwPlot, yHalf);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = C.gold;
+        ctx.font = '9px system-ui';
+        ctx.textAlign = 'left';
+        ctx.fillText('B/2', padL + 3, Math.max(padT + 8, yHalf - 4));
+
+        // Center peak dot & readout pill
+        const cxPlot = padL + gwPlot * 0.5;
+        ctx.fillStyle = s.s1SoftIron ? C.gold : C.cyan;
+        ctx.beginPath();
+        ctx.arc(cxPlot, yPeak, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        const peakTxt = formatAutoPrefix(res.B_center, 'T');
+        ctx.font = '700 9.5px system-ui';
+        const ptw = ctx.measureText(peakTxt).width + 8;
+        const pby = Math.max(padT + 1, yPeak - 17);
+        ctx.fillStyle = 'rgba(9,13,22,0.88)';
+        ctx.fillRect(cxPlot - ptw / 2, pby, ptw, 13);
+        ctx.fillStyle = s.s1SoftIron ? '#fde68a' : '#cffafe';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(peakTxt, cxPlot, pby + 6.5);
+
+        // Upward ×200 gain arrow & pill when iron core is inserted
+        if (s.s1SoftIron) {
+          const ax = xR + Math.min(26, Math.max(10, (padL + gwPlot - xR) * 0.35));
+          const yAirTop = yOf(res.B_air);
+          if (yAirTop - yPeak > 20 && ax < padL + gwPlot - 18) {
+            drawArrow2D(ctx, ax, yAirTop - 2, ax, yPeak + 4, C.gold, 1.8);
+          }
+          const badgeTxt = narrow ? '▲ ×200' : (zh ? '▲ ×200 軟鐵芯' : '▲ ×200 Iron');
+          ctx.font = '700 9px system-ui';
+          const btw = ctx.measureText(badgeTxt).width + 8;
+          const bxPrefer = ax + 7 + btw <= padL + gwPlot - 2 ? ax + 7 : Math.max(padL + 28, ax - btw - 6);
+          const bx = Math.min(padL + gwPlot - btw - 2, bxPrefer);
+          const by = Math.min(yBase - 28, Math.max(padT + 16, (yPeak + yAirTop) * 0.5 - 6));
+          ctx.fillStyle = 'rgba(15,23,42,0.92)';
+          ctx.strokeStyle = 'rgba(245,158,11,0.75)';
+          ctx.lineWidth = 1;
+          ctx.fillRect(bx, by, btw, 13);
+          ctx.strokeRect(bx, by, btw, 13);
+          ctx.fillStyle = '#fde68a';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeTxt, bx + btw / 2, by + 6.5);
+        }
+      }
+
+      // Axis ticks
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = s.s1SoftIron ? C.gold : C.muted;
       ctx.font = '9.5px system-ui';
       ctx.textAlign = 'right';
-      ctx.fillText(res.B_center < 1e-9 ? '0.00 T' : formatAutoPrefix(bMax, 'T'), padL - 5, padT + 7);
+      ctx.fillText(formatAutoPrefix(bScale, 'T'), padL - 5, padT + 7);
+      ctx.fillStyle = C.muted;
+      ctx.fillText('0', padL - 5, yBase);
+      ctx.textAlign = 'center';
+      ctx.fillText('−ℓ/2', xL, h - 6);
+      ctx.fillText('+ℓ/2', xR, h - 6);
+      if (s.s1SoftIron && res.B_air > 1e-9 && xL - padL > 92) {
+        ctx.font = '9px system-ui';
+        ctx.fillStyle = 'rgba(34,211,238,0.85)';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${zh ? '空氣芯' : 'Air'}: ${formatAutoPrefix(res.B_air, 'T')}`, padL + 3, h - 6);
+      }
+
+      // Right-side vertical log10(B) Absolute Intensity Bar (0.1 mT -> 10 T, 5 decades)
+      if (barW > 0) {
+        const bx = padL + gwPlot + 14;
+        const bwBar = 10;
+        const logMin = -4; // 0.1 mT
+        const logMax = 1;  // 10 T
+        const yLog = (bVal) => {
+          const lv = Math.min(logMax, Math.max(logMin, Math.log10(Math.max(bVal, 1e-5))));
+          return yBase - ((lv - logMin) / (logMax - logMin)) * gh;
+        };
+
+        ctx.fillStyle = 'rgba(15,23,42,0.9)';
+        ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+        ctx.lineWidth = 1;
+        ctx.fillRect(bx, padT, bwBar, gh);
+        ctx.strokeRect(bx, padT, bwBar, gh);
+
+        if (res.B_air > 1e-6) {
+          const yAir = yLog(res.B_air);
+          // Cool cyan base up to B_air
+          ctx.fillStyle = 'rgba(34,211,238,0.85)';
+          ctx.fillRect(bx + 1, yAir, bwBar - 2, Math.max(1, yBase - yAir));
+          if (s.s1SoftIron && res.B_center > res.B_air) {
+            const yIron = yLog(res.B_center);
+            const gBar = ctx.createLinearGradient(0, yIron, 0, yAir);
+            gBar.addColorStop(0, '#f59e0b');
+            gBar.addColorStop(1, '#22d3ee');
+            ctx.fillStyle = gBar;
+            ctx.fillRect(bx + 1, yIron, bwBar - 2, Math.max(2, yAir - yIron));
+            ctx.fillStyle = '#fde68a';
+            ctx.fillRect(bx - 2, yIron - 1, bwBar + 4, 2.5);
+          }
+          ctx.fillStyle = '#67e8f9';
+          ctx.fillRect(bx - 2, yAir - 1, bwBar + 4, 2);
+        }
+
+        ctx.fillStyle = C.muted;
+        ctx.font = '8px system-ui';
+        ctx.textAlign = 'left';
+        ctx.fillText('10T', bx + bwBar + 3, padT + 4);
+        ctx.fillText('0.1T', bx + bwBar + 3, yLog(0.1) + 3);
+        ctx.fillText('1mT', bx + bwBar + 3, yLog(1e-3) + 3);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = s.s1SoftIron ? C.gold : C.cyan;
+        ctx.fillText('log B', bx + bwBar / 2, h - 6);
+      }
+      ctx.restore();
     } else if (s.s1Mode === 'coil') {
       drawTitle(ctx, zh ? '圓形線圈圓心 B(I) ∝ |I| (N=10, R=6.00 cm)' : 'Coil Center B(I) ∝ |I| (N=10, R=6.00 cm)');
       const mu0 = 4 * Math.PI * 1e-7;

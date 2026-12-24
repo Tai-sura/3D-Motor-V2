@@ -436,6 +436,8 @@ export class EmSceneEngine {
     this.onS1ProbeDrag = null;
     this.rightGripSolenoid = null;
     this._catapultCacheKey = '';
+    this._solGeomKey = '';
+    this._solFieldLenKey = '';
     this._probeRaycaster = new THREE.Raycaster();
     this._probePointer = new THREE.Vector2();
     this._probePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -803,19 +805,18 @@ export class EmSceneEngine {
       coilBeads.push(b);
     }
 
-    // Long Solenoid sub-group (stretchable coils/core/field + unstretched grip hand & N/S badges)
+    // Long Solenoid sub-group (dynamically rebuilt helix/core/field + unstretched grip hand & N/S badges)
     const solenoid = new THREE.Group();
     const solStretchGroup = new THREE.Group();
-    const helixPts = [];
-    const turns = 12;
-    const len = 2.6;
-    for (let i = 0; i <= 260; i++) {
-      const t = i / 260;
-      const a = t * turns * Math.PI * 2;
-      helixPts.push(new THREE.Vector3((t - 0.5) * len, Math.cos(a) * 0.48, Math.sin(a) * 0.48));
-    }
-    const solCurve = new THREE.CatmullRomCurve3(helixPts);
-    const solMesh = makeMesh(new THREE.TubeGeometry(solCurve, 260, 0.036, 10, false), copperMat);
+    const solFieldMat = new THREE.MeshStandardMaterial({
+      color: VEC_COLORS.B,
+      emissive: 0x0891b2,
+      emissiveIntensity: 0.4,
+      roughness: 0.3,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const solMesh = makeMesh(new THREE.BufferGeometry(), copperMat);
     solStretchGroup.add(solMesh);
 
     const ironCore = makeMesh(
@@ -825,10 +826,12 @@ export class EmSceneEngine {
         bumpMap: this.tex.lam.bumpMap,
         bumpScale: 0.02,
         roughnessMap: this.tex.lam.roughnessMap,
-        metalness: 0.65,
-        roughness: 0.42,
+        metalness: 0.72,
+        roughness: 0.36,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.14,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.56,
         depthWrite: false,
       })
     );
@@ -836,28 +839,31 @@ export class EmSceneEngine {
     solStretchGroup.add(ironCore);
 
     const solFieldGroup = new THREE.Group();
-    for (const yOff of [-0.22, 0, 0.22]) {
-      for (const zOff of [-0.2, 0.2]) {
-        if (yOff !== 0 && zOff !== 0) continue;
-        const arr = createVectorArrow(VEC_COLORS.B, 0.022, 0.06, 0.16);
-        arr.rotation.z = -Math.PI / 2;
-        arr.position.set(-1.05, yOff, zOff);
-        arr.setLength(2.1);
-        solFieldGroup.add(arr);
-      }
+    const axialOffsets = [
+      [0, 0],
+      [0, 0.18],
+      [0, -0.18],
+      [0.2, 0],
+      [-0.2, 0],
+      [0.17, 0.17],
+      [0.17, -0.17],
+      [-0.17, 0.17],
+      [-0.17, -0.17],
+    ];
+    const solAxialArrows = [];
+    for (const [yOff, zOff] of axialOffsets) {
+      const arr = createVectorArrow(VEC_COLORS.B, 0.022, 0.06, 0.16);
+      arr.rotation.z = -Math.PI / 2;
+      arr.position.set(-0.88, yOff, zOff);
+      arr.setLength(1.76);
+      solFieldGroup.add(arr);
+      solAxialArrows.push(arr);
     }
-    // Smooth elliptical outer return field loops
-    for (const sgn of [-1, 1]) {
-      const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-1.05, sgn * 0.22, 0),
-        new THREE.Vector3(-1.45, sgn * 0.52, 0),
-        new THREE.Vector3(-1.15, sgn * 0.96, 0),
-        new THREE.Vector3(0, sgn * 1.18, 0),
-        new THREE.Vector3(1.15, sgn * 0.96, 0),
-        new THREE.Vector3(1.45, sgn * 0.52, 0),
-        new THREE.Vector3(1.05, sgn * 0.22, 0),
-      ]);
-      solFieldGroup.add(makeMesh(new THREE.TubeGeometry(curve, 56, 0.015, 8, false), cyanMat, { cast: false }));
+    const solOuterLoops = [];
+    for (let i = 0; i < 6; i++) {
+      const m = makeMesh(new THREE.BufferGeometry(), solFieldMat, { cast: false });
+      solFieldGroup.add(m);
+      solOuterLoops.push(m);
     }
     solStretchGroup.add(solFieldGroup);
 
@@ -871,8 +877,8 @@ export class EmSceneEngine {
 
     const solPoleN = makePoleSprite('N', '#dc2626');
     const solPoleS = makePoleSprite('S', '#2563eb');
-    solPoleN.position.set(1.45, 0.78, 0);
-    solPoleS.position.set(-1.45, 0.78, 0);
+    solPoleN.position.set(1.22, 0.78, 0);
+    solPoleS.position.set(-1.22, 0.78, 0);
     const solGripSlot = new THREE.Group();
     solGripSlot.position.set(0, -0.04, 0.64);
     solGripSlot.visible = false;
@@ -900,7 +906,15 @@ export class EmSceneEngine {
       coilBeads,
       solenoid,
       solStretchGroup,
-      solCurve,
+      solMesh,
+      solFieldMat,
+      solAxialArrows,
+      solOuterLoops,
+      solCurve: null,
+      solVisTurns: 0,
+      solSceneLen: 0,
+      solActiveArrows: 0,
+      solActiveLoops: 0,
       ironCore,
       solFieldGroup,
       solBeads,
@@ -908,6 +922,7 @@ export class EmSceneEngine {
       solPoleS,
       solGripSlot,
     };
+    this._rebuildSolenoidGeometry(this.s1, 12, 2.0);
   }
 
   // -------------------------------------------------------------------------
@@ -2064,6 +2079,62 @@ export class EmSceneEngine {
     });
   }
 
+  _rebuildSolenoidGeometry(o, visTurns, lenScene) {
+    const geomKey = `${visTurns}|${lenScene.toFixed(3)}`;
+    if (this._solGeomKey !== geomKey) {
+      this._solGeomKey = geomKey;
+      const helixPts = [];
+      const steps = Math.max(120, visTurns * 20);
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const a = t * visTurns * Math.PI * 2;
+        helixPts.push(new THREE.Vector3((t - 0.5) * lenScene, Math.cos(a) * 0.48, Math.sin(a) * 0.48));
+      }
+      const curve = new THREE.CatmullRomCurve3(helixPts);
+      const wireR = THREE.MathUtils.clamp(Math.min(0.036, (lenScene / visTurns) * 0.34), 0.018, 0.036);
+      if (o.solMesh.geometry) o.solMesh.geometry.dispose();
+      o.solMesh.geometry = new THREE.TubeGeometry(curve, steps, wireR, 10, false);
+      o.solCurve = curve;
+    }
+
+    const lenKey = lenScene.toFixed(3);
+    if (this._solFieldLenKey !== lenKey) {
+      this._solFieldLenKey = lenKey;
+      const halfL = lenScene * 0.44;
+      const mouthX = lenScene * 0.5 + 0.34;
+      const midX = lenScene * 0.42;
+      const loopSpecs = [
+        { plane: 'xy', sgn: 1, rMid: 1.12, rEnd: 0.52 },
+        { plane: 'xy', sgn: -1, rMid: 1.12, rEnd: 0.52 },
+        { plane: 'xy', sgn: 1, rMid: 0.84, rEnd: 0.44 },
+        { plane: 'xy', sgn: -1, rMid: 0.84, rEnd: 0.44 },
+        { plane: 'xz', sgn: 1, rMid: 1.06, rEnd: 0.50 },
+        { plane: 'xz', sgn: -1, rMid: 1.06, rEnd: 0.50 },
+      ];
+      o.solOuterLoops.forEach((mesh, idx) => {
+        const sp = loopSpecs[idx];
+        const pt = (x, a, b) =>
+          sp.plane === 'xy' ? new THREE.Vector3(x, sp.sgn * a, b) : new THREE.Vector3(x, b, sp.sgn * a);
+        const loopCurve = new THREE.CatmullRomCurve3([
+          pt(-halfL, 0.18, 0),
+          pt(-mouthX, sp.rEnd, 0),
+          pt(-midX, sp.rMid * 0.84, 0),
+          pt(0, sp.rMid, 0),
+          pt(midX, sp.rMid * 0.84, 0),
+          pt(mouthX, sp.rEnd, 0),
+          pt(halfL, 0.18, 0),
+        ]);
+        if (mesh.geometry) mesh.geometry.dispose();
+        mesh.geometry = new THREE.TubeGeometry(loopCurve, 48, 0.015, 8, false);
+      });
+      const arrLen = lenScene * 0.88;
+      o.solAxialArrows.forEach((arr) => {
+        arr.position.x = -halfL;
+        arr.setLength(arrLen);
+      });
+    }
+  }
+
   _syncS1(s, p) {
     const o = this.s1;
     o.straight.visible = s.s1Mode === 'wire';
@@ -2176,8 +2247,10 @@ export class EmSceneEngine {
     } else {
       o.paperCueGroup.visible = false;
       const solLen = THREE.MathUtils.clamp(Number(s.s1SolLength) || 0.2, 0.08, 0.4);
-      const lenScale = THREE.MathUtils.clamp(solLen / 0.2, 0.65, 1.35);
-      o.solStretchGroup.scale.set(lenScale, 1, 1);
+      const visTurns = Math.round(THREE.MathUtils.clamp(4 + ((s.s1Turns - 40) / 360) * 18, 4, 22));
+      const lenScene = THREE.MathUtils.clamp(1.2 + ((solLen - 0.08) / 0.32) * 2.0, 1.2, 3.2);
+      o.solStretchGroup.scale.set(1, 1, 1);
+      this._rebuildSolenoidGeometry(o, visTurns, lenScene);
 
       const res = computeSolenoidB({
         I,
@@ -2185,23 +2258,76 @@ export class EmSceneEngine {
         length: solLen,
         softIronCore: s.s1SoftIron,
       });
-      o.ironCore.position.x = THREE.MathUtils.lerp(o.ironCore.position.x, s.s1SoftIron ? 0 : 2.15, 0.16);
-      o.ironCore.visible = s.s1SoftIron || o.ironCore.position.x < 1.95;
+
+      const coreScaleX = (lenScene * 0.92) / 2.35;
+      o.ironCore.scale.set(coreScaleX, 1, 1);
+      const coreTargetX = s.s1SoftIron ? 0 : lenScene * 0.95 + 1.25;
+      o.ironCore.position.x = THREE.MathUtils.lerp(o.ironCore.position.x, coreTargetX, 0.16);
+      o.ironCore.visible = s.s1SoftIron || o.ironCore.position.x < lenScene * 0.85 + 0.95;
+      if (o.ironCore.material) {
+        o.ironCore.material.emissiveIntensity = s.s1SoftIron && Math.abs(I) > 0.05 ? 0.16 : 0.02;
+      }
+
+      let activeArrows = 0;
+      let activeLoops = 0;
+      if (Math.abs(I) >= 0.05) {
+        if (s.s1SoftIron) {
+          activeArrows = res.B_center >= 0.4 ? 9 : 7;
+          activeLoops = res.B_center >= 0.8 ? 6 : 4;
+        } else {
+          activeArrows = res.B_air >= 0.018 ? 5 : res.B_air >= 0.004 ? 3 : 1;
+          activeLoops = res.B_air >= 0.018 ? 4 : 2;
+        }
+      }
       o.solFieldGroup.visible = showB && res.polarity !== 'none';
       o.solFieldGroup.rotation.y = sign > 0 ? 0 : Math.PI;
+      const arrThick = s.s1SoftIron ? 1.16 : 0.9;
+      o.solAxialArrows.forEach((arr, idx) => {
+        arr.visible = showB && idx < activeArrows;
+        arr.scale.x = arrThick;
+        arr.scale.z = arrThick;
+      });
+      o.solOuterLoops.forEach((loop, idx) => {
+        loop.visible = showB && idx < activeLoops;
+      });
+      if (o.solFieldMat) {
+        if (s.s1SoftIron) {
+          o.solFieldMat.color.setHex(0x67e8f9);
+          o.solFieldMat.emissive.setHex(0x22d3ee);
+          o.solFieldMat.emissiveIntensity = 0.92;
+          o.solFieldMat.opacity = 0.95;
+        } else {
+          o.solFieldMat.color.setHex(0x22d3ee);
+          o.solFieldMat.emissive.setHex(0x0891b2);
+          o.solFieldMat.emissiveIntensity = 0.34;
+          o.solFieldMat.opacity = 0.56;
+        }
+      }
+
       o.solBeads.forEach((b, i) => {
-        b.visible = !hideI && Math.abs(I) > 0.05 && animFlow;
-        const t = ((this.pulseTime * spd * 0.18 * sign + i / o.solBeads.length) % 1 + 1) % 1;
-        b.position.copy(o.solCurve.getPoint(t));
+        b.visible = !hideI && Math.abs(I) > 0.05 && animFlow && Boolean(o.solCurve);
+        if (o.solCurve) {
+          const t = ((this.pulseTime * spd * 0.18 * sign + i / o.solBeads.length) % 1 + 1) % 1;
+          b.position.copy(o.solCurve.getPoint(t));
+        }
       });
 
-      // 3D floating N / S polarity sprites (swap cleanly with current sign, hidden under mask.B)
+      // 3D floating N / S polarity sprites (swap cleanly with current sign, scale subtly with B)
       const showPoles = showB && res.polarity !== 'none';
       o.solPoleN.visible = showPoles;
       o.solPoleS.visible = showPoles;
-      const poleX = 1.38 * lenScale;
+      const poleX = lenScene * 0.5 + 0.22;
+      const bNorm = Math.min(1, Math.max(0, (Math.log10(Math.max(res.B_center, 1e-4)) + 4) / 5));
+      const poleScale = 0.38 + 0.14 * bNorm;
       o.solPoleN.position.set(sign > 0 ? poleX : -poleX, 0.78, 0);
       o.solPoleS.position.set(sign > 0 ? -poleX : poleX, 0.78, 0);
+      o.solPoleN.scale.set(poleScale, poleScale, 1);
+      o.solPoleS.scale.set(poleScale, poleScale, 1);
+
+      o.solVisTurns = visTurns;
+      o.solSceneLen = Number(lenScene.toFixed(3));
+      o.solActiveArrows = showB ? activeArrows : 0;
+      o.solActiveLoops = showB ? activeLoops : 0;
 
       // Right-Hand Grip Rule gripping the solenoid (thumb +X when I > 0 -> N pole on right)
       const wantSolHand = showH && !hideI && Math.abs(I) > 0.05;
@@ -2779,6 +2905,10 @@ export class EmSceneEngine {
       s1VectorsVisible: Boolean(s1.probeVec && s1.probeVec.visible),
       s1HandVisible: Boolean((s1.gripCue && s1.gripCue.visible) || (s1.gripHandSlot && s1.gripHandSlot.visible)),
       s1SolenoidHandVisible: Boolean(s1.solGripSlot && s1.solGripSlot.visible),
+      s1SolenoidVisTurns: Number(s1.solVisTurns || 0),
+      s1SolenoidSceneLen: Number(s1.solSceneLen || 0),
+      s1SolenoidActiveArrows: Number(s1.solActiveArrows || 0),
+      s1SolenoidActiveLoops: Number(s1.solActiveLoops || 0),
       s2CatapultVisible: Boolean(s2.catapultGroup && s2.catapultGroup.visible),
       s2BFieldVisible: Boolean(
         (s2.single && s2.single.visible && s2.singleBArrows && s2.singleBArrows.some((a) => a.visible)) ||
