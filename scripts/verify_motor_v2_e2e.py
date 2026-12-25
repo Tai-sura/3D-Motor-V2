@@ -11,6 +11,7 @@ and Rule 31 negative DOM/HTML checks.
 import json
 import os
 import sys
+sys.dont_write_bytecode = True
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 

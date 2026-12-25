@@ -23,6 +23,10 @@ const BANNED_STRINGS = [
   'github.io',
   'github.com',
   'squarespace',
+  // Track-4 Cantonese TTS phonetic hack leaks (must never appear in UI/subtitles)
+  '眾服',
+  '誰值',
+  '嘅源',
 ];
 
 function collectDefaultFiles() {
