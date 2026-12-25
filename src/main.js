@@ -51,6 +51,7 @@ const CAM_PRESETS = {
   },
   s1: { pos: [2.6, 2.0, 3.8], target: [0, 0, 0] },
   s2: { pos: [2.4, 1.85, 3.9], target: [0, 0, 0] },
+  s2ParallelTop: { pos: [1.35, 3.65, 2.55], target: [0.0, 0.15, -0.05] },
   s2Charge: { pos: [2.45, 3.25, 3.35], target: [0, -0.05, 0] },
   s5: { pos: [3.05, 1.95, 4.45], target: [0, -0.14, 0.08] },
 };
@@ -75,9 +76,12 @@ function getMachineCamForExplode(camName, explodeT) {
   };
 }
 
-function getAllowedCamPresets(station = state.station, s1Mode = state.sci.s1Mode) {
+function getAllowedCamPresets(station = state.station, s1Mode = state.sci.s1Mode, s2Mode = state.sci.s2Mode) {
   if (station === 1 && s1Mode === 'wire') {
     return ['iso', 'front', 'paper-front', 'paper-back'];
+  }
+  if (station === 2 && s2Mode === 'parallel') {
+    return ['iso', 'top-proof', 'front'];
   }
   if (station === 0 || station === 3 || station === 4) {
     return ['iso', 'front', 'comm', 'back'];
@@ -98,10 +102,13 @@ function isPortraitStage() {
 function applyPortraitFraming(cam, station, camName, explodeT) {
   const aspect = getStageAspect();
   if (aspect >= 0.95) return cam;
+  const isParTop = station === 2 && state.sci.s2Mode === 'parallel' && camName === 'top-proof';
   const target = (station === 0 && camName === 'iso' && explodeT < 0.15)
     ? [0, -0.1, 0]
     : cam.target;
-  const scale = Math.min(1.52, Math.max(1.18, 0.96 / Math.max(0.55, aspect)));
+  const scale = isParTop
+    ? Math.min(2.25, Math.max(1.35, 1.24 / Math.max(0.52, aspect)))
+    : Math.min(1.52, Math.max(1.18, 0.96 / Math.max(0.55, aspect)));
   const pos = target.map((tVal, i) => tVal + (cam.pos[i] - tVal) * scale);
   return { pos, target, up: cam.up || [0, 1, 0] };
 }
@@ -139,6 +146,8 @@ function getCameraForStation(station, camName = 'iso', explodeT = 0) {
     cam = { pos: [0, 4.05, 0.001], target: [0, 0, 0], up: [0, 0, -1] };
   } else if (station === 1 && state.sci.s1Mode === 'wire' && camName === 'paper-back') {
     cam = { pos: [0, -4.05, 0.001], target: [0, 0, 0], up: [0, 0, -1] };
+  } else if (station === 2 && state.sci.s2Mode === 'parallel' && camName === 'top-proof') {
+    cam = { pos: CAM_PRESETS.s2ParallelTop.pos, target: CAM_PRESETS.s2ParallelTop.target, up: [0, 1, 0] };
   } else if (camName === 'front') {
     if (station === 2 && state.sci.s2Mode === 'wire') {
       cam = { pos: [0, 0.12, 4.4], target: [0, 0, 0], up: [0, 1, 0] };
@@ -537,7 +546,7 @@ function refreshEngineLabels() {
   for (const [id, entry] of Object.entries(PART_INFO)) {
     partMap[id] = isZh() ? entry.zh : entry.en;
   }
-  engine.refreshLabels(state.station, state.prefs.lang, partMap);
+  engine.refreshLabels(state.station, state.prefs.lang, partMap, state.sci);
 }
 
 function updateMobileCaption(partId) {
@@ -776,6 +785,7 @@ function syncPaperBackState() {
 const CAM_LABEL_KEYS = {
   iso: 'camIso',
   front: 'camFront',
+  'top-proof': 'camTopProof',
   'paper-front': 'camPaperFront',
   'paper-back': 'camPaperBack',
   comm: 'camComm',
@@ -1044,7 +1054,9 @@ function renderStationControls() {
           const prevMode = s.s2Mode;
           s.s2Mode = v;
           if (v === 'parallel' && s.s2Current < 0) s.s2Current = Math.abs(s.s2Current);
+          syncCamHudUI();
           renderStationControls();
+          refreshEngineLabels();
           updateTelemetry();
           if (prevMode === 'charge' || v === 'charge') {
             const cam = getCameraForStation(2, state.pres.camPreset, 0);
@@ -1169,10 +1181,65 @@ function renderStationControls() {
             { value: false, label: zh ? '反向 (相斥)' : 'Opposite (Repel)' },
           ],
           s.s2SameDir,
-          (v) => { s.s2SameDir = v; renderStationControls(); updateTelemetry(); },
+          (v) => { s.s2SameDir = v; renderStationControls(); refreshEngineLabels(); updateTelemetry(); },
           'active-cyan'
         )
       );
+      const pView = s.s2ParallelView === 'net' ? 'net' : 'causal';
+      grp.appendChild(
+        mkSegGroup(
+          zh ? '分析視角' : 'Analysis View',
+          [
+            { value: 'causal', label: zh ? '分步因果 (B→F)' : 'Causal (B→F)' },
+            { value: 'net', label: zh ? '合成磁場 (密疏)' : 'Net Field' },
+          ],
+          pView,
+          (v) => {
+            s.s2ParallelView = v;
+            renderStationControls();
+            refreshEngineLabels();
+            updateTelemetry();
+          },
+          'active-cyan'
+        )
+      );
+      if (pView !== 'net') {
+        const pStep = Number(s.s2ParallelStep) || 3;
+        grp.appendChild(
+          mkSegGroup(
+            zh ? '分步推導' : 'Causal Steps',
+            [
+              { value: 1, label: zh ? '① 右手求 B' : '① R-Hand B' },
+              { value: 2, label: zh ? '② 左手求 F' : '② L-Hand F' },
+              { value: 3, label: zh ? '③ 雙線合力' : '③ Both F' },
+            ],
+            pStep,
+            (v) => {
+              s.s2ParallelStep = Number(v);
+              renderStationControls();
+              refreshEngineLabels();
+              updateTelemetry();
+            }
+          )
+        );
+        const pTgt = Number(s.s2ParallelTarget) === 1 ? 1 : 2;
+        grp.appendChild(
+          mkSegGroup(
+            zh ? '受力分析對象' : 'Target Wire',
+            [
+              { value: 2, label: zh ? '導線 2 (B₁→F₂)' : 'Wire 2 (B₁→F₂)' },
+              { value: 1, label: zh ? '導線 1 (B₂→F₁)' : 'Wire 1 (B₂→F₁)' },
+            ],
+            pTgt,
+            (v) => {
+              s.s2ParallelTarget = Number(v);
+              renderStationControls();
+              refreshEngineLabels();
+              updateTelemetry();
+            }
+          )
+        );
+      }
     } else if (s.s2Mode === 'wire' || s.s2Mode === 'charge') {
       const s2AngWrap = mkSlider(
         zh ? '夾角 θ (相對 B)' : 'Angle θ to B',
@@ -1880,8 +1947,29 @@ function updateTelemetry() {
         bCls
       );
     } else if (s.s2Mode === 'parallel') {
+      const viewMode = s.s2ParallelView === 'net' ? 'net' : 'causal';
+      const step = viewMode === 'net' ? 3 : (Number(s.s2ParallelStep) || 3);
+      const targetWire = Number(s.s2ParallelTarget) === 1 ? 1 : 2;
+      const srcWire = targetWire === 1 ? 2 : 1;
+      const bSub = srcWire === 1 ? '₁' : '₂';
+      const iSub = targetWire === 1 ? '₁' : '₂';
+      const s1 = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
+      const s2 = Math.abs(s.s2Current2) < 1e-6 ? 0 : s.s2SameDir ? s1 : -s1;
+      const sSrc = srcWire === 1 ? s1 : s2;
+      const sTgt = targetWire === 1 ? s1 : s2;
+      const bZSign = -sSrc * Math.sign(targetWire === 2 ? 1 : -1);
+      const bDirZh = bZSign < 0 ? '入紙面 ⊗（俯視向上 ↑）' : '出紙面 ⊙（俯視向下 ↓）';
+      const bDirEn = bZSign < 0 ? 'into plane ⊗ (top-down ↑)' : 'out of plane ⊙ (top-down ↓)';
+      const fWordZh = targetWire === 2
+        ? (snap.interaction === 'attract' ? '向左拉 ←' : '向右推 →')
+        : (snap.interaction === 'attract' ? '向右拉 →' : '向左推 ←');
+      const fWordEn = targetWire === 2
+        ? (snap.interaction === 'attract' ? 'pulls LEFT ←' : 'pushes RIGHT →')
+        : (snap.interaction === 'attract' ? 'pulls RIGHT →' : 'pushes LEFT ←');
       const fStr = mask.F ? '???' : formatAutoPrefix(snap.F, 'N');
       const fpmStr = mask.F ? '???' : `${formatAutoPrefix(snap.forcePerMeter, 'N')} m⁻¹`;
+      const bVal = targetWire === 2 ? snap.B1at2 : snap.B2at1;
+      const bKey = targetWire === 2 ? 'B₁ at 2' : 'B₂ at 1';
       const label = mask.F
         ? '???'
         : snap.interaction === 'attract'
@@ -1889,14 +1977,62 @@ function updateTelemetry() {
           : snap.interaction === 'repel'
             ? (zh ? '互相排斥' : 'Repel')
             : 'F = 0';
+
+      let banner = '';
+      let bCls = '';
+      if (viewMode === 'net') {
+        if (snap.interaction === 'attract') {
+          banner = zh
+            ? '合成磁場（密疏法）：兩線之間磁場互相抵消（疏）、外側較密 → 向內擠壓相吸。'
+            : 'Net field view: field cancels between wires (weak) and bunches outside → inward attraction.';
+          bCls = 'status-ok';
+        } else if (snap.interaction === 'repel') {
+          banner = zh
+            ? '合成磁場（密疏法）：兩線之間磁場互相疊加（密）、外側較疏 → 向外推開相斥。'
+            : 'Net field view: field reinforces between wires (dense) vs weaker outside → outward repulsion.';
+          bCls = '';
+        }
+      } else if (sSrc === 0) {
+        banner = zh
+          ? `導線 ${srcWire} 無電流（I${bSub} = 0），未能產生磁場 B${bSub}。`
+          : `Wire ${srcWire} carries I${bSub} = 0, so B${bSub} = 0.`;
+      } else if (step === 1) {
+        banner = zh
+          ? `① 右手握拳：I${bSub} 沿導線 ${srcWire} → 穿過導線 ${targetWire} 的磁場 B${bSub} 方向為${bDirZh}。`
+          : `① Right-Hand Grip: I${bSub} on Wire ${srcWire} makes B${bSub} at Wire ${targetWire} point ${bDirEn}.`;
+        bCls = 'status-swap';
+      } else if (step === 2 && snap.interaction !== 'zero') {
+        banner = zh
+          ? `② 弗萊明左手（俯視）：食指 B${bSub}（${bZSign < 0 ? '↑ / −Z' : '↓ / +Z'}）＋中指 I${iSub}（${sTgt > 0 ? '⊙ / +Y' : '⊗ / −Y'}）⇒ 拇指 F${iSub} ${fWordZh}。`
+          : `② Fleming Left-Hand (top-down): B${bSub} (${bZSign < 0 ? '↑ / −Z' : '↓ / +Z'}) + I${iSub} (${sTgt > 0 ? '⊙ / +Y' : '⊗ / −Y'}) ⇒ thumb F${iSub} ${fWordEn}.`;
+        bCls = '';
+      } else if (snap.unequalCurrents && !mask.F) {
+        banner = zh
+          ? '牛頓第三定律必考陷阱：即使 I₁ ≠ I₂（B₁ ≠ B₂），兩線受力大小必然相等 F₁ = F₂（因 F ∝ I₁I₂）！'
+          : "Newton's 3rd Law trap: even when I₁ ≠ I₂ (B₁ ≠ B₂), both wires feel equal force F₁ = F₂ (F ∝ I₁I₂)!";
+        bCls = '';
+      } else if (snap.interaction === 'attract') {
+        banner = zh
+          ? `③ 同向相吸（F₁ = F₂）：導線 1 的 B₁ 令導線 2 向左拉，對稱地導線 2 的 B₂ 令導線 1 向右拉。`
+          : '③ Same-direction attraction (F₁ = F₂): B₁ pulls Wire 2 left, and B₂ pulls Wire 1 right.';
+        bCls = 'status-ok';
+      } else if (snap.interaction === 'repel') {
+        banner = zh
+          ? `③ 反向相斥（F₁ = F₂）：B${bSub} 方向未變，只因 I${iSub} 反轉，受力即刻反轉向外排斥。`
+          : `③ Opposite-direction repulsion (F₁ = F₂): B${bSub} stays fixed while flipped I${iSub} reverses the force outward.`;
+        bCls = '';
+      }
+
       setMetrics(
         [
           { k: 'F (L=0.5 m)', v: fStr, cls: 'is-violet' },
           { k: 'F / L', v: fpmStr },
-          { k: 'B₁ at 2', v: formatAutoPrefix(snap.B1at2, 'T'), cls: 'is-cyan' },
+          { k: bKey, v: mask.B ? '???' : formatAutoPrefix(bVal, 'T'), cls: 'is-cyan' },
           { k: zh ? '作用' : 'Action', v: label, cls: 'is-gold' },
         ],
-        `S2 · ${label} · ${fStr}`
+        `S2 · ${label} · ${fStr}`,
+        banner,
+        bCls
       );
     } else {
       const fStr = mask.F ? '???' : formatAutoPrefix(snap.F, 'N');
@@ -3539,7 +3675,9 @@ window.__sim = {
       const prevMode = state.sci.s2Mode;
       state.sci.s2Mode = m;
       if (m === 'parallel' && state.sci.s2Current < 0) state.sci.s2Current = Math.abs(state.sci.s2Current);
+      syncCamHudUI();
       renderStationControls();
+      refreshEngineLabels();
       updateTelemetry();
       if (prevMode === 'charge' || m === 'charge') {
         snapCamForStation(2);
@@ -3549,7 +3687,36 @@ window.__sim = {
   setS2ShowCatapult: (v) => { state.sci.s2ShowCatapult = Boolean(v); renderStationControls(); updateTelemetry(); },
   setS2Angle: (deg) => { state.sci.s2AngleDeg = Math.max(0, Math.min(180, Number(deg) || 0)); renderStationControls(); updateTelemetry(); },
   setS2FieldB: (bVal) => { state.sci.s2FieldB = Math.max(-0.8, Math.min(0.8, Number(bVal) || 0)); renderStationControls(); updateTelemetry(); },
-  setS2Current: (iVal) => { state.sci.s2Current = Math.max(-8, Math.min(8, Number(iVal) || 0)); renderStationControls(); updateTelemetry(); },
+  setS2Current: (iVal) => { state.sci.s2Current = Math.max(-8, Math.min(8, Number(iVal) || 0)); renderStationControls(); refreshEngineLabels(); updateTelemetry(); },
+  setS2Current2: (iVal) => { state.sci.s2Current2 = Math.max(0, Math.min(8, Number(iVal) || 0)); renderStationControls(); refreshEngineLabels(); updateTelemetry(); },
+  setS2SameDir: (same) => { state.sci.s2SameDir = Boolean(same); renderStationControls(); refreshEngineLabels(); updateTelemetry(); },
+  setS2ParallelView: (v) => {
+    if (v === 'causal' || v === 'net') {
+      state.sci.s2ParallelView = v;
+      renderStationControls();
+      refreshEngineLabels();
+      updateTelemetry();
+    }
+  },
+  setS2ParallelStep: (st) => {
+    const n = Number(st);
+    if (n === 1 || n === 2 || n === 3) {
+      state.sci.s2ParallelStep = n;
+      renderStationControls();
+      refreshEngineLabels();
+      updateTelemetry();
+    }
+  },
+  setS2ParallelTarget: (tgt) => {
+    const n = Number(tgt);
+    if (n === 1 || n === 2) {
+      state.sci.s2ParallelTarget = n;
+      renderStationControls();
+      refreshEngineLabels();
+      updateTelemetry();
+    }
+  },
+  setCamPreset: (name) => setCamPreset(name),
   jumpToAngle: (deg) => { state.sci.thetaRad = normalizeAngleRad((Number(deg) * Math.PI) / 180); state.pres.paused = true; motorOmega = 0; gapKickActive = false; renderStationControls(); updateTransportUI(); updateTelemetry(); },
   setRingType: (r) => {
     if (['commutator', 'slip', 'direct'].includes(r)) {

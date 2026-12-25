@@ -1206,6 +1206,7 @@ export function createParallelWiresFieldController() {
   const sharedGeos = new Set([chevGeo]);
   const mainMat = createFluxShaderMaterial({ alphaMin: 0.26, alphaMax: 0.90, pulseFreq: 4.0, pulseAmp: 0.45 });
   const echoMat = createFluxShaderMaterial({ alphaMin: 0.14, alphaMax: 0.48, planeWeight: 0.34, pulseFreq: 4.0, pulseAmp: 0.30, phase: 0.32 });
+  const highlightMat = createFluxShaderMaterial({ alphaMin: 0.56, alphaMax: 0.98, pulseFreq: 4.4, pulseAmp: 0.52 });
   const chevMatMain = new THREE.MeshBasicMaterial({ color: FLUX_COLORS.B_ARROW, transparent: true, opacity: 0.92, toneMapped: false });
 
   let cacheKey = '';
@@ -1254,20 +1255,79 @@ export function createParallelWiresFieldController() {
     return { pts, bVals, closed };
   };
 
-  const update = ({ half, I1, I2, sameDir, showB }) => {
+  const update = ({ half, I1, I2, sameDir, showB, viewMode = 'causal', targetWire = 2 }) => {
     const has1 = Math.abs(I1) > 0.05;
     const has2 = Math.abs(I2) > 0.05;
-    group.visible = showB && (has1 || has2);
-    if (!group.visible) return;
     const s1 = I1 >= 0 ? 1 : -1;
     const s2 = sameDir ? s1 : -s1;
+    const isCausal = viewMode !== 'net';
+    const srcWire = targetWire === 1 ? 2 : 1;
+    const hasSrc = srcWire === 1 ? has1 : has2;
+    const sSrc = srcWire === 1 ? s1 : s2;
+
+    if (!showB || (isCausal ? !hasSrc : (!has1 && !has2))) {
+      group.visible = false;
+      if (isCausal && !hasSrc) {
+        clearAndDisposeGroup(group, sharedGeos);
+        chevrons = [];
+        cacheKey = '';
+      }
+      return;
+    }
+    group.visible = true;
+
     const ratio = has1 ? Math.abs(I2) / Math.abs(I1) : 1.0;
-    const key = `${half.toFixed(2)}|${has1 ? s1 : 0}|${has2 ? s2 : 0}|${ratio.toFixed(1)}`;
+    const key = isCausal
+      ? `causal|${half.toFixed(2)}|${srcWire}|${sSrc}`
+      : `net|${half.toFixed(2)}|${has1 ? s1 : 0}|${has2 ? s2 : 0}|${ratio.toFixed(1)}`;
     if (key === cacheKey) return;
     cacheKey = key;
 
     clearAndDisposeGroup(group, sharedGeos);
     chevrons = [];
+
+    if (isCausal) {
+      const xSrc = srcWire === 1 ? -half : half;
+      const d = 2 * half;
+      const addCircle = (radius, y, mat, { rMin, rMax, nChev = 0, strength = 0.72, renderOrder = 3, chevScale = 0.85 } = {}) => {
+        const segs = 96;
+        const pts3 = [];
+        const strengths = [];
+        for (let i = 0; i < segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          // At a=0: (xSrc+r, 0), tangent = (0, -sSrc*r) => CCW from +Y when sSrc=+1
+          pts3.push(new THREE.Vector3(xSrc + radius * Math.cos(a), y, -sSrc * radius * Math.sin(a)));
+          strengths.push(strength);
+        }
+        const geo = buildStreamlineTube(pts3, strengths, { rMin, rMax, radialSegs: 10, closed: true });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.renderOrder = renderOrder;
+        group.add(mesh);
+        for (let k = 0; k < nChev; k++) {
+          const cm = makeChevronAtArc(geo.userData, (k + 0.16) / nChev, chevGeo, chevMatMain, chevScale, 1);
+          group.add(cm);
+          chevrons.push(cm);
+        }
+      };
+
+      // Inner context rings centered solely on source wire
+      const rIn1 = Math.max(0.18, d * 0.28);
+      const rIn2 = Math.max(0.32, d * 0.58);
+      if (rIn1 < d - 0.14) addCircle(rIn1, 0.15, echoMat, { rMin: 0.007, rMax: 0.011, nChev: 2, strength: 0.62, renderOrder: 2, chevScale: 0.72 });
+      if (rIn2 < d - 0.14 && rIn2 > rIn1 + 0.12) addCircle(rIn2, 0.15, echoMat, { rMin: 0.008, rMax: 0.012, nChev: 2, strength: 0.58, renderOrder: 2, chevScale: 0.76 });
+
+      // HERO pass-through ring hitting exact target wire center (r = d)
+      addCircle(d, 0.15, highlightMat, { rMin: 0.015, rMax: 0.023, nChev: 4, strength: 0.96, renderOrder: 5, chevScale: 1.05 });
+      addCircle(d, 0.72, echoMat, { rMin: 0.007, rMax: 0.012, nChev: 0, strength: 0.54, renderOrder: 2 });
+      addCircle(d, -0.46, echoMat, { rMin: 0.007, rMax: 0.012, nChev: 0, strength: 0.54, renderOrder: 2 });
+
+      // Outer context ring beyond target wire when room permits
+      const rOut = Math.min(2.45, d * 1.24);
+      if (rOut > d + 0.16) {
+        addCircle(rOut, 0.15, echoMat, { rMin: 0.006, rMax: 0.010, nChev: 2, strength: 0.42, renderOrder: 2, chevScale: 0.70 });
+      }
+      return;
+    }
 
     const w1 = has1 ? s1 * 1.0 : 0;
     const w2 = has2 ? s2 * (has1 ? THREE.MathUtils.clamp(ratio, 0.25, 2.5) : 1.0) : 0;
@@ -1371,10 +1431,10 @@ export function createParallelWiresFieldController() {
 
   return {
     group,
-    materials: [mainMat, echoMat],
+    materials: [mainMat, echoMat, highlightMat],
     update,
     updatePulse(bFlowTime, animate) {
-      applyPulseToMaterials([mainMat, echoMat], bFlowTime, animate, 0.58, [0.72, 0.48]);
+      applyPulseToMaterials([mainMat, echoMat, highlightMat], bFlowTime, animate, 0.58, [0.72, 0.48, 0.92]);
       glideChevrons(chevrons, bFlowTime, animate, 1, 0.18);
     },
     dispose() {

@@ -22,6 +22,9 @@ export function createInitialState() {
       s2AngleDeg: 90,
       s2ShowCatapult: true,
       s2FieldB: 0.25,
+      s2ParallelView: 'causal', // 'causal' | 'net'
+      s2ParallelStep: 3, // 1: source B only | 2: target F | 3: both equal forces
+      s2ParallelTarget: 2, // 2: B1 -> F2 | 1: B2 -> F1
       // Shared S3/S4 machine
       fieldB: 0.25,
       thetaRad: 0.42, // ~24 deg attractive hero angle

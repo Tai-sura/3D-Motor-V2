@@ -365,40 +365,233 @@ export function renderCrossSection2D(canvas, state) {
   if (state.station === 2) {
     drawTitle(
       ctx,
-      s.s2Mode === 'wire' && s.s2ShowCatapult
-        ? (zh ? '1:1 截面 · 彈弓場與中性點' : '1:1 Section · Catapult Field')
-        : (zh ? '1:1 截面 · 磁力方向' : '1:1 Section · Force Vector')
+      s.s2Mode === 'parallel'
+        ? (zh ? '1:1 俯視截面（從上方看）' : '1:1 Top-Down View (from +Y)')
+        : s.s2Mode === 'wire' && s.s2ShowCatapult
+          ? (zh ? '1:1 截面 · 彈弓場與中性點' : '1:1 Section · Catapult Field')
+          : (zh ? '1:1 截面 · 磁力方向' : '1:1 Section · Force Vector')
     );
     if (s.s2Mode === 'parallel') {
       const res = computeParallelWires({ I1: s.s2Current, I2: s.s2Current2, d: s.s2Sep, sameDirection: s.s2SameDir });
+      const viewMode = s.s2ParallelView === 'net' ? 'net' : 'causal';
+      const step = viewMode === 'net' ? 3 : (Number(s.s2ParallelStep) || 3);
+      const targetWire = Number(s.s2ParallelTarget) === 1 ? 1 : 2;
+      const srcWire = targetWire === 1 ? 2 : 1;
       const sepNorm = Math.max(0, Math.min(1, ((s.s2Sep || 0.04) - 0.015) / 0.085));
-      const off = unit * (0.58 + 0.34 * sepNorm);
+      const off = Math.max(24, Math.min(unit * (0.48 + 0.18 * sepNorm), (h - 54) * 0.25, (w - 48) * 0.22));
+      const cyP = cy + 1;
+      const x1 = cx - off;
+      const x2 = cx + off;
+      const Rd = x2 - x1;
       const s1 = Math.abs(s.s2Current) < 1e-6 ? 0 : s.s2Current > 0 ? 1 : -1;
       const s2 = Math.abs(s.s2Current2) < 1e-6 ? 0 : s.s2SameDir ? s1 : -s1;
-      drawBadge(ctx, cx - off, cy, 12, mask.I ? 0 : s1, C.gold);
-      drawBadge(ctx, cx + off, cy, 12, mask.I ? 0 : s2, C.gold);
-      if (!mask.F && res.interaction !== 'zero') {
-        const sgn = res.interaction === 'attract' ? 1 : -1;
-        const rawPx = 14 + 26 * (1 - Math.exp(-res.F_uN / 85));
-        const maxInPx = Math.max(10, off - 21); // 14px badge gap + >= 14px center gap between arrowheads
-        const arrowPx = res.interaction === 'attract' ? Math.min(rawPx, maxInPx) : Math.min(rawPx, Math.max(14, cx - off - 18));
-        drawArrow2D(ctx, cx - off + sgn * 14, cy, cx - off + sgn * (14 + arrowPx), cy, C.violet, 2.6);
-        drawArrow2D(ctx, cx + off - sgn * 14, cy, cx + off - sgn * (14 + arrowPx), cy, C.violet, 2.6);
+      const sSrc = srcWire === 1 ? s1 : s2;
+      const sTgt = targetWire === 1 ? s1 : s2;
+      const xSrc = srcWire === 1 ? x1 : x2;
+      const xTgt = targetWire === 1 ? x1 : x2;
+      const bDirY = -sSrc * Math.sign(xTgt - xSrc); // -1 = UP ↑ on canvas, +1 = DOWN ↓
+      const bSub = srcWire === 1 ? '₁' : '₂';
+      const iSub = targetWire === 1 ? '₁' : '₂';
+
+      const drawArcHead = (px, py, tx, ty, color, sz = 5.5) => {
+        const len = Math.hypot(tx, ty) || 1;
+        const ux = tx / len;
+        const uy = ty / len;
+        const nx = -uy;
+        const ny = ux;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(px + ux * sz * 0.9, py + uy * sz * 0.9);
+        ctx.lineTo(px - ux * sz * 0.55 + nx * sz * 0.52, py - uy * sz * 0.55 + ny * sz * 0.52);
+        ctx.lineTo(px - ux * sz * 0.55 - nx * sz * 0.52, py - uy * sz * 0.55 - ny * sz * 0.52);
+        ctx.closePath();
+        ctx.fill();
+      };
+
+      if (viewMode === 'causal') {
+        if (!mask.B && sSrc !== 0) {
+          // Subtle inner dashed ring centered solely on source wire
+          ctx.save();
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = 'rgba(34,211,238,0.42)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(xSrc, cyP, Rd * 0.48, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          // Hero pass-through circle centered on source wire hitting target wire center
+          ctx.save();
+          ctx.strokeStyle = 'rgba(34,211,238,0.92)';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(xSrc, cyP, Rd, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          // Directional CCW (sSrc=+1) / CW (sSrc=-1) circulation arrowheads at top & bottom
+          for (const ang of [-Math.PI / 2, Math.PI / 2]) {
+            const ax = xSrc + Rd * Math.cos(ang);
+            const ay = cyP + Rd * Math.sin(ang);
+            const tx = sSrc * Math.sin(ang);
+            const ty = -sSrc * Math.cos(ang);
+            drawArcHead(ax, ay, tx, ty, C.cyan, 5.5);
+          }
+
+          // Bold tangent vector B_src at exact target wire position
+          const arrowBLen = Math.max(20, Math.min(38, (h - 52) * 0.28));
+          const bStartY = cyP + bDirY * 13;
+          const bEndY = bStartY + bDirY * arrowBLen;
+          drawArrow2D(ctx, xTgt, bStartY, xTgt, bEndY, C.cyan, 2.8);
+          ctx.fillStyle = C.cyan;
+          ctx.font = '700 10.5px system-ui';
+          ctx.textAlign = targetWire === 2 ? 'left' : 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`B${bSub}`, xTgt + (targetWire === 2 ? 9 : -9), bEndY - bDirY * 4);
+        }
+      } else if (!mask.B && (s1 !== 0 || s2 !== 0)) {
+        // Net superposed field contours clipped safely to plot region
+        const evalNet2D = (px, py) => {
+          const dx1 = px - x1;
+          const dx2 = px - x2;
+          const dy = py - cyP;
+          const r1sq = Math.max(28, dx1 * dx1 + dy * dy);
+          const r2sq = Math.max(28, dx2 * dx2 + dy * dy);
+          const bx = (s1 * dy) / r1sq + (s2 * dy) / r2sq;
+          const by = (-s1 * dx1) / r1sq - (s2 * dx2) / r2sq;
+          return { bx, by, m: Math.hypot(bx, by) };
+        };
+        const seeds = s1 !== 0 && s2 !== 0 && s.s2SameDir
+          ? [
+              [x1 + Rd * 0.24, cyP],
+              [x2 - Rd * 0.24, cyP],
+              [x1 - Rd * 0.44, cyP],
+              [x1 - Rd * 0.72, cyP],
+            ]
+          : [
+              [x1 + Rd * 0.19, cyP],
+              [x1 + Rd * 0.37, cyP],
+              [x1 - Rd * 0.45, cyP],
+              [x2 - Rd * 0.19, cyP],
+              [x2 - Rd * 0.37, cyP],
+              [x2 + Rd * 0.45, cyP],
+            ];
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(8, 22, w - 16, h - 42);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(34,211,238,0.62)';
+        ctx.lineWidth = 1.35;
+        const ds = 3.2;
+        for (const [sx, sy] of seeds) {
+          let px = sx;
+          let py = sy;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          for (let k = 0; k < 240; k++) {
+            const f1 = evalNet2D(px, py);
+            if (f1.m < 1e-4) break;
+            const mx = px + (f1.bx / f1.m) * ds * 0.5;
+            const my = py + (f1.by / f1.m) * ds * 0.5;
+            const f2 = evalNet2D(mx, my);
+            if (f2.m < 1e-4) break;
+            px += (f2.bx / f2.m) * ds;
+            py += (f2.by / f2.m) * ds;
+            ctx.lineTo(px, py);
+            if (k > 14 && Math.hypot(px - sx, py - sy) < ds * 1.4) break;
+            if (px < -40 || px > w + 40 || py < -40 || py > h + 40) break;
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
       }
+
+      drawBadge(ctx, x1, cyP, 11.5, mask.I ? 0 : s1, C.gold);
+      drawBadge(ctx, x2, cyP, 11.5, mask.I ? 0 : s2, C.gold);
+
+      // Subtle I₁ / I₂ tags positioned on the quiet side of each wire badge
+      ctx.fillStyle = C.gold;
+      ctx.font = '700 9.5px ui-monospace, monospace';
+      const isRepel2D = res.interaction === 'repel';
+      const labelDy = isRepel2D ? (bDirY < 0 ? 17 : -17) : 1;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'right';
+      ctx.fillText('I₁', x1 - 15, cyP + labelDy);
+      ctx.textAlign = 'left';
+      ctx.fillText('I₂', x2 + 15, cyP + labelDy);
+
+      const showF1 = !mask.F && res.interaction !== 'zero' && (viewMode === 'net' || step === 3 || (step === 2 && targetWire === 1));
+      const showF2 = !mask.F && res.interaction !== 'zero' && (viewMode === 'net' || step === 3 || (step === 2 && targetWire === 2));
+      if (showF1 || showF2) {
+        const sgn = res.interaction === 'attract' ? 1 : -1;
+        const rawPx = 14 + 24 * (1 - Math.exp(-res.F_uN / 85));
+        const maxInPx = Math.max(10, off - 20);
+        const arrowPx = res.interaction === 'attract' ? Math.min(rawPx, maxInPx) : Math.min(rawPx, Math.max(14, x1 - 16));
+        if (showF1) {
+          const ex = x1 + sgn * (13 + arrowPx);
+          drawArrow2D(ctx, x1 + sgn * 13, cyP, ex, cyP, C.violet, 2.5);
+          if (viewMode === 'causal' && step === 2 && targetWire === 1) {
+            ctx.fillStyle = '#c084fc';
+            ctx.font = '700 10px system-ui';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText('F₁', (x1 + sgn * 13 + ex) / 2, cyP - 7);
+          }
+        }
+        if (showF2) {
+          const ex = x2 - sgn * (13 + arrowPx);
+          drawArrow2D(ctx, x2 - sgn * 13, cyP, ex, cyP, C.violet, 2.5);
+          if (viewMode === 'causal' && step === 2 && targetWire === 2) {
+            ctx.fillStyle = '#c084fc';
+            ctx.font = '700 10px system-ui';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText('F₂', (x2 - sgn * 13 + ex) / 2, cyP - 7);
+          }
+        }
+      }
+
       ctx.fillStyle = C.muted;
-      ctx.font = '10px system-ui';
+      ctx.font = '9.5px system-ui';
       ctx.textAlign = 'center';
-      ctx.fillText(
-        mask.F
-          ? (zh ? '磁力已遮罩' : 'Force hidden')
-          : res.interaction === 'attract'
-            ? (zh ? '同向相吸' : 'Attract')
-            : res.interaction === 'repel'
-              ? (zh ? '反向相斥' : 'Repel')
-              : 'F = 0',
-        cx,
-        h - 8
-      );
+      ctx.textBaseline = 'alphabetic';
+      let caption = '';
+      if (mask.F && (viewMode === 'net' || step >= 2)) {
+        caption = zh ? '磁力已遮罩' : 'Force hidden';
+      } else if (viewMode === 'net') {
+        caption = res.interaction === 'attract'
+          ? (zh ? '中間抵消(疏) · 外側密 ⇒ 同向相吸' : 'Weak center · Dense outer ⇒ Attract')
+          : res.interaction === 'repel'
+            ? (zh ? '中間疊加(密) · 外側疏 ⇒ 反向相斥' : 'Dense center · Weak outer ⇒ Repel')
+            : 'F = 0';
+      } else if (sSrc === 0) {
+        caption = zh ? `I${bSub} = 0 ⇒ 無磁場 B${bSub}` : `I${bSub} = 0 ⇒ B${bSub} = 0`;
+      } else {
+        const srcSym = sSrc > 0 ? '⊙' : '⊗';
+        const tgtSym = sTgt > 0 ? '⊙' : sTgt < 0 ? '⊗' : '0';
+        const bArr = bDirY < 0 ? '↑' : '↓';
+        const bWordZh = bDirY < 0 ? '向上' : '向下';
+        const bWordEn = bDirY < 0 ? 'UP' : 'DOWN';
+        const fArr = targetWire === 2
+          ? (res.interaction === 'attract' ? '←' : '→')
+          : (res.interaction === 'attract' ? '→' : '←');
+        if (step === 1) {
+          caption = zh
+            ? `① 右手：I${bSub}(${srcSym}) ⇒ B${bSub} 於導線 ${targetWire} ${bWordZh} (${bArr})`
+            : `① R-Hand: I${bSub}(${srcSym}) ⇒ B${bSub} at W${targetWire} is ${bWordEn} (${bArr})`;
+        } else if (res.interaction === 'zero') {
+          caption = 'F = 0';
+        } else if (step === 2) {
+          caption = zh
+            ? `② 左手：B${bSub}(${bArr}) + I${iSub}(${tgtSym}) ⇒ F${iSub}(${fArr})`
+            : `② L-Hand: B${bSub}(${bArr}) + I${iSub}(${tgtSym}) ⇒ F${iSub}(${fArr})`;
+        } else {
+          caption = zh
+            ? `B${bSub}(${bArr})+I${iSub}(${tgtSym}) ⇒ ${res.interaction === 'attract' ? '同向相吸' : '反向相斥'} (F₁=F₂)`
+            : `B${bSub}(${bArr})+I${iSub}(${tgtSym}) ⇒ ${res.interaction === 'attract' ? 'Attract' : 'Repel'} (F₁=F₂)`;
+        }
+      }
+      ctx.fillText(caption, cx, h - 7);
     } else if (s.s2Mode === 'wire') {
       const bVal = Number(s.s2FieldB ?? s.fieldB);
       const hasB = Math.abs(bVal) >= 0.01;

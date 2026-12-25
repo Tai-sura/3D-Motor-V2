@@ -1521,13 +1521,58 @@ export class EmSceneEngine {
       pBeads1.push(b1);
       pBeads2.push(b2);
     }
+    const pBAtTarget = createVectorArrow(VEC_COLORS.B, 0.044, 0.105, 0.22);
+    pBAtTarget.visible = false;
+    const pIAtTarget = createVectorArrow(VEC_COLORS.I, 0.032, 0.078, 0.16);
+    pIAtTarget.visible = false;
+    const pSensingCollar = makeMesh(
+      new THREE.TorusGeometry(0.115, 0.015, 12, 32),
+      new THREE.MeshBasicMaterial({ color: VEC_COLORS.B, transparent: true, opacity: 0.92, toneMapped: false }),
+      { cast: false }
+    );
+    pSensingCollar.rotation.x = Math.PI / 2;
+    pSensingCollar.visible = false;
+    const pSourceRing = makeMesh(
+      new THREE.TorusGeometry(0.105, 0.012, 10, 28),
+      new THREE.MeshBasicMaterial({ color: VEC_COLORS.I, transparent: true, opacity: 0.85, toneMapped: false }),
+      { cast: false }
+    );
+    pSourceRing.rotation.x = Math.PI / 2;
+    pSourceRing.visible = false;
+    const bridgeGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0.68, 0.15, 0),
+      new THREE.Vector3(1.0, 0.50, 0.08),
+    ]);
+    const pHandBridge = new THREE.Line(
+      bridgeGeo,
+      new THREE.LineDashedMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.72, dashSize: 0.06, gapSize: 0.04 })
+    );
+    pHandBridge.computeLineDistances();
+    pHandBridge.visible = false;
+    const pNetLabelAnchor = new THREE.Object3D();
+    pNetLabelAnchor.position.set(0, 0.15, 0);
+
     const parallelGripSlot = new THREE.Group();
     parallelGripSlot.position.set(-0.68, 0.78, 0);
     parallelGripSlot.visible = false;
     const parallelLeftSlot = new THREE.Group();
-    parallelLeftSlot.position.set(1.04, 0.76, 0.28);
+    parallelLeftSlot.position.set(1.12, 0.56, 0.12);
     parallelLeftSlot.visible = false;
-    parallel.add(w1, w2, parallelField.group, pF1, pF2, parallelGripSlot, parallelLeftSlot);
+    parallel.add(
+      w1,
+      w2,
+      parallelField.group,
+      pF1,
+      pF2,
+      pBAtTarget,
+      pIAtTarget,
+      pSensingCollar,
+      pSourceRing,
+      pHandBridge,
+      pNetLabelAnchor,
+      parallelGripSlot,
+      parallelLeftSlot
+    );
 
     // Sub-mode 3: Moving Charge Cyclotron / Oblique Helix (F = BQv sin θ)
     const charge = new THREE.Group();
@@ -1614,6 +1659,12 @@ export class EmSceneEngine {
       parallelField,
       pF1,
       pF2,
+      pBAtTarget,
+      pIAtTarget,
+      pSensingCollar,
+      pSourceRing,
+      pHandBridge,
+      pNetLabelAnchor,
       pBeads1,
       pBeads2,
       parallelGripSlot,
@@ -3448,7 +3499,7 @@ export class EmSceneEngine {
     };
   }
 
-  refreshLabels(station, lang, partCopy) {
+  refreshLabels(station, lang, partCopy, sciState = null) {
     this.labels.clear();
     this.currentLang = lang;
     this.partLabelsMap = partCopy || {};
@@ -3472,6 +3523,8 @@ export class EmSceneEngine {
         if (!info) continue;
         this.labels.add(obj, info.name, { id, anchor, note: info.short || '', isExt: Boolean(isExt) });
       }
+    } else if (station === 2 && sciState && sciState.s2Mode === 'parallel' && this.s2) {
+      this.syncS2ParallelLabels(sciState, lang);
     } else if (station === 5 && this.s5) {
       const o = this.s5;
       const defs = [
@@ -3486,6 +3539,86 @@ export class EmSceneEngine {
         if (!obj || !info) continue;
         this.labels.add(obj, info.name, { id, anchor, note: info.short || '', isExt: Boolean(isExt) });
       }
+    }
+  }
+
+  syncS2ParallelLabels(sciState, lang = this.currentLang || 'zh') {
+    if (!this.s2 || !sciState || sciState.s2Mode !== 'parallel') return;
+    this.labels.clear();
+    const o = this.s2;
+    const zh = lang === 'zh';
+    const viewMode = sciState.s2ParallelView || 'causal';
+    const step = viewMode === 'net' ? 3 : (Number(sciState.s2ParallelStep) || 3);
+    const targetWire = Number(sciState.s2ParallelTarget) === 1 ? 1 : 2;
+    const srcWire = targetWire === 1 ? 2 : 1;
+    const has1 = Math.abs(Number(sciState.s2Current) || 0) > 0.05;
+    const has2 = Math.abs(Number(sciState.s2Current2) || 0) > 0.05;
+    const s1 = (Number(sciState.s2Current) || 0) >= 0 ? 1 : -1;
+    const s2 = sciState.s2SameDir ? s1 : -s1;
+    const hasSrc = srcWire === 1 ? has1 : has2;
+    const hasTgt = targetWire === 1 ? has1 : has2;
+    const sSrc = srcWire === 1 ? s1 : s2;
+    const xSrcSign = srcWire === 1 ? -1 : 1;
+    const bZSign = -sSrc * Math.sign(-xSrcSign); // -1 = into screen (top-down ↑), +1 = out (top-down ↓)
+    const attract = Boolean(sciState.s2SameDir);
+    const tgtDirZh = targetWire === 2 ? (attract ? '向左拉' : '向右推') : (attract ? '向右拉' : '向左推');
+    const tgtDirEn = targetWire === 2 ? (attract ? 'pulls LEFT' : 'pushes RIGHT') : (attract ? 'pulls RIGHT' : 'pushes LEFT');
+    const bSymZh = bZSign < 0 ? '⊗ 入紙面／俯視 ↑' : '⊙ 出紙面／俯視 ↓';
+    const bSymEn = bZSign < 0 ? '⊗ into plane / ↑ top' : '⊙ out / ↓ top';
+
+    if (viewMode === 'net') {
+      if (has1 && has2 && o.pNetLabelAnchor) {
+        const title = attract
+          ? (zh ? '同向：中間抵消（疏）' : 'Same I: Weak Center')
+          : (zh ? '反向：中間疊加（密）' : 'Opp. I: Dense Center');
+        const note = attract
+          ? (zh ? '外側密 → 向內相吸' : 'Dense outer → Attract')
+          : (zh ? '外側疏 → 向外相斥' : 'Weak outer → Repel');
+        this.labels.add(o.pNetLabelAnchor, title, { id: 's2p-net', anchor: [0, 0.25, 0], note });
+      }
+      return;
+    }
+
+    const srcObj = srcWire === 1 ? o.w1 : o.w2;
+    const tgtObj = targetWire === 1 ? o.w1 : o.w2;
+    const outSign = targetWire === 2 ? 1 : -1;
+
+    if (hasSrc && (step === 1 || step === 3)) {
+      this.labels.add(
+        srcObj,
+        zh ? `① 導線 ${srcWire} · 右手定則` : `① Wire ${srcWire} · R-Hand Grip`,
+        {
+          id: 's2p-src',
+          anchor: [0, 0.85, 0],
+          note: zh ? `產生同心磁場 B${srcWire === 1 ? '₁' : '₂'}` : `Generates concentric B${srcWire === 1 ? '₁' : '₂'}`,
+        }
+      );
+    }
+
+    if (hasSrc && o.pBAtTarget) {
+      this.labels.add(
+        o.pBAtTarget,
+        zh ? `B${srcWire === 1 ? '₁' : '₂'} 於導線 ${targetWire}` : `B${srcWire === 1 ? '₁' : '₂'} at Wire ${targetWire}`,
+        {
+          id: 's2p-bat',
+          anchor: [0, 0.78, 0],
+          note: zh ? bSymZh : bSymEn,
+        }
+      );
+    }
+
+    if (hasSrc && hasTgt && (step === 2 || step === 3)) {
+      const bSub = srcWire === 1 ? '₁' : '₂';
+      const iSub = targetWire === 1 ? '₁' : '₂';
+      this.labels.add(
+        tgtObj,
+        zh ? `② 導線 ${targetWire} · 弗萊明左手` : `② Wire ${targetWire} · L-Hand Rule`,
+        {
+          id: 's2p-tgt',
+          anchor: [outSign * 0.22, 0.62, 0.08],
+          note: zh ? `B${bSub} + I${iSub} → F${iSub} ${tgtDirZh}` : `B${bSub} + I${iSub} → F${iSub} ${tgtDirEn}`,
+        }
+      );
     }
   }
 
@@ -3630,7 +3763,7 @@ export class EmSceneEngine {
       if (this.s1.solFieldCtrl) this.s1.solFieldCtrl.updatePulse(this.bFlowTime, animAllowed);
     } else if (state.station === 2) {
       this.picker.setParts([]);
-      this.labels.setEnabled(false);
+      this.labels.setEnabled(Boolean(p.showLabels) && s.s2Mode === 'parallel');
       this._syncS2(s, p);
       if (this.s2.singleField) this.s2.singleField.updatePulse(this.bFlowTime, animAllowed);
       if (this.s2.parallelField) this.s2.parallelField.updatePulse(this.bFlowTime, animAllowed);
@@ -4092,12 +4225,19 @@ export class EmSceneEngine {
       const half = THREE.MathUtils.clamp(s.s2Sep * 14, 0.35, 1.15);
       o.w1.position.x = -half;
       o.w2.position.x = half;
+      const viewMode = s.s2ParallelView === 'net' ? 'net' : 'causal';
+      const step = viewMode === 'net' ? 3 : (Number(s.s2ParallelStep) || 3);
+      const targetWire = Number(s.s2ParallelTarget) === 1 ? 1 : 2;
+      const isCausal = viewMode === 'causal';
+
       o.parallelField.update({
         half,
         I1: s.s2Current,
         I2: s.s2Current2,
         sameDir: s.s2SameDir,
         showB,
+        viewMode,
+        targetWire,
       });
       const hasI1 = Math.abs(s.s2Current) > 0.05;
       const hasI2 = Math.abs(s.s2Current2) > 0.05;
@@ -4110,12 +4250,15 @@ export class EmSceneEngine {
         o.w2CopperMat.emissiveIntensity = hasI2 && !hideI ? THREE.MathUtils.clamp((Math.abs(s.s2Current2) / 8) * 0.16, 0.04, 0.16) : 0;
       }
       const hasF = res.interaction !== 'zero';
-      o.pF1.visible = showV && hasF;
-      o.pF2.visible = showV && hasF;
       const attract = res.interaction === 'attract';
+      const showF1 = showV && hasF && (!isCausal || step === 3 || (step === 2 && targetWire === 1));
+      const showF2 = showV && hasF && (!isCausal || step === 3 || (step === 2 && targetWire === 2));
+      o.pF1.visible = showF1;
+      o.pF2.visible = showF2;
       const wireOff = 0.068;
-      o.pF1.position.set(-half + (attract ? wireOff : -wireOff), 0, 0);
-      o.pF2.position.set(half + (attract ? -wireOff : wireOff), 0, 0);
+      const planeY = 0.15;
+      o.pF1.position.set(-half + (attract ? wireOff : -wireOff), planeY, 0);
+      o.pF2.position.set(half + (attract ? -wireOff : wireOff), planeY, 0);
       o.pF1.rotation.z = attract ? -Math.PI / 2 : Math.PI / 2;
       o.pF2.rotation.z = attract ? Math.PI / 2 : -Math.PI / 2;
       const rawLen = 0.18 + 0.62 * (1 - Math.exp(-res.F_uN / 85));
@@ -4124,10 +4267,45 @@ export class EmSceneEngine {
       const fLen = attract ? Math.min(rawLen, maxAttractLen) : Math.min(rawLen, 0.78);
       o.pF1.setLength(fLen);
       o.pF2.setLength(fLen);
+
       const s1Sign = s.s2Current >= 0 ? 1 : -1;
       const s2Sign = s.s2SameDir ? s1Sign : -s1Sign;
+      const xSrc = targetWire === 2 ? -half : half;
+      const xTgt = -xSrc;
+      const hasSrc = targetWire === 2 ? hasI1 : hasI2;
+      const hasTgt = targetWire === 2 ? hasI2 : hasI1;
+      const sSrcSign = targetWire === 2 ? s1Sign : s2Sign;
+      const sTgtSign = targetWire === 2 ? s2Sign : s1Sign;
+      const bZSign = -sSrcSign * Math.sign(xTgt - xSrc);
+      const fTgtDirX = targetWire === 2 ? (attract ? -1 : 1) : (attract ? 1 : -1);
+      const outSign = targetWire === 2 ? 1 : -1;
 
-      // Dual 3D hand guides: Right-Hand Grip on Wire 1 (finds B₁) + Fleming Left-Hand at Wire 2 (thumb points F)
+      if (o.pBAtTarget) {
+        o.pBAtTarget.visible = isCausal && showB && hasSrc;
+        if (o.pBAtTarget.visible) {
+          o.pBAtTarget.position.set(xTgt, planeY + 0.02, bZSign * 0.10);
+          o.pBAtTarget.rotation.set(bZSign > 0 ? Math.PI / 2 : -Math.PI / 2, 0, 0);
+          o.pBAtTarget.setLength(0.90);
+        }
+      }
+      if (o.pSensingCollar) {
+        o.pSensingCollar.visible = isCausal && showB && hasSrc;
+        o.pSensingCollar.position.set(xTgt, planeY, 0);
+      }
+      if (o.pSourceRing) {
+        o.pSourceRing.visible = isCausal && showB && hasSrc;
+        o.pSourceRing.position.set(xSrc, planeY, 0);
+      }
+      if (o.pIAtTarget) {
+        o.pIAtTarget.visible = isCausal && showV && !hideI && hasTgt && (step === 2 || step === 3);
+        if (o.pIAtTarget.visible) {
+          o.pIAtTarget.position.set(xTgt + outSign * 0.14, planeY + sTgtSign * 0.06, 0);
+          o.pIAtTarget.rotation.set(0, 0, sTgtSign > 0 ? 0 : Math.PI);
+          o.pIAtTarget.setLength(0.56);
+        }
+      }
+
+      // Dual 3D hand guides: Right-Hand Grip on source wire + Fleming Left-Hand closer to target wire
       if (showH && !hideI && (hasI1 || hasI2)) {
         this.ensureHandsLoaded();
       }
@@ -4139,31 +4317,42 @@ export class EmSceneEngine {
           this.ensureHandBonesLoaded('left', [this.flemingLeftParallel]);
         }
       }
-      const showGrip1 = showH && !hideI && hasI1 && Boolean(this.rightGripParallel);
-      o.parallelGripSlot.visible = showGrip1;
-      if (showGrip1) {
-        o.parallelGripSlot.position.set(-half, 0.78, 0);
+      const showGripSrc = showH && !hideI && hasSrc && Boolean(this.rightGripParallel) && isCausal && (step === 1 || step === 3);
+      o.parallelGripSlot.visible = showGripSrc;
+      if (showGripSrc) {
+        o.parallelGripSlot.position.set(xSrc, 0.78, 0);
         this.rightGripParallel.setAxisDirection(new THREE.Vector3(0, 1, 0));
         this.rightGripParallel.updateMotion(this._lastDt, {
-          sign: s1Sign,
+          sign: sSrcSign,
           curlPulse: true,
           reduceMotion: !animFlow,
         });
         this.rightGripParallel.setXRay(Boolean(p && p.viewMode === 'xray'));
       }
-      const showLeft2 = showH && !hideI && hasF && Boolean(this.flemingLeftParallel);
-      o.parallelLeftSlot.visible = showLeft2;
-      if (showLeft2) {
-        o.parallelLeftSlot.position.set(half + 0.56, 0.72, 0.16);
-        const bAt2 = new THREE.Vector3(0, 0, -s1Sign);
-        const i2Vec = new THREE.Vector3(0, s2Sign, 0);
-        const f2Vec = new THREE.Vector3(attract ? -1 : 1, 0, 0);
-        this.flemingLeftParallel.orientTo(bAt2, i2Vec, f2Vec);
+      const showLeftTgt = showH && !hideI && hasF && Boolean(this.flemingLeftParallel) && isCausal && (step === 2 || step === 3);
+      o.parallelLeftSlot.visible = showLeftTgt;
+      if (showLeftTgt) {
+        o.parallelLeftSlot.position.set(xTgt + outSign * 0.44, 0.56, 0.12);
+        const bAtTgt = new THREE.Vector3(0, 0, bZSign);
+        const iTgtVec = new THREE.Vector3(0, sTgtSign, 0);
+        const fTgtVec = new THREE.Vector3(fTgtDirX, 0, 0);
+        this.flemingLeftParallel.orientTo(bAtTgt, iTgtVec, fTgtVec);
         this.flemingLeftParallel.setVectorsVisible({ B: showB, F: showV, I: !hideI });
         this.flemingLeftParallel.setXRay(Boolean(p && p.viewMode === 'xray'));
-        this._lastParallelThumbDirX = attract ? -1 : 1;
+        this._lastParallelThumbDirX = fTgtDirX;
       } else {
         this._lastParallelThumbDirX = 0;
+      }
+
+      if (o.pHandBridge) {
+        o.pHandBridge.visible = showLeftTgt && isCausal;
+        if (o.pHandBridge.visible) {
+          const posAttr = o.pHandBridge.geometry.getAttribute('position');
+          posAttr.setXYZ(0, xTgt, planeY, 0);
+          posAttr.setXYZ(1, xTgt + outSign * 0.32, 0.50, 0.08);
+          posAttr.needsUpdate = true;
+          o.pHandBridge.computeLineDistances();
+        }
       }
 
       const spd1 = 0.22 + Math.abs(s.s2Current) * 0.06;
@@ -5290,6 +5479,31 @@ export class EmSceneEngine {
         s2.parallel && s2.parallel.visible &&
         s2.parallelGripSlot && s2.parallelGripSlot.visible &&
         s2.parallelLeftSlot && s2.parallelLeftSlot.visible
+      ),
+      s2ParallelGripVisible: Boolean(
+        this.stageS2 && this.stageS2.visible &&
+        s2.parallel && s2.parallel.visible &&
+        s2.parallelGripSlot && s2.parallelGripSlot.visible
+      ),
+      s2ParallelLeftVisible: Boolean(
+        this.stageS2 && this.stageS2.visible &&
+        s2.parallel && s2.parallel.visible &&
+        s2.parallelLeftSlot && s2.parallelLeftSlot.visible
+      ),
+      s2ParallelBAtTargetVisible: Boolean(
+        this.stageS2 && this.stageS2.visible &&
+        s2.parallel && s2.parallel.visible &&
+        s2.pBAtTarget && s2.pBAtTarget.visible
+      ),
+      s2ParallelF1Visible: Boolean(
+        this.stageS2 && this.stageS2.visible &&
+        s2.parallel && s2.parallel.visible &&
+        s2.pF1 && s2.pF1.visible
+      ),
+      s2ParallelF2Visible: Boolean(
+        this.stageS2 && this.stageS2.visible &&
+        s2.parallel && s2.parallel.visible &&
+        s2.pF2 && s2.pF2.visible
       ),
       s2ParallelLeftThumbDirX: (this.stageS2 && this.stageS2.visible && s2.parallel && s2.parallel.visible && s2.parallelLeftSlot && s2.parallelLeftSlot.visible)
         ? Number(this._lastParallelThumbDirX || 0)

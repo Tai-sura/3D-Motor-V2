@@ -1913,6 +1913,140 @@ def verify_uniplus_branding(browser, errors, report):
     }
 
 
+def verify_s2_parallel_pedagogy(browser, errors, report):
+    import re
+    cjk_pat = re.compile(r"[\u4e00-\u9fff]")
+
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[s2par1440] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[s2par1440] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(page)
+
+    # Enter S2 parallel via station tab and confirm top-proof camera button appears & activates
+    page.click(".station-tab[data-station='2']")
+    page.wait_for_timeout(450)
+    page.evaluate("() => { window.__sim.setS2Mode('parallel'); window.__sim.setS2Current(4); window.__sim.setS2Current2(4); window.__sim.setS2SameDir(true); window.__sim.setS2ParallelView('causal'); window.__sim.setS2ParallelTarget(2); window.__sim.setS2ParallelStep(1); window.__sim.setCamPreset('top-proof'); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelGripVisible === true && window.__sim.getSceneMetrics().s2ParallelBAtTargetVisible === true", timeout=15000)
+    page.wait_for_timeout(750)
+
+    top_btn_vis = page.evaluate("() => { const b = document.querySelector('.cam-hud .hud-btn[data-cam=\"top-proof\"]'); return Boolean(b && !b.classList.contains('hidden') && b.classList.contains('active')); }")
+    assert top_btn_vis, "top-proof camera button should be visible and active on S2 parallel"
+
+    # Step 1: R-Hand Grip ONLY + B1 arrow ON + NO Left Hand + NO F arrows
+    m1 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m1["s2ParallelGripVisible"] is True and m1["s2ParallelLeftVisible"] is False, f"Step 1 hand mismatch: {m1}"
+    assert m1["s2ParallelBAtTargetVisible"] is True, f"Step 1 B1 arrow should be visible: {m1}"
+    assert m1["s2ParallelF1Visible"] is False and m1["s2ParallelF2Visible"] is False, f"Step 1 should hide F arrows: {m1}"
+    s1_labels = page.inner_text("#labelsOverlay")
+    assert "B₁" in s1_labels and "右手定則" in s1_labels, f"Expected S2 parallel 3D labels on Step 1, got: {s1_labels!r}"
+    page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_step1_b1.png"))
+
+    # Step 2: Fleming Left-Hand ONLY + F2 ONLY (thumb leftward = -1)
+    page.evaluate("() => window.__sim.setS2ParallelStep(2)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelLeftVisible === true && window.__sim.getSceneMetrics().s2ParallelGripVisible === false", timeout=10000)
+    page.wait_for_timeout(350)
+    m2 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m2["s2ParallelF1Visible"] is False and m2["s2ParallelF2Visible"] is True, f"Step 2 should show only F2: {m2}"
+    assert m2["s2ParallelLeftThumbDirX"] == -1, f"Step 2 attract thumbX expected -1: {m2}"
+    page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_step2_f2.png"))
+
+    # Step 3: Attract (both hands, both F arrows, zero arrow overlap)
+    page.evaluate("() => window.__sim.setS2ParallelStep(3)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelHandsVisible === true && window.__sim.getSceneMetrics().s2ParallelF1Visible === true && window.__sim.getSceneMetrics().s2ParallelF2Visible === true", timeout=10000)
+    page.wait_for_timeout(350)
+    m3a = page.evaluate("() => window.__sim.getSceneMetrics()")
+    fa_a = page.evaluate("() => window.__sim.auditForceArrows()")
+    assert m3a["s2ParallelLeftThumbDirX"] == -1 and not fa_a["overlaps"], f"Step 3 attract issue: {m3a} {fa_a}"
+    page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_step3_attract.png"))
+
+    # Step 3: Repel (thumb flips -1 -> +1)
+    page.evaluate("() => window.__sim.setS2SameDir(false)")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelLeftThumbDirX === 1", timeout=10000)
+    page.wait_for_timeout(350)
+    m3r = page.evaluate("() => window.__sim.getSceneMetrics()")
+    fa_r = page.evaluate("() => window.__sim.auditForceArrows()")
+    assert not fa_r["overlaps"], f"Step 3 repel overlap: {fa_r}"
+    page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_step3_repel.png"))
+
+    # EN mode parity check (zero stray CJK in telemetry, controls, banner, labels)
+    page.click("#btnLang")
+    page.wait_for_timeout(300)
+    en_txt = page.evaluate("""() => ({
+      tel: document.getElementById('telemetryGrid').innerText,
+      banner: document.getElementById('modeBanner').innerText,
+      ctrl: document.getElementById('stationControls').innerText,
+      labels: document.getElementById('labelsOverlay').innerText,
+    })""")
+    for k, val in en_txt.items():
+        assert not cjk_pat.search(val), f"Residual CJK in EN S2 parallel {k}: {val}"
+    page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_en.png"))
+    page.click("#btnLang")
+    page.wait_for_timeout(250)
+
+    # Target Wire 1 (B2 -> F1) + unequal currents (I1=6A, I2=2A): Newton 3rd Law trap & rightward attract thumb
+    page.evaluate("() => { window.__sim.setS2SameDir(true); window.__sim.setS2Current(6); window.__sim.setS2Current2(2); window.__sim.setS2ParallelTarget(1); window.__sim.setS2ParallelStep(3); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelLeftThumbDirX === 1", timeout=10000)
+    page.wait_for_timeout(350)
+    t1_info = page.evaluate("""() => ({
+      tel: document.getElementById('telemetryGrid').innerText,
+      banner: document.getElementById('modeBanner').innerText,
+      thumbX: window.__sim.getSceneMetrics().s2ParallelLeftThumbDirX,
+    })""")
+    assert "B₂ at 1" in t1_info["tel"], f"Expected B₂ at 1 in telemetry: {t1_info['tel']}"
+    assert "牛頓第三定律" in t1_info["banner"] and "F₁ = F₂" in t1_info["banner"], f"Missing Newton-3 trap banner: {t1_info['banner']}"
+    assert t1_info["thumbX"] == 1, f"Target Wire 1 attract thumbX expected +1: {t1_info}"
+    page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_target1_unequal.png"))
+
+    # Net field view (合成磁場)
+    page.evaluate("() => { window.__sim.setS2Current(4); window.__sim.setS2Current2(4); window.__sim.setS2ParallelView('net'); }")
+    page.wait_for_function("() => { const m = window.__sim.getSceneMetrics(); return m.s2ParallelBAtTargetVisible === false && m.s2ParallelGripVisible === false && m.s2ParallelLeftVisible === false; }", timeout=10000)
+    page.wait_for_timeout(350)
+    net_banner = page.inner_text("#modeBanner")
+    assert "合成磁場" in net_banner, f"Expected net field banner: {net_banner}"
+    page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_net_field.png"))
+
+    # Chapter 4 tour cue progression on top-proof camera
+    page.click("#btnTour")
+    page.wait_for_function("() => window.__sim.getTourState().open === true", timeout=10000)
+    page.evaluate("() => window.__sim.setTourStep(4, { autoPlay: false })")
+    page.wait_for_function("() => { const ts = window.__sim.getTourState(); return ts.step === 4 && ts.duration > 3 && (ts.src || '').includes('ch04.mp3'); }", timeout=15000)
+    ch4_states = []
+    for t_sec, exp_step, exp_same in [(1.0, 1, True), (6.5, 2, True), (11.0, 3, True), (14.5, 3, False)]:
+        page.evaluate(f"() => window.__sim.seekTourSec({t_sec})")
+        page.wait_for_timeout(280)
+        st = page.evaluate("() => ({ step: window.__sim.getState().sci.s2ParallelStep, same: window.__sim.getState().sci.s2SameDir, cam: window.__sim.getState().pres.camPreset })")
+        assert st["step"] == exp_step and st["same"] is exp_same and st["cam"] == "top-proof", f"ch04 cue mismatch at {t_sec}s: {st}"
+        ch4_states.append({"t": t_sec, **st})
+    page.click("#btnTourClose")
+    page.wait_for_timeout(200)
+    ctx.close()
+
+    # Mobile 390x844 zero overflow check
+    mctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    mpage = mctx.new_page()
+    mpage.on("pageerror", lambda e: errors.append(f"[s2par390] pageerror: {e}"))
+    wait_ready(mpage)
+    mpage.evaluate("() => { window.__sim.setStation(2); window.__sim.setS2Mode('parallel'); window.__sim.setS2ParallelView('causal'); window.__sim.setS2ParallelTarget(2); window.__sim.setS2ParallelStep(2); window.__sim.setCamPreset('top-proof'); }")
+    mpage.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelLeftVisible === true", timeout=15000)
+    mpage.wait_for_timeout(750)
+    m_ov = mpage.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+    assert m_ov <= 1, f"Mobile 390 S2 parallel overflow: {m_ov}"
+    mpage.screenshot(path=str(OUT_DIR / "qa_s2_parallel_mobile_390.png"))
+    mctx.close()
+
+    report["s2ParallelPedagogy"] = {
+        "topBtnVisible": top_btn_vis,
+        "step1": {"grip": m1["s2ParallelGripVisible"], "left": m1["s2ParallelLeftVisible"], "bAtTgt": m1["s2ParallelBAtTargetVisible"], "f1": m1["s2ParallelF1Visible"], "f2": m1["s2ParallelF2Visible"]},
+        "step2": {"grip": m2["s2ParallelGripVisible"], "left": m2["s2ParallelLeftVisible"], "f1": m2["s2ParallelF1Visible"], "f2": m2["s2ParallelF2Visible"], "thumbX": m2["s2ParallelLeftThumbDirX"]},
+        "step3AttractThumbX": m3a["s2ParallelLeftThumbDirX"],
+        "step3RepelThumbX": m3r["s2ParallelLeftThumbDirX"],
+        "target1UnequalThumbX": t1_info["thumbX"],
+        "ch4States": ch4_states,
+        "mobile390Overflow": m_ov,
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -1942,6 +2076,7 @@ def main():
         verify_s5_transformer_flagship(browser, errors, report)
         verify_external_audit_fixes(browser, errors, report)
         verify_uniplus_branding(browser, errors, report)
+        verify_s2_parallel_pedagogy(browser, errors, report)
         browser.close()
 
     report["errors"] = errors

@@ -222,6 +222,11 @@ export function computeParallelWires({
   const safeD = Math.max(Number(d) || 0, minD);
   const inModelRange = (Number(d) || 0) >= minD;
   const B1at2 = (MU_0 * Math.abs(I1)) / (TWO_PI * safeD);
+  const B2at1 = (MU_0 * Math.abs(I2)) / (TWO_PI * safeD);
+  const unequalCurrents =
+    Math.abs(I1) > 1e-9 &&
+    Math.abs(I2) > 1e-9 &&
+    Math.abs(Math.abs(I1) - Math.abs(I2)) > 0.05;
   const F = B1at2 * Math.abs(I2) * Math.max(0, L);
   const forcePerMeter = (MU_0 * Math.abs(I1) * Math.abs(I2)) / (TWO_PI * safeD);
   const interaction =
@@ -239,6 +244,8 @@ export function computeParallelWires({
     sameDirection,
     inModelRange,
     B1at2: cleanZero(B1at2),
+    B2at1: cleanZero(B2at1),
+    unequalCurrents,
     F: cleanZero(F),
     F_uN: cleanZero(F * 1e6),
     forcePerMeter: cleanZero(forcePerMeter),

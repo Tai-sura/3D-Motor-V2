@@ -614,4 +614,20 @@ test('EM-060', 'sampleMotorTorqueCurve returns null ripple on reversing/zero tor
   assert.equal(offB.ripplePct, null);
 });
 
-console.log(`\nALL ${passed}/60 EM PHYSICS SSOT TESTS PASSED`);
+test('EM-061', 'computeParallelWires exposes symmetric B2at1, equal Newton-3 forces, and unequalCurrents flag', () => {
+  const unq = computeParallelWires({ I1: 6, I2: 2, d: 0.04, L: 0.5, sameDirection: true });
+  approx(unq.B1at2, 3 * unq.B2at1, 1e-12);
+  approx(unq.B1at2 * 2 * 0.5, unq.F, 1e-12);
+  approx(unq.B2at1 * 6 * 0.5, unq.F, 1e-12);
+  assert.equal(unq.unequalCurrents, true);
+
+  const eq = computeParallelWires({ I1: 4, I2: 4, d: 0.04, L: 0.5, sameDirection: false });
+  approx(eq.B1at2, eq.B2at1, 1e-12);
+  assert.equal(eq.unequalCurrents, false);
+
+  const zeroOne = computeParallelWires({ I1: 4, I2: 0, d: 0.04, L: 0.5 });
+  assert.equal(zeroOne.unequalCurrents, false);
+  assert.equal(zeroOne.B2at1, 0);
+});
+
+console.log(`\nALL ${passed}/61 EM PHYSICS SSOT TESTS PASSED`);

@@ -54,6 +54,7 @@ export const UI_COPY = {
     s0GenBtn: '直入 A.C. / D.C. 發電機',
     camIso: '立體',
     camFront: '正前視',
+    camTopProof: '高斜俯視',
     camPaperFront: '紙面正面',
     camPaperBack: '紙背',
     camComm: '換向器',
@@ -187,6 +188,7 @@ export const UI_COPY = {
     s0GenBtn: 'Inspect AC / DC Generator',
     camIso: '3D Iso',
     camFront: 'Front View',
+    camTopProof: 'Top-Down 3D',
     camPaperFront: 'Paper Front',
     camPaperBack: 'Paper Back',
     camComm: 'Commutator',
@@ -388,6 +390,10 @@ export const PRESETS = [
       s.sci.s2Current2 = 6;
       s.sci.s2SameDir = true;
       s.sci.s2Sep = 0.04;
+      s.sci.s2ParallelView = 'causal';
+      s.sci.s2ParallelStep = 3;
+      s.sci.s2ParallelTarget = 2;
+      s.pres.camPreset = 'top-proof';
     },
   },
   {

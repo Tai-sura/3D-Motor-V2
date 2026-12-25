@@ -267,13 +267,13 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
       {
         tZh: 0.0,
         tEn: 0.0,
-        subZh: '先用右手握拳定則找出導線 1 在導線 2 位置產生的磁場 B₁。',
-        subEn: 'Step 1: use Right-Hand Grip to find field B₁ from Wire 1 at Wire 2.',
-        badgeZh: null,
-        badgeEn: null,
+        subZh: '① 先用右手握拳：只看導線 1 在導線 2 位置產生的磁場 B₁（⊗ 入紙面／俯視 ↑）。',
+        subEn: '① Right-Hand Grip: isolate field B₁ from Wire 1 at Wire 2 (⊗ / top-down ↑).',
+        badgeZh: '① 右手握拳：找導線 1 於導線 2 的磁場 B₁ (⊗ / ↑)',
+        badgeEn: '① R-Hand Grip: Find B₁ from Wire 1 at Wire 2 (↑)',
         spotlight: null,
-        highlight2D: false,
-        cam: 'iso',
+        highlight2D: true,
+        cam: 'top-proof',
         apply: (s) => {
           s.station = 2;
           s.sci.s2Mode = 'parallel';
@@ -281,6 +281,9 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
           s.sci.s2Current2 = 4.0;
           s.sci.s2SameDir = true;
           s.sci.s2Sep = 0.04;
+          s.sci.s2ParallelView = 'causal';
+          s.sci.s2ParallelStep = 1;
+          s.sci.s2ParallelTarget = 2;
           s.pres.showBField = true;
           s.pres.showVectors = true;
           s.pres.showHand = true;
@@ -288,30 +291,53 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         },
       },
       {
-        tZh: 7.04,
-        tEn: 9.12,
-        subZh: '再用弗萊明左手判斷：兩條導線「同向通電」受力指向對方 → 相吸。',
-        subEn: 'Step 2: Fleming Left-Hand Rule shows same-direction currents attract.',
-        badgeZh: '🧲 同向通電：右手找 B₁＋左手求力 → 相吸',
-        badgeEn: '🧲 Same-Direction I: B₁ + Fleming Left → Attract',
+        tZh: 5.5,
+        tEn: 6.4,
+        subZh: '② 切到弗萊明左手：B₁(↑) 配上 I₂(⊙) ⇒ 導線 2 受力 F₂ 向左拉！',
+        subEn: '② Fleming Left-Hand: B₁(↑) + I₂(⊙) ⇒ Wire 2 feels F₂ pulling LEFT!',
+        badgeZh: '② 弗萊明左手：B₁(⊗) + I₂(↑) ⇒ F₂ 向左拉',
+        badgeEn: '② L-Hand Rule: B₁(↑) + I₂(⊙) ⇒ F₂ Pulls LEFT',
         spotlight: null,
-        highlight2D: false,
-        cam: 'front',
+        highlight2D: true,
+        cam: 'top-proof',
         apply: (s) => {
+          s.sci.s2ParallelView = 'causal';
+          s.sci.s2ParallelStep = 2;
+          s.sci.s2ParallelTarget = 2;
           s.sci.s2SameDir = true;
         },
       },
       {
-        tZh: 13.5,
-        tEn: 14.2,
-        subZh: '電流改為「反向通電」：導線受力方向即時反轉 → 互相排斥。',
-        subEn: 'Switch to opposite currents: force arrows flip outward — wires repel.',
-        badgeZh: '⚡ 反向通電：受力即時反轉 → 互相排斥',
-        badgeEn: '⚡ Opposite Currents: Force Flips → Repel',
+        tZh: 10.2,
+        tEn: 10.8,
+        subZh: '③ 同向通電：兩線同時受力指向對方 → 互相吸引（F₁ = F₂）。',
+        subEn: '③ Same-direction currents pull inward toward each other (F₁ = F₂).',
+        badgeZh: '🧲 同向通電：兩線互相吸引 (F₁ = F₂)',
+        badgeEn: '🧲 Same-Direction I: Mutual Attraction (F₁ = F₂)',
         spotlight: null,
         highlight2D: false,
-        cam: 'front',
+        cam: 'top-proof',
         apply: (s) => {
+          s.sci.s2ParallelView = 'causal';
+          s.sci.s2ParallelStep = 3;
+          s.sci.s2ParallelTarget = 2;
+          s.sci.s2SameDir = true;
+        },
+      },
+      {
+        tZh: 13.4,
+        tEn: 13.8,
+        subZh: '反向通電：B₁ 方向不變、只係 I₂ 反轉 → F₂ 即刻反轉向外相斥！',
+        subEn: 'Opposite currents: B₁ stays fixed while I₂ flips → wires repel!',
+        badgeZh: '⚡ 反向通電：B₁ 不變、I₂ 反轉 → 互相排斥',
+        badgeEn: '⚡ Opposite I: B₁ Fixed, I₂ Flips → Repel',
+        spotlight: null,
+        highlight2D: true,
+        cam: 'top-proof',
+        apply: (s) => {
+          s.sci.s2ParallelView = 'causal';
+          s.sci.s2ParallelStep = 3;
+          s.sci.s2ParallelTarget = 2;
           s.sci.s2SameDir = false;
         },
       },
