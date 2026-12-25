@@ -56,6 +56,8 @@ export const UI_COPY = {
     camPaperFront: '紙面正面',
     camPaperBack: '紙背',
     camComm: '換向器',
+    camSlip: '滑環',
+    camDirect: '直連端',
     camBack: '風扇端',
     paperBackWarn: '現正從「紙背 (−Y)」觀看：磁場物理方向沒有改變，但順／逆時針相對觀察者相反（轉視角 ≠ 反電流）。',
     btnReverseI: '反轉電流',
@@ -74,12 +76,13 @@ export const UI_COPY = {
     tourLoading: '載入音軌中…',
     tourEnded: '導覽已完成（點擊「由頭重播」再次收聽）。',
     tourAudioNote: '🎙 廣東話女聲原音導覽 · 點擊進度條或章節編號可自由跳轉',
-    mobile2D: '2D 圖',
+    mobile2D: '2D圖 ▴',
+    mobile2DClose: '2D圖 ▾',
     mobileLayers: '圖層',
     tourChapters: '章節',
     s0Expand: '展開因果鏈',
     s0Collapse: '收起',
-    quizHeading: 'POE 診斷小測（18 題 · 防劇透 3D 聯動）',
+    quizHeading: 'POE 診斷小測（20 題 · 防劇透 3D 聯動）',
     quizShowHint: '揭示 1M/1A 給分點與解析',
     quizHintBtn: '分步提示',
     quizSubmitBtn: '提交答案',
@@ -132,6 +135,11 @@ export const UI_COPY = {
     statusDirectOsc: '無換向器模式：線圈將在 90° 位置來回震盪並停下。',
     statusSlipRev: '陷阱示範！裝了雙滑環，過 90° 後力矩反向拉回垂直位。',
     statusSlipOsc: '雙滑環模式：即將在 90° 位置來回震盪停止。',
+    statusMultiDirectTwisted: '實務 6 組線圈無換向器：導線嚴重扭絞且淨力矩已反向煞車！',
+    statusMultiDirectBrake: '實務 6 組線圈無換向器：各相力矩互抵，過約 15° 淨力矩已反向拉回平衡位（90° 規則僅適用單線圈）。',
+    statusMultiDirectOsc: '實務 6 組線圈無換向器：各相力矩於約 15° 過零，線圈將在 15° 附近來回震盪鎖死（90° 僅適用單線圈）。',
+    statusMultiSlipRev: '實務 6 組線圈雙滑環：各相未換向互抵，過約 15° 淨力矩已反向拉回平衡位（90° 僅適用單線圈）。',
+    statusMultiSlipOsc: '實務 6 組線圈雙滑環：淨力矩於約 15° 過零，將在 15° 附近來回震盪鎖死（90° 僅適用單線圈）。',
     statusCommutated: '已過 90° 換向！紅／藍半環對調碳刷接觸，電流反轉維持同向力矩。',
     statusRunCW: '順時針（CW）持續驅動中。',
     statusRunCCW: '逆時針（CCW）持續驅動中。',
@@ -180,6 +188,8 @@ export const UI_COPY = {
     camPaperFront: 'Paper Front',
     camPaperBack: 'Paper Back',
     camComm: 'Commutator',
+    camSlip: 'Slip Rings',
+    camDirect: 'Direct Leads',
     camBack: 'Fan End',
     paperBackWarn: 'Viewing from the BACK of the paper (−Y): physical B is unchanged, while CW/CCW flips relative to observer (moving camera ≠ reversing current).',
     btnReverseI: 'Reverse I',
@@ -198,12 +208,13 @@ export const UI_COPY = {
     tourLoading: 'Loading audio…',
     tourEnded: 'Tour complete (click "Restart Tour" to listen again).',
     tourAudioNote: '🎙 English Male Voice Tour · Click progress bar or chapter pills to jump',
-    mobile2D: '2D',
+    mobile2D: '2D ▴',
+    mobile2DClose: '2D ▾',
     mobileLayers: 'View',
     tourChapters: 'Ch.',
     s0Expand: 'Show Map',
     s0Collapse: 'Hide',
-    quizHeading: 'POE Diagnostic Quiz (18 Qs · Anti-Spoiler 3D)',
+    quizHeading: 'POE Diagnostic Quiz (20 Qs · Anti-Spoiler 3D)',
     quizShowHint: 'Reveal 1M/1A Marking Scheme',
     quizHintBtn: 'Step Hint',
     quizSubmitBtn: 'Submit',
@@ -256,6 +267,11 @@ export const UI_COPY = {
     statusDirectOsc: 'No commutator mode: coil oscillates and stalls near 90°.',
     statusSlipRev: 'Slip-ring trap! Torque reversed past 90°, stalling the coil.',
     statusSlipOsc: 'Slip-ring mode: oscillates toward 90°.',
+    statusMultiDirectTwisted: 'Practical 6-coil direct leads: wires twisting while net torque brakes in reverse!',
+    statusMultiDirectBrake: 'Practical 6-coil direct leads: opposing phases reverse net torque past ~15° (90° applies to single coil).',
+    statusMultiDirectOsc: 'Practical 6-coil direct leads: net torque crosses zero near 15° and stalls oscillating around 15° (90° is single-coil only).',
+    statusMultiSlipRev: 'Practical 6-coil slip rings: uncommutated phases reverse net torque past ~15° (90° is single-coil only).',
+    statusMultiSlipOsc: 'Practical 6-coil slip rings: net torque crosses zero near 15° and oscillates to a stall near 15°.',
     statusCommutated: 'Commutated past 90°! Red/Blue halves swapped brushes to keep torque same way.',
     statusRunCW: 'Continuously driving clockwise (CW).',
     statusRunCCW: 'Continuously driving counter-clockwise (CCW).',
@@ -453,6 +469,9 @@ export const PRESETS = [
       s.station = 4;
       s.sci.machineBuild = 'practical';
       s.sci.genRingType = 'slip';
+      s.sci.genOmega = Math.PI * 2;
+      s.sci.softIronCore = true;
+      s.sci.polesSwapped = false;
       s.sci.genLoadConnected = true;
       s.pres.paused = false;
       s.pres.showVectors = true;
@@ -469,6 +488,9 @@ export const PRESETS = [
       s.station = 5;
       s.sci.s5Laminated = true;
       s.sci.s5VoltageKv = 100;
+      s.sci.txVp = 22;
+      s.sci.txNp = 100;
+      s.sci.txNs = 1000;
       s.sci.txSourceType = 'ac';
       s.sci.txLoadConnected = true;
       s.sci.txCopperThick = true;

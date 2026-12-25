@@ -314,7 +314,7 @@ export function computeMotorState({
   ironBoost = DEFAULT_MOTOR_IRON_BOOST,
   backEmfEnabled = false,
   omegaRadS = 6.0,
-  supplyV = 12.0,
+  supplyV = null,
   R_arm = 4.0,
   kE = 0.08,
 } = {}) {
@@ -329,10 +329,12 @@ export function computeMotorState({
   const bSigned = bMag * bSign;
 
   // Optional back e.m.f. extension model (labelled Engineering / Extension in UI)
+  const rArm = Math.max(0.1, R_arm);
+  const effectiveSupplyV = supplyV != null ? supplyV : Math.max(0, I) * rArm;
   const backEmf = backEmfEnabled && magnetEnabled ? kE * Math.abs(omegaRadS) * coreFactor : 0;
   const I_net = backEmfEnabled
     ? circuitClosed
-      ? (supplyV - backEmf) / Math.max(0.1, R_arm)
+      ? (effectiveSupplyV - backEmf) / rArm
       : 0
     : circuitClosed
     ? Math.max(0, I)
@@ -409,13 +411,15 @@ export function computeMotorState({
     count === 1 &&
     (Math.abs(deg - 90) < 10 || Math.abs(deg - 270) < 10);
   const wiresTwisted = ringType === 'direct' && deg > 150 && deg < 345;
+  const reversedNoComm =
+    count === 1 ? Math.cos(norm) < 0 : totalTorque * netDirSign < -1e-9;
 
   let modeNote = 'running';
   if (!circuitClosed) modeNote = 'switch_open';
   else if (!magnetEnabled || bMag < 1e-12) modeNote = 'no_field';
-  else if (ringType === 'direct' && Math.cos(norm) < 0)
+  else if (ringType === 'direct' && reversedNoComm)
     modeNote = wiresTwisted ? 'direct_twisted' : 'direct_brake';
-  else if (ringType === 'slip' && Math.cos(norm) < 0) modeNote = 'torque_reversed';
+  else if (ringType === 'slip' && reversedNoComm) modeNote = 'torque_reversed';
   else if (allInGap) modeNote = 'in_gap';
   else if (deadSpot) modeNote = 'dead_spot';
   else if (ringType === 'direct') modeNote = 'direct_oscillating';
@@ -436,6 +440,7 @@ export function computeMotorState({
     bDir: magnetEnabled ? bSign : 0,
     batSign,
     I_eff: cleanZero(I_net),
+    supplyV: cleanZero(effectiveSupplyV),
     backEmf: cleanZero(backEmf),
     poleType,
     ringType,

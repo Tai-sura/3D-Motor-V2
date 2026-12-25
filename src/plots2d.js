@@ -2018,7 +2018,7 @@ export function renderGraph2D(canvas, state) {
       ctx.fillText(
         sourceType === 'dc'
           ? (zh ? '渦流損耗（D.C. 穩定態 = 0 W）' : 'Eddy Loss (D.C. steady = 0 W)')
-          : (zh ? '渦流對比（滿標 100 W，N=20 疊層）' : 'Eddy Loss (100 W scale, N=20)'),
+          : (zh ? '渦流對比（獨立 100 W 基準，N=20 疊層）' : 'Eddy Ref (independent 100 W scale, N=20)'),
         10,
         15
       );

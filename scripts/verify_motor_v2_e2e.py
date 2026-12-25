@@ -1452,6 +1452,148 @@ def verify_s5_transformer_flagship(browser, errors, report):
     }
 
 
+def verify_external_audit_fixes(browser, errors, report):
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[audit12] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[audit12] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(page)
+
+    # Opt #5 & #6: bilingual meta description & /favicon.ico 200
+    meta_desc = page.get_attribute('meta[name="description"]', "content") or ""
+    assert "HKDSE 物理電磁學" in meta_desc and "Interactive HKDSE" in meta_desc, f"meta description missing zh-HK: {meta_desc}"
+    fav_resp = page.request.get(URL.rstrip("/") + "/favicon.ico")
+    assert fav_resp.status == 200, f"Expected /favicon.ico 200, got {fav_resp.status}"
+
+    # Must-Fix #1: quizHeading says 20 題 (zh) / 20 Qs (en)
+    page.click("#btnQuiz")
+    page.wait_for_timeout(150)
+    qh_zh = page.inner_text("#quizHeading")
+    assert "20 題" in qh_zh, f"Expected 20 題 in quizHeading, got {qh_zh}"
+    page.click("#btnQuizClose")
+    page.click("#btnLang")
+    page.wait_for_timeout(150)
+    page.click("#btnQuiz")
+    page.wait_for_timeout(150)
+    qh_en = page.inner_text("#quizHeading")
+    assert "20 Qs" in qh_en, f"Expected 20 Qs in quizHeading, got {qh_en}"
+    page.click("#btnQuizClose")
+    page.click("#btnLang")
+    page.wait_for_timeout(150)
+
+    # Must-Fix #2 & #3: S3 practical 6-coil uncommutated 15-deg banner & practical 90° keyframe label
+    page.evaluate("""() => {
+      window.__sim.applyPreset('P3');
+      window.__sim.setPaused(true);
+    }""")
+    page.wait_for_timeout(120)
+    simple_kf90 = page.inner_text(".kf-btn[data-kf-deg='90']")
+    assert "90° 縫+慣性" in simple_kf90, f"Simple 90° label mismatch: {simple_kf90}"
+    page.evaluate("""() => {
+      const s = window.__sim.getState();
+      window.__sim.applyPreset('P4');
+      window.__sim.setExplode(0);
+    }""")
+    page.wait_for_timeout(200)
+    prac_kf90 = page.inner_text(".kf-btn[data-kf-deg='90']")
+    assert "90° 無死點" in prac_kf90, f"Practical 90° label mismatch: {prac_kf90}"
+    # Switch to slip rings at 45° and 90° via real clicks
+    page.locator("#stationControls .seg-btn", has_text="雙滑環").click()
+    page.wait_for_timeout(120)
+    assert page.inner_text(".cam-hud .hud-btn[data-cam='comm']").strip() == "滑環", "Expected S3 slip cam btn '滑環'"
+    page.click(".kf-btn[data-kf-deg='45']")
+    page.wait_for_timeout(150)
+    b45 = page.inner_text("#modeBanner")
+    assert "15°" in b45 and "90° 位置來回震盪" not in b45, f"Practical 6-coil slip 45° banner wrong: {b45}"
+    page.click(".kf-btn[data-kf-deg='90']")
+    page.wait_for_timeout(150)
+    b90 = page.inner_text("#modeBanner")
+    assert "15°" in b90 and "90° 位置來回震盪" not in b90, f"Practical 6-coil slip 90° banner wrong: {b90}"
+    page.screenshot(path=str(OUT_DIR / "qa_audit_s3_practical_slip.png"))
+
+    # Opt #1: backEmfEnabled links slider I0 = V/R and shows live I_eff = 2.00 A at stall
+    page.evaluate("() => { window.__sim.applyPreset('P4'); window.__sim.setExplode(0); window.__sim.setPaused(true); }")
+    page.wait_for_timeout(150)
+    page.locator("#stationControls button.ctrl-switch", has_text="反電動勢註解").click()
+    page.wait_for_timeout(150)
+    ctrl_txt = page.inner_text("#stationControls")
+    live_i = page.inner_text("#ctrlMotorCurrentLive")
+    assert "電源設定 I₀ = V/R" in ctrl_txt and "2.00 A" in live_i, f"backEmf slider mismatch: {live_i}"
+
+    # Opt #2 & Must-Fix #4 & Opt #4: P6 -> P7 resets genOmega to 1.00 Hz; S4 practical labels & dynamic cam button
+    page.evaluate("() => { window.__sim.applyPreset('P6'); window.__sim.applyPreset('P7'); }")
+    page.wait_for_timeout(200)
+    st7 = page.evaluate("() => window.__sim.getState()")
+    snap7 = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
+    assert abs(snap7["freqHz"] - 1.0) < 0.05, f"Expected P7 freqHz=1.00 after P6, got {snap7['freqHz']}"
+    cam_s4_slip_zh = page.inner_text(".cam-hud .hud-btn[data-cam='comm']").strip()
+    assert cam_s4_slip_zh == "滑環", f"Expected S4 slip cam button '滑環', got {cam_s4_slip_zh}"
+    tele_s4_slip = page.inner_text("#telemetryGrid")
+    assert "Φ₀ 參考 (近似)" in tele_s4_slip, f"Expected Φ₀ 參考 (近似) in S4 practical telemetry: {tele_s4_slip}"
+    page.screenshot(path=str(OUT_DIR / "qa_audit_s4_practical_slip.png"))
+
+    page.click("#btnLang")
+    page.wait_for_timeout(120)
+    cam_s4_slip_en = page.inner_text(".cam-hud .hud-btn[data-cam='comm']").strip()
+    assert cam_s4_slip_en == "Slip Rings", f"Expected EN 'Slip Rings', got {cam_s4_slip_en}"
+    page.click("#btnLang")
+    page.wait_for_timeout(120)
+    page.locator("#stationControls .seg-btn", has_text="換向器").click()
+    page.wait_for_timeout(150)
+    tele_s4_comm = page.inner_text("#telemetryGrid")
+    assert "多相包絡" in tele_s4_comm, f"Expected 多相包絡 in S4 practical commutator telemetry: {tele_s4_comm}"
+
+    # Must-Fix #5 & Opt #3: S5 D.C. Trap -> HV Grid updates badge/banner to HV Grid (no 6.00 V / step-down); solid core labels independent eddy ref
+    page.evaluate("() => { window.__sim.setStation(5); window.__sim.setExplode(0.25); }")
+    page.wait_for_timeout(150)
+    page.locator("#stationControls .s5-scenario-btn", has_text="D.C. 陷阱").click()
+    page.wait_for_timeout(150)
+    page.locator("#stationControls .s5-scenario-btn", has_text="高壓輸電").click()
+    page.wait_for_timeout(300)
+    badge_s5 = page.inner_text("#stageBadge")
+    banner_s5 = page.inner_text("#modeBanner")
+    assert "高壓輸電" in badge_s5 and "100 kV" in badge_s5 and "6.00 V" not in badge_s5, f"S5 HV badge stale: {badge_s5}"
+    assert "高壓輸電網" in banner_s5 and "降壓變壓器" not in banner_s5 and "0.0200%" in banner_s5, f"S5 HV banner stale: {banner_s5}"
+    page.screenshot(path=str(OUT_DIR / "qa_audit_s5_hv_grid_banner.png"))
+    page.evaluate("() => window.__sim.setS5LossFlags({ laminated: false })")
+    page.click("#s5PlotTabs button[data-s5tab='loss']")
+    page.wait_for_timeout(150)
+    tele_s5_solid = page.inner_text("#telemetryGrid")
+    assert "渦流基準（獨立示意）" in tele_s5_solid and "基準" in tele_s5_solid, f"Expected independent eddy ref label: {tele_s5_solid}"
+    ctx.close()
+
+    # Opt #7: Mobile 390x844 #btnMobile2D affordance arrow & zero overflow
+    mctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    mpage = mctx.new_page()
+    mpage.on("pageerror", lambda e: errors.append(f"[audit12m] pageerror: {e}"))
+    wait_ready(mpage)
+    m_btn_closed = mpage.inner_text("#btnMobile2D").strip()
+    assert "▴" in m_btn_closed, f"Expected closed mobile 2D arrow ▴, got {m_btn_closed}"
+    m_ov = mpage.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+    assert m_ov <= 0, f"Mobile 390 overflow: {m_ov}"
+    mpage.screenshot(path=str(OUT_DIR / "qa_audit_mobile_390_2d_btn.png"))
+    mpage.click("#btnMobile2D")
+    mpage.wait_for_timeout(180)
+    m_btn_open = mpage.inner_text("#btnMobile2D").strip()
+    assert "▾" in m_btn_open, f"Expected open mobile 2D arrow ▾, got {m_btn_open}"
+    mctx.close()
+
+    report["audit12Fixes"] = {
+        "metaDescBilingual": True,
+        "faviconHttp200": True,
+        "quizHeadingZh": qh_zh,
+        "quizHeadingEn": qh_en,
+        "simpleKf90": simple_kf90,
+        "practicalKf90": prac_kf90,
+        "p7FreqAfterP6Hz": round(snap7["freqHz"], 3),
+        "s4SlipCamZh": cam_s4_slip_zh,
+        "s4SlipCamEn": cam_s4_slip_en,
+        "s5HvBadge": badge_s5,
+        "mobile2DBtnClosed": m_btn_closed,
+        "mobile2DBtnOpen": m_btn_open,
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -1479,6 +1621,7 @@ def main():
         verify_visual_upgrades_v2(browser, errors, report)
         verify_s4_bulb_glow(browser, errors, report)
         verify_s5_transformer_flagship(browser, errors, report)
+        verify_external_audit_fixes(browser, errors, report)
         browser.close()
 
     report["errors"] = errors

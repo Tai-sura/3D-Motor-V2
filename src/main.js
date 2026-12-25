@@ -361,6 +361,8 @@ function updateStaticCopy() {
   if (dom.btnS0Toggle) {
     dom.btnS0Toggle.textContent = s0MobileExpanded ? t('s0Collapse') : t('s0Expand');
   }
+  syncQuizHeadingText();
+  syncMobile2DLabel();
   syncTourButtonIconsAndLabels();
 
   renderStationTabs();
@@ -378,6 +380,22 @@ function updateStaticCopy() {
   syncQuizRevealUI();
   if (state.learn.quizOpen) renderQuiz();
   updateTelemetry();
+}
+
+function syncQuizHeadingText() {
+  if (!dom.quizHeading) return;
+  const n = QUIZ_QUESTIONS.length;
+  dom.quizHeading.textContent = isZh()
+    ? `POE 診斷小測（${n} 題 · 防劇透 3D 聯動）`
+    : `POE Diagnostic Quiz (${n} Qs · Anti-Spoiler 3D)`;
+}
+
+function syncMobile2DLabel() {
+  if (!dom.btnMobile2D) return;
+  const span = dom.btnMobile2D.querySelector('[data-copy="mobile2D"]');
+  const txt = state.pres.mobile2dOpen ? t('mobile2DClose') : t('mobile2D');
+  if (span) span.textContent = txt;
+  else dom.btnMobile2D.textContent = txt;
 }
 
 function syncS5PlotTabsUI() {
@@ -437,10 +455,14 @@ function renderStudyDrawer() {
       condText = zh ? '⚠ 磁場 B = 0：無磁力與力矩' : '⚠ Field B = 0: zero force & torque';
       condWarn = true;
     } else if (state.sci.motorRingType === 'direct') {
-      condText = zh ? '⚠ 無換向器：過 90° 力矩反向且導線扭絞' : '⚠ No commutator: torque reverses past 90°';
+      condText = state.sci.machineBuild === 'practical'
+        ? (zh ? '⚠ 實務 6 組線圈未換向：各相力矩互抵，約 15° 已過零反向鎖死（90° 僅適用單線圈）' : '⚠ Practical 6-coil uncommutated: net torque reverses past ~15° (90° is single-coil only)')
+        : (zh ? '⚠ 無換向器：過 90° 力矩反向且導線扭絞' : '⚠ No commutator: torque reverses past 90°');
       condWarn = true;
     } else if (state.sci.motorRingType === 'slip') {
-      condText = zh ? '⚠ 雙滑環：過 90° 力矩反向震盪' : '⚠ Slip rings: torque reverses past 90°';
+      condText = state.sci.machineBuild === 'practical'
+        ? (zh ? '⚠ 實務 6 組線圈雙滑環：各相力矩互抵，約 15° 已過零反向鎖死（90° 僅適用單線圈）' : '⚠ Practical 6-coil slip rings: net torque reverses past ~15° (90° is single-coil only)')
+        : (zh ? '⚠ 雙滑環：過 90° 力矩反向震盪' : '⚠ Slip rings: torque reverses past 90°');
       condWarn = true;
     }
   } else if (state.station === 4 && !state.sci.genLoadConnected) {
@@ -767,18 +789,37 @@ function setCamMenuOpen(open) {
   dom.btnCamMenu.setAttribute('aria-expanded', next ? 'true' : 'false');
 }
 
+function getCommCamLabelKey() {
+  if (
+    (state.station === 4 && state.sci.genRingType === 'slip') ||
+    (state.station === 3 && state.sci.motorRingType === 'slip')
+  ) {
+    return 'camSlip';
+  }
+  if (state.station === 3 && state.sci.motorRingType === 'direct') {
+    return 'camDirect';
+  }
+  return 'camComm';
+}
+
 function syncCamHudUI() {
   const allowed = getAllowedCamPresets();
   if (!allowed.includes(state.pres.camPreset)) {
     state.pres.camPreset = 'iso';
   }
+  const commKey = getCommCamLabelKey();
   document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
     const cam = b.dataset.cam;
     b.classList.toggle('hidden', !allowed.includes(cam));
     b.classList.toggle('active', cam === state.pres.camPreset);
+    if (cam === 'comm') {
+      b.textContent = t(commKey);
+    }
   });
   if (dom.camMenuLabel) {
-    const key = CAM_LABEL_KEYS[state.pres.camPreset] || 'camIso';
+    const key = state.pres.camPreset === 'comm'
+      ? commKey
+      : (CAM_LABEL_KEYS[state.pres.camPreset] || 'camIso');
     dom.camMenuLabel.textContent = t(key);
   }
   syncPaperBackState();
@@ -1281,6 +1322,7 @@ function renderStationControls() {
         (v) => {
           if (isGen) s.genRingType = v;
           else s.motorRingType = v;
+          syncCamHudUI();
           renderStationControls();
           renderStudyDrawer();
           updateTelemetry();
@@ -1319,12 +1361,19 @@ function renderStationControls() {
           { deg: 90, lbl: zh ? '90° Φ最大' : '90° Φ Max' },
           { deg: 180, lbl: zh ? '180° 反向' : '180° Flip' },
         ]
-      : [
-          { deg: 0, lbl: zh ? '0° τ最大' : '0° τ Max' },
-          { deg: 45, lbl: '45°' },
-          { deg: 90, lbl: zh ? '90° 縫+慣性' : '90° Gap' },
-          { deg: 105, lbl: zh ? '105° 換向' : '105° Swap' },
-        ];
+      : (s.machineBuild === 'practical'
+          ? [
+              { deg: 0, lbl: zh ? '0° 多槽驅動' : '0° Multi-Coil' },
+              { deg: 45, lbl: '45°' },
+              { deg: 90, lbl: zh ? '90° 無死點' : '90° No Dead Spot' },
+              { deg: 105, lbl: zh ? '105° 接力' : '105° Relay' },
+            ]
+          : [
+              { deg: 0, lbl: zh ? '0° τ最大' : '0° τ Max' },
+              { deg: 45, lbl: '45°' },
+              { deg: 90, lbl: zh ? '90° 縫+慣性' : '90° Gap' },
+              { deg: 105, lbl: zh ? '105° 換向' : '105° Swap' },
+            ]);
     const kfRow = document.createElement('div');
     kfRow.className = 'kf-row';
     for (const kf of kfDefs) {
@@ -1378,26 +1427,36 @@ function renderStationControls() {
     );
 
     if (!isGen) {
-      grp.appendChild(
-        mkSlider(
-          zh ? '電流 I' : 'Current I',
-          {
-            min: 0.2,
-            max: 6,
-            step: 0.2,
-            value: s.motorCurrent,
-            format: (v) => `${formatSigFigs(v, 3)} A`,
-            current: {
-              bipolar: false,
-              signOverride: () => (!s.circuitClosed ? 'zero' : s.batteryReversed ? 'neg' : 'pos'),
-              badgeLabels: zh
-                ? { pos: '+ 正接', neg: '⇄ 反接', zero: '開關斷開' }
-                : { pos: '+ NORM', neg: '⇄ REV', zero: 'OPEN' },
-            },
+      const iLabel = s.backEmfEnabled
+        ? (zh ? '電源設定 I₀ = V/R（堵轉）' : 'Supply I₀ = V/R (Stall)')
+        : (zh ? '電流 I' : 'Current I');
+      const iWrap = mkSlider(
+        iLabel,
+        {
+          min: 0.2,
+          max: 6,
+          step: 0.2,
+          value: s.motorCurrent,
+          format: (v) => s.backEmfEnabled
+            ? `${formatSigFigs(v, 3)} A (V=${formatSigFigs(v * 4, 3)} V)`
+            : `${formatSigFigs(v, 3)} A`,
+          current: {
+            bipolar: false,
+            signOverride: () => (!s.circuitClosed ? 'zero' : s.batteryReversed ? 'neg' : 'pos'),
+            badgeLabels: zh
+              ? { pos: '+ 正接', neg: '⇄ 反接', zero: '開關斷開' }
+              : { pos: '+ NORM', neg: '⇄ REV', zero: 'OPEN' },
           },
-          (v) => { s.motorCurrent = v; updateTelemetry(); }
-        )
+        },
+        (v) => { s.motorCurrent = v; updateTelemetry(); }
       );
+      if (s.backEmfEnabled) {
+        const liveNote = document.createElement('div');
+        liveNote.id = 'ctrlMotorCurrentLive';
+        liveNote.style.cssText = 'font-size:10.5px;color:var(--cyan);margin-top:3px;font-variant-numeric:tabular-nums;';
+        iWrap.appendChild(liveNote);
+      }
+      grp.appendChild(iWrap);
       const tg = document.createElement('div');
       tg.className = 'toggle-grid';
       tg.append(
@@ -1464,6 +1523,7 @@ function renderStationControls() {
         label: zh ? '高壓輸電\n10→100 kV' : 'HV Grid\n10→100 kV',
         run: () => {
           s.txSourceType = 'ac'; s.txDcTransient = 0; s.s5Laminated = true; s.s5VoltageKv = 100;
+          s.txVp = 22; s.txNp = 100; s.txNs = 1000;
           s.txLoadConnected = true; p.s5PlotTab = 'grid'; p.explode = 0.25;
         },
       },
@@ -1872,21 +1932,34 @@ function updateTelemetry() {
   if (state.station === 4) {
     const deg = Math.round(snap.thetaDeg);
     syncAngleSliderUI(deg);
+    const isPractical = s.machineBuild === 'practical';
+    const isMultiComm = isPractical && s.genRingType === 'commutator';
     const epsStr = mask.I ? '???' : `${formatSigFigs(snap.emfOut, 3)} V`;
     const rmsText = mask.I ? '???' : snap.emfRms !== null ? `${formatSigFigs(snap.emfRms, 3)} V` : zh ? 'N/A（非正弦）' : 'N/A (non-sine)';
+    const fluxLabel = snap.fluxIsApprox
+      ? (zh ? 'Φ₀ 參考 (近似)' : 'Φ₀ Ref (approx)')
+      : 'Φ = BA sin θ';
+    const epsLabel = isMultiComm
+      ? (zh ? '輸出 ε_out (多相包絡)' : 'Output ε_out (env.)')
+      : (zh ? '輸出 ε_out' : 'Output ε_out');
+    const approxNote = isMultiComm
+      ? (zh ? '（實務弧形磁極＋6 組換向：Φ₀ 為單相近似參考，ε_out 取多相平滑包絡）' : ' (Practical curved poles + 6-coil: Φ₀ is single-coil approx; ε_out is multi-phase envelope.)')
+      : isPractical
+        ? (zh ? '（實務弧形磁極：Φ₀ 為單相正弦近似參考，徑向磁場拉平 ε 波形）' : ' (Practical curved poles: Φ₀ is sinusoidal approx; radial B flattens ε.)')
+        : '';
     setMetrics(
       [
         { k: 'θ', v: `${deg}°`, cls: 'is-gold' },
-        { k: 'Φ = BA sin θ', v: formatAutoPrefix(snap.flux, 'Wb'), cls: 'is-cyan' },
-        { k: zh ? '輸出 ε_out' : 'Output ε_out', v: epsStr, cls: 'is-gold' },
+        { k: fluxLabel, v: formatAutoPrefix(snap.flux, 'Wb'), cls: 'is-cyan' },
+        { k: epsLabel, v: epsStr, cls: 'is-gold' },
         { k: 'V_rms', v: rmsText, cls: snap.emfRms !== null && !mask.I ? 'is-green' : '' },
         { k: 'f', v: `${formatSigFigs(snap.freqHz, 3)} Hz` },
         { k: zh ? '楞次阻力矩' : 'Lenz τ', v: `${formatSigFigs(snap.lenzTorque * 1e3, 3)} mN m`, cls: 'is-violet' },
       ],
       `S4 · ${s.genRingType === 'slip' ? 'A.C.' : 'D.C.'} · θ=${deg}° · ε=${epsStr}`,
-      s.genLoadConnected
+      (s.genLoadConnected
         ? (zh ? '負載燈泡已接通：產生感生電流及反向楞次阻力矩。' : 'Bulb load connected: Lenz braking torque opposes rotation.')
-        : (zh ? '開路空轉：ε 存在但 I_ind = 0、阻力矩 = 0。' : 'Open circuit: ε exists, I_ind = 0, zero Lenz drag.'),
+        : (zh ? '開路空轉：ε 存在但 I_ind = 0、阻力矩 = 0。' : 'Open circuit: ε exists, I_ind = 0, zero Lenz drag.')) + approxNote,
       s.genLoadConnected ? 'status-ok' : 'status-off'
     );
     return;
@@ -1894,6 +1967,7 @@ function updateTelemetry() {
 
   if (state.station === 5) {
     const { eddy, tx, grid } = snap;
+    const isGridTab = state.pres.s5PlotTab === 'grid';
     const kindLabel = tx.kind === 'step_up'
       ? (zh ? '升壓變壓器' : 'Step-Up')
       : tx.kind === 'step_down'
@@ -1903,7 +1977,16 @@ function updateTelemetry() {
     let bannerCls = 'status-ok';
     const noPowerTransfer = tx.dcSteadyZero || s.txLoadConnected === false;
     const effStr = noPowerTransfer ? 'N/A' : `${formatSigFigs(tx.efficiency * 100, 3)}%`;
-    if (tx.dcSteadyZero) {
+    let stageBadgeText = `S5 · ${tx.sourceType === 'dc' ? 'D.C.' : 'A.C.'} · Vₛ=${formatSigFigs(tx.Vs, 3)} V · η=${effStr}`;
+    if (isGridTab) {
+      stageBadgeText = zh
+        ? `S5 · 高壓輸電 · ${s.s5VoltageKv} kV · I=${formatSigFigs(grid.I_line, 3)} A · 損耗 ${formatSigFigs(grid.lossPct, 3)}%`
+        : `S5 · HV Grid · ${s.s5VoltageKv} kV · I=${formatSigFigs(grid.I_line, 3)} A · Loss ${formatSigFigs(grid.lossPct, 3)}%`;
+      banner = zh
+        ? `高壓輸電網（P = 1 MW, R = 2 Ω）：V = ${s.s5VoltageKv} kV ⇒ I = ${formatSigFigs(grid.I_line, 3)} A，電纜損耗 P_loss = ${formatSigFigs(grid.P_loss, 3)} W（${formatSigFigs(grid.lossPct, 3)}%，基準 10 kV 為 2.00%）。`
+        : `HV A.C. Grid (P = 1 MW, R = 2 Ω): V = ${s.s5VoltageKv} kV ⇒ I = ${formatSigFigs(grid.I_line, 3)} A, cable loss P_loss = ${formatSigFigs(grid.P_loss, 3)} W (${formatSigFigs(grid.lossPct, 3)}% vs 2.00% at 10 kV).`;
+      bannerCls = grid.lossPct < 1 ? 'status-ok' : 'status-warn';
+    } else if (tx.dcSteadyZero) {
       banner = zh
         ? '⚠ D.C. 直流輸入：恆定磁通 ΔΦ/Δt = 0，副線圈 Vₛ = 0.00 V（可按「開關通斷瞬態」；理想模型略去原線圈直流銅阻發熱）。'
         : '⚠ Steady D.C.: constant flux (ΔΦ/Δt = 0), Vₛ = 0.00 V. Press Switch Pulse (ideal model ignores primary D.C. copper heat).';
@@ -1924,16 +2007,21 @@ function updateTelemetry() {
         : `${kindLabel} (Nₛ/Nₚ = ${formatSigFigs(tx.turnsRatio, 3)}×): P_in ${formatSigFigs(tx.P_in, 3)} W → P_out ${formatSigFigs(tx.P_out, 3)} W (η = ${effStr}).`;
       bannerCls = tx.efficiency >= 0.9 ? 'status-ok' : 'status-warn';
     }
+    const eddyRefVal = tx.dcSteadyZero
+      ? '0.00 W'
+      : s.s5Laminated
+        ? `${formatSigFigs(eddy.P_active, 3)} W (÷400)`
+        : `${formatSigFigs(eddy.P_active, 3)} W (${zh ? '基準' : 'base'})`;
     setMetrics(
       [
-        { k: zh ? '輸入 Vₚ / Iₚ' : 'Input Vₚ / Iₚ', v: `${formatSigFigs(tx.Vp, 3)} V · ${formatSigFigs(tx.Ip, 3)} A`, cls: 'is-gold' },
-        { k: zh ? '輸出 Vₛ / Iₛ' : 'Output Vₛ / Iₛ', v: `${formatSigFigs(tx.Vs, 3)} V · ${formatSigFigs(tx.Is, 3)} A`, cls: tx.dcSteadyZero ? 'is-red' : 'is-cyan' },
-        { k: zh ? '效率 η / 損耗' : 'Eff. η / Loss', v: `${effStr} · ${formatSigFigs(tx.P_loss, 3)} W`, cls: noPowerTransfer ? '' : (tx.efficiency >= 0.9 ? 'is-green' : 'is-red') },
-        { k: zh ? '渦流示意損耗' : 'Eddy Loss', v: `${formatSigFigs(eddy.P_active, 3)} W`, cls: tx.dcSteadyZero || s.s5Laminated ? 'is-green' : 'is-red' },
+        { k: zh ? '輸入 Vₚ / Iₚ' : 'Input Vₚ / Iₚ', v: `${formatAutoPrefix(tx.Vp, 'V')} · ${formatAutoPrefix(tx.Ip, 'A')}`, cls: 'is-gold' },
+        { k: zh ? '輸出 Vₛ / Iₛ' : 'Output Vₛ / Iₛ', v: `${formatAutoPrefix(tx.Vs, 'V')} · ${formatAutoPrefix(tx.Is, 'A')}`, cls: tx.dcSteadyZero ? 'is-red' : 'is-cyan' },
+        { k: zh ? '效率 η / 損耗' : 'Eff. η / Loss', v: `${effStr} · ${formatAutoPrefix(tx.P_loss, 'W')}`, cls: noPowerTransfer ? '' : (tx.efficiency >= 0.9 ? 'is-green' : 'is-red') },
+        { k: zh ? '渦流基準（獨立示意）' : 'Eddy Ref (100 W scale)', v: eddyRefVal, cls: tx.dcSteadyZero || s.s5Laminated ? 'is-green' : 'is-red' },
         { k: zh ? '輸電電流 I' : 'Grid Line I', v: `${formatSigFigs(grid.I_line, 3)} A`, cls: 'is-cyan' },
         { k: zh ? '電纜損耗 %' : 'Cable Loss', v: `${formatSigFigs(grid.lossPct, 3)}%`, cls: grid.lossPct < 1 ? 'is-green' : 'is-red' },
       ],
-      `S5 · ${tx.sourceType === 'dc' ? 'D.C.' : 'A.C.'} · Vₛ=${formatSigFigs(tx.Vs, 3)} V · η=${effStr}`,
+      stageBadgeText,
       banner,
       bannerCls
     );
@@ -1942,8 +2030,17 @@ function updateTelemetry() {
 
   // S0 / S3 Motor — full semantic causal status banner
   const deg = Math.round(snap.thetaDeg);
-  if (state.station === 3) syncAngleSliderUI(deg);
+  if (state.station === 3) {
+    syncAngleSliderUI(deg);
+    const liveEl = document.getElementById('ctrlMotorCurrentLive');
+    if (liveEl) {
+      liveEl.textContent = zh
+        ? `實際電樞電流 I_eff = ${formatSigFigs(snap.I_eff, 3)} A（反電動勢 ε_b = ${formatSigFigs(snap.backEmf, 3)} V）`
+        : `Actual I_eff = ${formatSigFigs(snap.I_eff, 3)} A (Back e.m.f. ε_b = ${formatSigFigs(snap.backEmf, 3)} V)`;
+    }
+  }
   const expectedCW = Boolean(s.batteryReversed) === Boolean(s.polesSwapped);
+  const isMulti = snap.coilCount > 1;
   let bannerText = '';
   let bannerCls = '';
   if (state.station !== 0) {
@@ -1957,15 +2054,15 @@ function updateTelemetry() {
         case 'no_field':
           bannerText = t('statusNoB'); bannerCls = 'status-off'; break;
         case 'direct_twisted':
-          bannerText = t('statusDirectTwisted'); bannerCls = 'status-err'; break;
+          bannerText = t(isMulti ? 'statusMultiDirectTwisted' : 'statusDirectTwisted'); bannerCls = 'status-err'; break;
         case 'direct_brake':
-          bannerText = t('statusDirectBrake'); bannerCls = 'status-err'; break;
+          bannerText = t(isMulti ? 'statusMultiDirectBrake' : 'statusDirectBrake'); bannerCls = 'status-err'; break;
         case 'direct_oscillating':
-          bannerText = t('statusDirectOsc'); bannerCls = 'status-err'; break;
+          bannerText = t(isMulti ? 'statusMultiDirectOsc' : 'statusDirectOsc'); bannerCls = 'status-err'; break;
         case 'torque_reversed':
-          bannerText = t('statusSlipRev'); bannerCls = 'status-err'; break;
+          bannerText = t(isMulti ? 'statusMultiSlipRev' : 'statusSlipRev'); bannerCls = 'status-err'; break;
         case 'oscillating':
-          bannerText = t('statusSlipOsc'); bannerCls = 'status-err'; break;
+          bannerText = t(isMulti ? 'statusMultiSlipOsc' : 'statusSlipOsc'); bannerCls = 'status-err'; break;
         case 'in_gap':
           bannerText = gapKickActive ? t('statusGapKick') : t('statusGap'); bannerCls = 'status-gap'; break;
         case 'dead_spot':
@@ -2100,6 +2197,7 @@ function toggleMobile2D(force) {
   if (dom.btnMobile2D) {
     dom.btnMobile2D.classList.toggle('active', next);
     dom.btnMobile2D.setAttribute('aria-pressed', next ? 'true' : 'false');
+    syncMobile2DLabel();
   }
   if (dom.btnTour2D) {
     dom.btnTour2D.classList.toggle('active', next);
@@ -2159,7 +2257,10 @@ function updateTransportUI() {
   syncTog(dom.btnTogBField, state.pres.showBField);
   syncTog(dom.btnTogHand, state.pres.showHand);
   if (dom.btnTogEco) syncTog(dom.btnTogEco, Boolean(state.pres.ecoMode));
-  if (dom.btnMobile2D) syncTog(dom.btnMobile2D, Boolean(state.pres.mobile2dOpen));
+  if (dom.btnMobile2D) {
+    syncTog(dom.btnMobile2D, Boolean(state.pres.mobile2dOpen));
+    syncMobile2DLabel();
+  }
   if (dom.btnTour2D) syncTog(dom.btnTour2D, Boolean(state.pres.mobile2dOpen));
   dom.btnTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
   dom.btnQuizTeacher.setAttribute('aria-pressed', state.learn.teacherMode ? 'true' : 'false');
@@ -2386,6 +2487,7 @@ function syncTourChoreography(curSec, { force = false } = {}) {
     syncS0OverlayVisibility();
     syncPaperBackState();
     syncS5PlotTabsUI();
+    syncCamHudUI();
     renderStationTabs();
     renderStationControls();
     populatePartPicker();
@@ -2527,6 +2629,7 @@ function openTour() {
     if (dom.btnMobile2D) {
       dom.btnMobile2D.classList.remove('active');
       dom.btnMobile2D.setAttribute('aria-pressed', 'false');
+      syncMobile2DLabel();
     }
     if (dom.btnTour2D) {
       dom.btnTour2D.classList.remove('active');
@@ -2678,6 +2781,7 @@ function closeQuiz(restore = true) {
 }
 
 function renderQuiz() {
+  syncQuizHeadingText();
   const zh = isZh();
   let correct = 0;
   let answered = 0;
@@ -3274,6 +3378,7 @@ if (dom.s5PlotTabs) {
       if (tab === 'wave' || tab === 'loss' || tab === 'grid') {
         state.pres.s5PlotTab = tab;
         syncS5PlotTabsUI();
+        updateTelemetry();
       }
     });
   });
@@ -3482,6 +3587,7 @@ window.__sim = {
     if (tab === 'wave' || tab === 'loss' || tab === 'grid') {
       state.pres.s5PlotTab = tab;
       syncS5PlotTabsUI();
+      updateTelemetry();
     }
   },
   setS5LossFlags: ({ laminated, copperThick, fluxClosed, softIron } = {}) => {

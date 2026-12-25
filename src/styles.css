@@ -2424,9 +2424,14 @@ input[type="range"] {
   #btnMobileLayers {
     flex: 1 1 0;
     min-width: 52px;
-    padding: 0 6px;
+    padding: 0 5px;
     font-size: 11px;
     white-space: nowrap;
+  }
+  #btnMobile2D:not(.active) {
+    border-color: rgba(34, 211, 238, 0.55);
+    color: #67e8f9;
+    background: rgba(34, 211, 238, 0.10);
   }
   .transport-toggles {
     display: none;

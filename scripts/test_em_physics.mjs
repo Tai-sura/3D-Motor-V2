@@ -540,4 +540,41 @@ test('EM-056', 'Non-ideal transformer Ip accounts for efficiency and checkNumeri
   assert.equal(checkNumericAnswer(0.25, '0.20', 'A', 'I', 0.015).ok, false);
 });
 
-console.log(`\nALL ${passed}/56 EM PHYSICS SSOT TESTS PASSED`);
+test('EM-057', 'Practical 6-coil uncommutated torque crosses zero at 15 deg and flags reversal at 45/90 deg', () => {
+  const s15 = computeMotorState({ thetaRad: (15 * Math.PI) / 180, B: 0.25, I: 2, N: 60, poleType: 'curved', ringType: 'slip', coilCount: 6, softIronCore: true });
+  const s45 = computeMotorState({ thetaRad: (45 * Math.PI) / 180, B: 0.25, I: 2, N: 60, poleType: 'curved', ringType: 'slip', coilCount: 6, softIronCore: true });
+  const s90 = computeMotorState({ thetaRad: (90 * Math.PI) / 180, B: 0.25, I: 2, N: 60, poleType: 'curved', ringType: 'slip', coilCount: 6, softIronCore: true });
+  const d45 = computeMotorState({ thetaRad: (45 * Math.PI) / 180, B: 0.25, I: 2, N: 60, poleType: 'curved', ringType: 'direct', coilCount: 6, softIronCore: true });
+  approx(s15.torque_mNm, 0, 1e-6);
+  approx(s45.torque_mNm, -100, 1e-6);
+  approx(s90.torque_mNm, -250, 1e-6);
+  assert.equal(s45.modeNote, 'torque_reversed');
+  assert.equal(s90.modeNote, 'torque_reversed');
+  assert.equal(d45.modeNote, 'direct_brake');
+  // Simple single-coil slip ring still flips at 90 deg
+  const simple45 = computeMotorState({ thetaRad: (45 * Math.PI) / 180, B: 0.25, I: 2, N: 4, poleType: 'flat', ringType: 'slip', coilCount: 1 });
+  assert.equal(simple45.modeNote, 'oscillating');
+});
+
+test('EM-058', 'Back e.m.f. derives supplyV = I * R_arm when omitted while keeping explicit supplyV', () => {
+  const stall = computeMotorState({ thetaRad: 0, I: 2.0, backEmfEnabled: true, omegaRadS: 0, R_arm: 4.0 });
+  approx(stall.supplyV, 8.0, 1e-12);
+  approx(stall.I_eff, 2.0, 1e-12);
+  const run = computeMotorState({ thetaRad: 0, I: 2.0, backEmfEnabled: true, omegaRadS: 20, R_arm: 4.0, kE: 0.08 });
+  assert.ok(run.I_eff < 2.0 && run.I_eff > 0);
+  const explicit = computeMotorState({ thetaRad: 0, I: 2.0, backEmfEnabled: true, omegaRadS: 0, supplyV: 12, R_arm: 4.0 });
+  approx(explicit.I_eff, 3.0, 1e-12);
+});
+
+test('EM-059', 'Practical curved-pole generator flags fluxIsApprox while simple generator keeps exact quadrature', () => {
+  const simple0 = computeGeneratorState({ thetaRad: 0, poleType: 'flat', coilCount: 1, ringType: 'slip' });
+  const simple90 = computeGeneratorState({ thetaRad: Math.PI / 2, poleType: 'flat', coilCount: 1, ringType: 'slip' });
+  assert.equal(simple0.fluxIsApprox, false);
+  approx(simple0.flux, 0, 1e-12);
+  assert.ok(Math.abs(simple0.emfOut) > 0);
+  approx(simple90.emfOut, 0, 1e-12);
+  const prac45 = computeGeneratorState({ thetaRad: Math.PI / 4, poleType: 'curved', coilCount: 6, ringType: 'slip' });
+  assert.equal(prac45.fluxIsApprox, true);
+});
+
+console.log(`\nALL ${passed}/59 EM PHYSICS SSOT TESTS PASSED`);
