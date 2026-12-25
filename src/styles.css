@@ -2165,6 +2165,64 @@ input[type="range"] {
   }
 }
 
+@media (max-width: 1280px) and (min-width: 681px) {
+  .s0-overlay {
+    max-width: 348px;
+    padding: 9px 11px;
+    left: 10px;
+    bottom: 10px;
+  }
+  .s0-brand-bar {
+    gap: 8px;
+    padding-bottom: 5px;
+    margin-bottom: 6px;
+  }
+  .s0-brand-logo {
+    height: 36px;
+  }
+  .s0-brand-meta {
+    padding-left: 8px;
+    min-height: 20px;
+  }
+  .s0-brand-sub {
+    font-size: 11px;
+  }
+  .s0-title {
+    font-size: 13.5px;
+  }
+  .s0-lead {
+    margin: 4px 0 6px;
+    font-size: 11px;
+    line-height: 1.38;
+  }
+  .s0-chain {
+    gap: 4px;
+    margin-bottom: 5px;
+  }
+  .s0-node {
+    padding: 4px 5px;
+  }
+  .s0-node span {
+    font-size: 10px;
+  }
+  .s0-rule {
+    font-size: 10.5px;
+    margin-bottom: 4px;
+  }
+  .s0-excluded {
+    display: none;
+  }
+  .s0-cta-row {
+    gap: 6px;
+  }
+  .s0-cta-row .btn-primary,
+  .s0-cta-row .btn-secondary {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+}
+
 @media (max-width: 960px) {
   .mobile-only {
     display: inline-flex !important;

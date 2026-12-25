@@ -129,7 +129,7 @@
     },
     {
       "assetId": "uniplus-official-brand-logos",
-      "path": "assets/brand/uniplus-{logo-full,mark}.svg",
+      "path": "assets/brand/uniplus-{logo-full,mark,favicon}.svg, favicon.ico",
       "kind": "image",
       "source": "Official Uni+ Education brand vector logo (Uniplus_Edu_Logo.svg) supplied directly by project owner",
       "sourceUrl": "",
@@ -139,7 +139,7 @@
       "attributionText": "Uni+ Education official brand mark",
       "shareAlikeReviewRequired": false,
       "commercialUseReview": "Owned brand asset approved for official Uni+ Education educational materials.",
-      "notes": "Tightly cropped verbatim path subsets: full logo (25 paths, viewBox 248 310 496 380) and ribbon+ mark (9 paths, viewBox 248 310 494 306)."
+      "notes": "Tightly cropped verbatim path subsets from Uniplus_Edu_Logo.svg: full logo (25 paths, viewBox 248 310 496 380, 3 degenerate zero-length leading M..Z subpaths removed), ribbon+ mark (9 paths, viewBox 248 310 494 306), square SVG favicon (9 paths, viewBox 240 212 508 508), and multi-size favicon.ico (16x16, 32x32, 48x48) rasterized from Uniplus_Edu_Logo_transparent.png."
     }
   ]
 }

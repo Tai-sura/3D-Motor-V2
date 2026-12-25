@@ -488,14 +488,20 @@ export function sampleMotorTorqueCurve(params, steps = 180) {
     }
   }
   const avgTorque = sum / steps;
+  const reversesSign = minT < -1e-9 && maxT > 1e-9;
+  const hasTorque = Math.max(Math.abs(minT), Math.abs(maxT)) > 1e-9;
   const ripplePct =
-    Math.abs(avgTorque) > 1e-12 ? ((maxT - minT) / Math.abs(avgTorque)) * 100 : 0;
+    hasTorque && !reversesSign && Math.abs(avgTorque) > 1e-12
+      ? cleanZero(((maxT - minT) / Math.abs(avgTorque)) * 100)
+      : null;
   return {
     points,
     avgTorque: cleanZero(avgTorque),
     minTorque: cleanZero(minT),
     maxTorque: cleanZero(maxT),
-    ripplePct: cleanZero(ripplePct),
+    reversesSign,
+    hasTorque,
+    ripplePct,
   };
 }
 

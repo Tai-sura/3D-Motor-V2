@@ -1598,10 +1598,20 @@ def verify_uniplus_branding(browser, errors, report):
     import re
     import urllib.request
 
-    for rel in ("assets/brand/uniplus-mark.svg", "assets/brand/uniplus-logo-full.svg"):
+    for rel in (
+        "assets/brand/uniplus-mark.svg",
+        "assets/brand/uniplus-logo-full.svg",
+        "assets/brand/uniplus-favicon.svg",
+        "favicon.ico",
+    ):
         req = urllib.request.Request(URL.rstrip("/") + "/" + rel, method="GET")
         with urllib.request.urlopen(req, timeout=5) as resp:
             assert resp.status == 200, f"Expected HTTP 200 for {rel}, got {resp.status}"
+            body = resp.read()
+            if rel == "assets/brand/uniplus-logo-full.svg":
+                svg_txt = body.decode("utf-8")
+                bad_z = re.findall(r'd="M\s+[\d.]+\s+[\d.]+\s+Z\s+', svg_txt)
+                assert not bad_z, f"Degenerate zero-length SVG subpaths remain: {bad_z}"
 
     # 1. Desktop 1440x900
     dctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
@@ -1626,6 +1636,8 @@ def verify_uniplus_branding(browser, errors, report):
       const camRect = cam.getBoundingClientRect();
       const s0BarRect = s0Bar.getBoundingClientRect();
       const extraFlagship = Array.from(document.querySelectorAll('#stage3d img')).filter(el => !el.closest('#s0Overlay'));
+      const icoLink = document.querySelector('link[rel="icon"][href="./favicon.ico"][sizes="any"]');
+      const svgLink = document.querySelector('link[rel="icon"][type="image/svg+xml"][href="./assets/brand/uniplus-favicon.svg"]');
       return {
         bmLoaded: bmImg.complete && bmImg.naturalWidth > 0,
         bmW: Math.round(bmRect.width),
@@ -1638,10 +1650,13 @@ def verify_uniplus_branding(browser, errors, report):
         s0Top: Math.round(s0Rect.top),
         camBottom: Math.round(camRect.bottom),
         extraStageImgs: extraFlagship.length,
+        hasIcoFavicon: Boolean(icoLink),
+        hasSvgFavicon: Boolean(svgLink),
         overflow: document.documentElement.scrollWidth - window.innerWidth,
       };
     }""")
     assert not bad_reqs, f"Brand asset HTTP errors: {bad_reqs}"
+    assert desk["hasIcoFavicon"] and desk["hasSvgFavicon"], f"Missing Uni+ favicon links: {desk}"
     assert desk["bmLoaded"], "Topbar .brand-mark-img failed to load"
     assert desk["bmBg"] == "rgba(0, 0, 0, 0)", f"Expected transparent .brand-mark bg, got {desk['bmBg']}"
     assert desk["bmBorderW"] == "0px", f"Expected zero border on .brand-mark, got {desk['bmBorderW']}"
@@ -1734,6 +1749,44 @@ def verify_uniplus_branding(browser, errors, report):
     assert s3_chk["s0Hidden"], "S0 overlay should be hidden on S3"
     assert s3_chk["bmVisible"], "Topbar brand mark should stay visible on S3"
     page.screenshot(path=str(OUT_DIR / "qa_brand_desktop_s3.png"))
+
+    # Polish: S3 torque ripple N/A on reversing & zero torque, numeric on CCW commutated
+    def _ripple_cell():
+        return page.evaluate("""() => {
+          for (const card of document.querySelectorAll('#telemetryGrid .tel-cell, #telemetryGrid > div')) {
+            const txt = card.innerText.trim();
+            if (txt.includes('紋波') || txt.includes('Ripple')) {
+              return txt.split('\\n').map(x => x.trim()).filter(Boolean).pop() || txt;
+            }
+          }
+          return '';
+        }""")
+
+    page.locator("#stationControls button.seg-btn", has_text="雙滑環").click()
+    page.wait_for_timeout(250)
+    rip_slip_zh = _ripple_cell()
+    assert rip_slip_zh == "N/A（反向力矩）", f"Expected slip zh ripple N/A（反向力矩）, got {rip_slip_zh!r}"
+    page.screenshot(path=str(OUT_DIR / "qa_polish_s3_slip_na_zh.png"))
+
+    page.click("#btnLang")
+    page.wait_for_timeout(220)
+    rip_slip_en = _ripple_cell()
+    assert rip_slip_en == "N/A (Reversing)", f"Expected slip EN ripple N/A (Reversing), got {rip_slip_en!r}"
+    page.screenshot(path=str(OUT_DIR / "qa_polish_s3_slip_na_en.png"))
+
+    page.click("#btnLang")
+    page.wait_for_timeout(200)
+    page.locator("#stationControls button.seg-btn[data-value='commutator']").click()
+    page.wait_for_timeout(180)
+    page.locator("#stationControls button.ctrl-switch", has_text="電池反極").click()
+    page.wait_for_timeout(220)
+    rip_ccw = _ripple_cell()
+    assert rip_ccw.endswith("%") and "N/A" not in rip_ccw, f"Expected numeric % ripple on CCW commutated motor, got {rip_ccw!r}"
+
+    page.locator("#stationControls button.ctrl-switch", has_text="閉合開關").click()
+    page.wait_for_timeout(200)
+    rip_zero = _ripple_cell()
+    assert rip_zero == "N/A", f"Expected zero-torque ripple N/A, got {rip_zero!r}"
     dctx.close()
 
     # 2. Narrow Embed 1180x740
@@ -1757,14 +1810,17 @@ def verify_uniplus_branding(browser, errors, report):
         overflow: document.documentElement.scrollWidth - window.innerWidth,
         topbarH: Math.round(tb.height),
         clipped,
+        s0W: Math.round(s0.width),
+        s0H: Math.round(s0.height),
         s0Top: Math.round(s0.top),
         camBottom: Math.round(cam.bottom),
       };
     }""")
     assert emb["overflow"] <= 1, f"Embed 1180 overflow: {emb['overflow']}"
     assert not emb["clipped"], f"Embed 1180 clipped topbar buttons: {emb['clipped']}"
-    assert emb["s0Top"] >= emb["camBottom"] - 1, f"Embed 1180 S0 overlaps cam-hud: s0Top={emb['s0Top']} < camBottom={emb['camBottom']}"
-    epage.screenshot(path=str(OUT_DIR / "qa_brand_embed_1180_s0.png"))
+    assert emb["s0W"] <= 360, f"Embed 1180 S0 width > 360px: {emb['s0W']}"
+    assert emb["s0Top"] >= emb["camBottom"] + 60, f"Embed 1180 S0 too close to cam-hud: s0Top={emb['s0Top']} vs camBottom={emb['camBottom']}"
+    epage.screenshot(path=str(OUT_DIR / "qa_polish_embed_1180_s0.png"))
     ectx.close()
 
     # 3. Mobile 390x844

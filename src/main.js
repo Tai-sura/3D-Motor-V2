@@ -2078,6 +2078,33 @@ function updateTelemetry() {
     }
   }
   const tauStr = mask.F ? '???' : `${formatSigFigs(snap.torque_mNm, 3)} mN m`;
+  const torqueCurve = !s.backEmfEnabled
+    ? sampleMotorTorqueCurve(
+        {
+          B: s.fieldB,
+          I: s.motorCurrent,
+          N: s.machineBuild === 'practical' ? 60 : (s.simpleTurns || 4),
+          poleType: s.machineBuild === 'practical' ? 'curved' : 'flat',
+          ringType: s.motorRingType,
+          coilCount: s.machineBuild === 'practical' ? 6 : 1,
+          softIronCore: s.softIronCore,
+          batteryReversed: s.batteryReversed,
+          polesSwapped: s.polesSwapped,
+          magnetEnabled: s.magnetEnabled,
+          circuitClosed: s.circuitClosed,
+        },
+        72
+      )
+    : null;
+  const rippleCellVal = s.backEmfEnabled
+    ? `${formatSigFigs(snap.backEmf, 3)} V`
+    : torqueCurve.reversesSign
+    ? zh
+      ? 'N/A（反向力矩）'
+      : 'N/A (Reversing)'
+    : !torqueCurve.hasTorque || torqueCurve.ripplePct === null
+    ? 'N/A'
+    : `${formatSigFigs(torqueCurve.ripplePct, 3)}%`;
   const cells = [
     { k: 'θ', v: `${deg}°`, cls: 'is-gold' },
     { k: 'τ', v: tauStr, cls: 'is-violet' },
@@ -2086,23 +2113,7 @@ function updateTelemetry() {
     { k: 'B_eff', v: `${formatSigFigs(snap.B_eff, 3)} T`, cls: 'is-cyan' },
     {
       k: s.backEmfEnabled ? (zh ? '反電動勢 ε_b' : 'Back e.m.f.') : (zh ? '力矩紋波' : 'Ripple'),
-      v: s.backEmfEnabled
-        ? `${formatSigFigs(snap.backEmf, 3)} V`
-        : `${formatSigFigs(
-            sampleMotorTorqueCurve(
-              {
-                B: s.fieldB,
-                I: s.motorCurrent,
-                N: s.machineBuild === 'practical' ? 60 : (s.simpleTurns || 4),
-                poleType: s.machineBuild === 'practical' ? 'curved' : 'flat',
-                ringType: s.motorRingType,
-                coilCount: s.machineBuild === 'practical' ? 6 : 1,
-                softIronCore: s.softIronCore,
-              },
-              72
-            ).ripplePct,
-            3
-          )}%`,
+      v: rippleCellVal,
     },
   ];
   setMetrics(

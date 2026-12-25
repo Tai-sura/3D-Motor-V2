@@ -2159,12 +2159,18 @@ export function renderGraph2D(canvas, state) {
     1e-4
   );
   const midY = padT + gh / 2;
-  drawTitle(
-    ctx,
-    zh
-      ? `力矩曲線 τ(θ) · 紋波 ${formatSigFigs(curve.ripplePct, 3)}%`
-      : `Torque τ(θ) · Ripple ${formatSigFigs(curve.ripplePct, 3)}%`
-  );
+  const rippleLabel = curve.reversesSign
+    ? zh
+      ? '力矩曲線 τ(θ) · 紋波 N/A（反向力矩）'
+      : 'Torque τ(θ) · Ripple N/A (Reversing)'
+    : !curve.hasTorque || curve.ripplePct === null
+    ? zh
+      ? '力矩曲線 τ(θ) · 紋波 N/A（零力矩）'
+      : 'Torque τ(θ) · Ripple N/A (Zero Torque)'
+    : zh
+    ? `力矩曲線 τ(θ) · 紋波 ${formatSigFigs(curve.ripplePct, 3)}%`
+    : `Torque τ(θ) · Ripple ${formatSigFigs(curve.ripplePct, 3)}%`;
+  drawTitle(ctx, rippleLabel);
   drawAxes(midY);
 
   // Average torque dashed line

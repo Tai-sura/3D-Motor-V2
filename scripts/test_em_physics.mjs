@@ -577,4 +577,41 @@ test('EM-059', 'Practical curved-pole generator flags fluxIsApprox while simple 
   assert.equal(prac45.fluxIsApprox, true);
 });
 
-console.log(`\nALL ${passed}/59 EM PHYSICS SSOT TESTS PASSED`);
+test('EM-060', 'sampleMotorTorqueCurve returns null ripple on reversing/zero torque and keeps CCW commutated numeric', () => {
+  const base = { B: 0.25, I: 2.0, N: 60, poleType: 'curved', coilCount: 6, softIronCore: true };
+  const cw = sampleMotorTorqueCurve({ ...base, ringType: 'commutator' }, 72);
+  assert.ok(cw.minTorque >= 0 && cw.maxTorque > 0);
+  assert.equal(cw.reversesSign, false);
+  assert.equal(cw.hasTorque, true);
+  assert.ok(typeof cw.ripplePct === 'number' && cw.ripplePct > 0);
+
+  const ccw = sampleMotorTorqueCurve({ ...base, ringType: 'commutator', batteryReversed: true }, 72);
+  assert.ok(ccw.minTorque < 0 && ccw.maxTorque <= 0);
+  assert.equal(ccw.reversesSign, false);
+  assert.equal(ccw.hasTorque, true);
+  approx(ccw.ripplePct, cw.ripplePct, 1e-9);
+
+  for (const ringType of ['slip', 'direct']) {
+    const simpleRev = sampleMotorTorqueCurve({ B: 0.25, I: 2.0, N: 4, poleType: 'flat', coilCount: 1, ringType }, 72);
+    assert.equal(simpleRev.reversesSign, true);
+    assert.equal(simpleRev.hasTorque, true);
+    assert.equal(simpleRev.ripplePct, null);
+
+    const pracRev = sampleMotorTorqueCurve({ ...base, ringType }, 72);
+    assert.equal(pracRev.reversesSign, true);
+    assert.equal(pracRev.hasTorque, true);
+    assert.equal(pracRev.ripplePct, null);
+  }
+
+  const offSwitch = sampleMotorTorqueCurve({ ...base, ringType: 'commutator', circuitClosed: false }, 72);
+  assert.equal(offSwitch.hasTorque, false);
+  assert.equal(offSwitch.reversesSign, false);
+  assert.equal(offSwitch.ripplePct, null);
+
+  const offB = sampleMotorTorqueCurve({ ...base, ringType: 'commutator', magnetEnabled: false }, 72);
+  assert.equal(offB.hasTorque, false);
+  assert.equal(offB.reversesSign, false);
+  assert.equal(offB.ripplePct, null);
+});
+
+console.log(`\nALL ${passed}/60 EM PHYSICS SSOT TESTS PASSED`);
