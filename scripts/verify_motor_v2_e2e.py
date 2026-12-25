@@ -2047,6 +2047,97 @@ def verify_s2_parallel_pedagogy(browser, errors, report):
     }
 
 
+def verify_hand_and_comm_fixes(browser, errors, report):
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(f"[handcomm] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[handcomm] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(page)
+
+    # 1. Ch01 Tour: elevated thumb camera + coaxial pocket offset + zero beads inside hand
+    page.click("#btnTour")
+    page.wait_for_function("() => window.__sim.getTourState().open === true", timeout=10000)
+    _wait_tour_chapter_loaded(page, 1, "ch01")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().hasRightGripGlb === true", timeout=15000)
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(850)
+    m_ch01_a = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert abs(m_ch01_a["s1GripAlignOffsetZ"] - 0.14) < 0.005, f"Expected s1GripAlignOffsetZ=0.14, got {m_ch01_a}"
+    assert m_ch01_a["s1CamY"] > 2.5, f"Expected elevated Ch01 s1CamY > 2.5, got {m_ch01_a}"
+    assert m_ch01_a["s1BeadsInsideHand"] == 0, f"Expected 0 beads inside hand at 1.0s, got {m_ch01_a}"
+
+    page.evaluate("() => window.__sim.seekTourSec(8.5)")
+    page.wait_for_timeout(850)
+    m_ch01_b = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m_ch01_b["s1CamY"] > 2.5, f"Expected elevated Ch01 s1CamY > 2.5 at 8.5s, got {m_ch01_b}"
+    assert m_ch01_b["s1BeadsInsideHand"] == 0, f"Expected 0 beads inside hand at 8.5s, got {m_ch01_b}"
+    page.screenshot(path=str(OUT_DIR / "qa_fix_s1_ch01_hand_cam.png"))
+
+    # 2. Ch07 Tour: 90 deg insulating gap zero-contact + distinct red/blue halves + dark mica
+    _wait_tour_chapter_loaded(page, 7, "ch07")
+    page.evaluate("() => window.__sim.seekTourSec(5.0)")
+    page.wait_for_timeout(900)
+    m_ch07_90 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    g90 = m_ch07_90["commGapAt90"]
+    assert g90 and g90["overlapping"] is False and g90["minVertGap"] >= 0.025, f"Expected clear 90 deg gap >= 0.025, got {g90}"
+    page.screenshot(path=str(OUT_DIR / "qa_fix_ch07_comm_gap90.png"))
+
+    page.click("#btnTourClose")
+    page.wait_for_timeout(200)
+
+    # 3. Past 90 deg (105 deg): brush cleanly re-contacts swapped half-ring
+    page.evaluate("() => { window.__sim.setStation(3); window.__sim.setBuild('simple'); window.__sim.setRingType('commutator'); window.__sim.jumpToAngle(105); window.__sim.setCamPreset('comm'); }")
+    page.wait_for_function("() => { const g = window.__sim.getSceneMetrics().commGapAt90; return Boolean(g && g.overlapping === true); }", timeout=15000)
+    page.wait_for_timeout(450)
+    m_ch07_105 = page.evaluate("() => window.__sim.getSceneMetrics()")
+    g105 = m_ch07_105["commGapAt90"]
+    assert g105 and g105["overlapping"] is True, f"Expected brush re-contact at 105 deg, got {g105}"
+    page.screenshot(path=str(OUT_DIR / "qa_fix_ch07_comm_105.png"))
+
+    # 4. S1 reverse current (-5 A) coaxial flip + zero beads inside hand
+    page.evaluate("() => { window.__sim.setStation(1); window.__sim.setS1Mode('wire'); window.__sim.setCamPreset('iso'); window.__sim.setS1Current(-5); window.__sim.setHandMode('left'); }")
+    page.wait_for_timeout(950)
+    m_neg = page.evaluate("() => window.__sim.getSceneMetrics()")
+    assert m_neg["s1BeadsInsideHand"] == 0, f"Expected 0 beads inside hand on -5A, got {m_neg}"
+    page.screenshot(path=str(OUT_DIR / "qa_fix_s1_wire_neg_hand.png"))
+
+    # 5. S1 positive current back-orbit view (360° zero poke-through check)
+    page.evaluate("() => { window.__sim.setS1Current(5); window.__sim.setCamPreset('iso'); }")
+    page.wait_for_timeout(900)
+    cb = page.locator("#gl3d").bounding_box()
+    assert cb is not None
+    # Drag horizontally ~half viewport width to orbit camera behind hand (-Z)
+    sx = cb["x"] + cb["width"] * 0.5
+    sy = cb["y"] + cb["height"] * 0.5
+    page.mouse.move(sx, sy)
+    page.mouse.down()
+    page.mouse.move(sx + 290, sy - 10, steps=10)
+    page.mouse.up()
+    page.wait_for_timeout(250)
+    page.mouse.move(sx, sy)
+    page.mouse.down()
+    page.mouse.move(sx + 290, sy - 10, steps=10)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(OUT_DIR / "qa_fix_s1_wire_back.png"))
+
+    # 6. S2 parallel causal Step 3 hand grip check
+    page.evaluate("() => { window.__sim.setStation(2); window.__sim.setS2Mode('parallel'); window.__sim.setS2Current(4); window.__sim.setS2Current2(4); window.__sim.setS2SameDir(true); window.__sim.setS2ParallelView('causal'); window.__sim.setS2ParallelTarget(2); window.__sim.setS2ParallelStep(3); window.__sim.setCamPreset('top-proof'); }")
+    page.wait_for_function("() => window.__sim.getSceneMetrics().s2ParallelHandsVisible === true", timeout=15000)
+    page.wait_for_timeout(850)
+    page.screenshot(path=str(OUT_DIR / "qa_fix_s2_parallel_hand.png"))
+
+    ctx.close()
+    report["handAndCommFixes"] = {
+        "s1GripAlignOffsetZ": m_ch01_a["s1GripAlignOffsetZ"],
+        "ch01CamY": m_ch01_a["s1CamY"],
+        "ch01BeadsInHand": m_ch01_b["s1BeadsInsideHand"],
+        "negBeadsInHand": m_neg["s1BeadsInsideHand"],
+        "commGap90": g90,
+        "commGap105": g105,
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -2077,6 +2168,7 @@ def main():
         verify_external_audit_fixes(browser, errors, report)
         verify_uniplus_branding(browser, errors, report)
         verify_s2_parallel_pedagogy(browser, errors, report)
+        verify_hand_and_comm_fixes(browser, errors, report)
         browser.close()
 
     report["errors"] = errors

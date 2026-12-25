@@ -478,7 +478,7 @@ const TRIPO_GRIP_ALIGN_FROM = new THREE.Vector3(0.6909440053946058, 0.7153718685
 const UP_Y = new THREE.Vector3(0, 1, 0);
 
 export class RightGripHandRig {
-  constructor(templateData) {
+  constructor(templateData, { gripPocketOffset = true } = {}) {
     this.isTripoGrip = templateData.format === 'tripo-grip-v1';
     this.group = new THREE.Group();
     this.axisGroup = new THREE.Group();
@@ -510,6 +510,11 @@ export class RightGripHandRig {
       this.model.position.set(0.0401, -0.5942, -0.0995);
       this.alignGroup.quaternion.setFromUnitVectors(TRIPO_GRIP_ALIGN_FROM, UP_Y);
       this.alignGroup.add(this.model);
+      if (gripPocketOffset) {
+        // Post-rotation offset places the true enclosed grip pocket (wx=+0.03, wz=-0.14)
+        // directly on the (0, y, 0) wire axis inside pivotGroup for coaxial 180° flips & spin.
+        this.alignGroup.position.set(-0.03, 0, 0.14);
+      }
       this.mirrorWrap = this.alignGroup;
       this.normScale = 1.0;
       this.handCenter = new THREE.Vector3(-0.0401, 0.5942, 0.0995);

@@ -895,20 +895,20 @@ export class EmSceneEngine {
           this.handBonesUrls.grip = gripTpl.bonesUrl || null;
           const isTripo = gripTpl.format === 'tripo-grip-v1';
           if (this.s1.gripHandSlot && !this.rightGripHand) {
-            this.rightGripHand = new RightGripHandRig(gripTpl);
-            this.rightGripHand.group.scale.setScalar(isTripo ? 1.12 : 0.86);
+            this.rightGripHand = new RightGripHandRig(gripTpl, { gripPocketOffset: true });
+            this.rightGripHand.group.scale.setScalar(isTripo ? 1.18 : 0.86);
             this.s1.gripHandSlot.add(this.rightGripHand.group);
           }
           if (this.s1.solGripSlot && !this.rightGripSolenoid) {
-            this.rightGripSolenoid = new RightGripHandRig(gripTpl);
+            this.rightGripSolenoid = new RightGripHandRig(gripTpl, { gripPocketOffset: false });
             this.rightGripSolenoid.setAxisDirection(new THREE.Vector3(1, 0, 0));
             this.rightGripSolenoid.group.scale.setScalar(isTripo ? 1.18 : 0.96);
             this.s1.solGripSlot.add(this.rightGripSolenoid.group);
           }
           if (this.s2.parallelGripSlot && !this.rightGripParallel) {
-            this.rightGripParallel = new RightGripHandRig(gripTpl);
+            this.rightGripParallel = new RightGripHandRig(gripTpl, { gripPocketOffset: true });
             this.rightGripParallel.setAxisDirection(new THREE.Vector3(0, 1, 0));
-            this.rightGripParallel.group.scale.setScalar(isTripo ? 0.78 : 0.64);
+            this.rightGripParallel.group.scale.setScalar(isTripo ? 0.90 : 0.64);
             this.s2.parallelGripSlot.add(this.rightGripParallel.group);
           }
         }
@@ -972,7 +972,7 @@ export class EmSceneEngine {
       roughness: 0.78,
       metalness: 0.12,
     });
-    const straightPulseGeo = createCurrentPulseGeo(0.095, 0.22);
+    const straightPulseGeo = createCurrentPulseGeo(0.070, 0.19);
     const coilPulseGeo = createCurrentPulseGeo(0.108, 0.23);
     const solPulseGeo = createCurrentPulseGeo(0.058, 0.16);
     const beadMat = createCurrentPulseMaterial(0.52);
@@ -1007,12 +1007,12 @@ export class EmSceneEngine {
 
     // Straight wire sub-group (drawn copper + brass ferrules + polar coordinate disc + 1/r rings)
     const straight = new THREE.Group();
-    const wire = makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 2.95, 40), copperMat);
+    const wire = makeMesh(new THREE.CylinderGeometry(0.048, 0.048, 2.95, 40), copperMat);
     straight.add(wire);
     for (const sy of [-1.42, 1.42]) {
-      const ferr = makeMesh(new THREE.CylinderGeometry(0.088, 0.088, 0.14, 28), brassMat, { cast: false });
+      const ferr = makeMesh(new THREE.CylinderGeometry(0.068, 0.068, 0.14, 28), brassMat, { cast: false });
       ferr.position.y = sy;
-      const ins = makeMesh(new THREE.CylinderGeometry(0.095, 0.102, 0.11, 24), darkInsulMat, { cast: false });
+      const ins = makeMesh(new THREE.CylinderGeometry(0.074, 0.082, 0.11, 24), darkInsulMat, { cast: false });
       ins.position.y = sy + (sy > 0 ? 0.12 : -0.12);
       straight.add(ferr, ins);
     }
@@ -1265,7 +1265,7 @@ export class EmSceneEngine {
       roughness: 0.78,
     });
     const singlePulseGeo = createCurrentPulseGeo(0.086, 0.21);
-    const parallelPulseGeo = createCurrentPulseGeo(0.095, 0.22);
+    const parallelPulseGeo = createCurrentPulseGeo(0.070, 0.19);
     const beadMat = createCurrentPulseMaterial(0.52);
     const w1CopperMat = copperMat.clone();
     const w2CopperMat = copperMat.clone();
@@ -1493,9 +1493,9 @@ export class EmSceneEngine {
     const parallel = new THREE.Group();
     const mkParallelWire = (mat) => {
       const wg = new THREE.Group();
-      wg.add(makeMesh(new THREE.CylinderGeometry(0.065, 0.065, 2.9, 36), mat));
+      wg.add(makeMesh(new THREE.CylinderGeometry(0.048, 0.048, 2.9, 36), mat));
       for (const sy of [-1.42, 1.42]) {
-        const f = makeMesh(new THREE.CylinderGeometry(0.086, 0.086, 0.12, 24), brassMat, { cast: false });
+        const f = makeMesh(new THREE.CylinderGeometry(0.066, 0.066, 0.12, 24), brassMat, { cast: false });
         f.position.y = sy;
         wg.add(f);
       }
@@ -1526,14 +1526,14 @@ export class EmSceneEngine {
     const pIAtTarget = createVectorArrow(VEC_COLORS.I, 0.032, 0.078, 0.16);
     pIAtTarget.visible = false;
     const pSensingCollar = makeMesh(
-      new THREE.TorusGeometry(0.115, 0.015, 12, 32),
+      new THREE.TorusGeometry(0.096, 0.015, 12, 32),
       new THREE.MeshBasicMaterial({ color: VEC_COLORS.B, transparent: true, opacity: 0.92, toneMapped: false }),
       { cast: false }
     );
     pSensingCollar.rotation.x = Math.PI / 2;
     pSensingCollar.visible = false;
     const pSourceRing = makeMesh(
-      new THREE.TorusGeometry(0.105, 0.012, 10, 28),
+      new THREE.TorusGeometry(0.088, 0.012, 10, 28),
       new THREE.MeshBasicMaterial({ color: VEC_COLORS.I, transparent: true, opacity: 0.85, toneMapped: false }),
       { cast: false }
     );
@@ -2143,20 +2143,24 @@ export class EmSceneEngine {
       clearcoatRoughness: 0.25,
     });
 
-    // Split-ring (Red half = Side A, Blue half = Side B, visible dark mica gap at 90/270 deg)
+    // Split-ring (Red half = Side A, Blue half = Side B, clear dark mica gap at 90/270 deg)
     const splitRing2 = new THREE.Group();
     const coreHub = makeMesh(new THREE.CylinderGeometry(0.190, 0.190, 0.29, 28).rotateX(Math.PI / 2), micaMat);
     coreHub.position.z = 0.6;
-    const halfLeft = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, Math.PI * 0.54, Math.PI * 0.92, redRingMat);
+    coreHub.userData.noSpotlight = true;
+    const halfLeft = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, Math.PI * 0.59, Math.PI * 0.82, redRingMat);
     halfLeft.position.z = 0.6;
-    const halfRight = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, -Math.PI * 0.46, Math.PI * 0.92, blueRingMat);
+    halfLeft.userData.spotlightSelfTint = true;
+    const halfRight = buildCurvedCommutatorSegment(0.20, 0.26, 0.26, -Math.PI * 0.41, Math.PI * 0.82, blueRingMat);
     halfRight.position.z = 0.6;
+    halfRight.userData.spotlightSelfTint = true;
     splitRing2.add(coreHub, halfLeft, halfRight);
 
     // 12-segment multi-coil copper commutator
     const multiComm = new THREE.Group();
     const mHub = makeMesh(new THREE.CylinderGeometry(0.190, 0.190, 0.3, 32).rotateX(Math.PI / 2), micaMat);
     mHub.position.z = 0.6;
+    mHub.userData.noSpotlight = true;
     multiComm.add(mHub);
     for (let s = 0; s < 12; s++) {
       const sa = (s / 12) * Math.PI * 2 + 0.03;
@@ -2169,6 +2173,7 @@ export class EmSceneEngine {
     const slipRings = new THREE.Group();
     const srHub = makeMesh(new THREE.CylinderGeometry(0.185, 0.185, 0.36, 32).rotateX(Math.PI / 2), micaMat);
     srHub.position.z = 0.6;
+    srHub.userData.noSpotlight = true;
     const sr1 = makeMesh(latheZ([[0.21, 0.47], [0.265, 0.47], [0.265, 0.57], [0.21, 0.57], [0.21, 0.47]], 42), brassRingMat);
     const sr2 = makeMesh(latheZ([[0.21, 0.63], [0.265, 0.63], [0.265, 0.73], [0.21, 0.73], [0.21, 0.63]], 42), brassRingMat);
     slipRings.add(srHub, sr1, sr2);
@@ -2198,13 +2203,17 @@ export class EmSceneEngine {
     const brushRight = new THREE.Group();
     const brushAnchorL = new THREE.Object3D();
     const brushAnchorR = new THREE.Object3D();
+    let brushBlockL = null;
+    let brushBlockR = null;
     for (const [part, grp, sgn, anchor] of [
       [brushLeftPart, brushLeft, -1, brushAnchorL],
       [brushRightPart, brushRight, 1, brushAnchorR],
     ]) {
-      const block = makeMesh(new RoundedBoxGeometry(0.14, 0.12, 0.11, 2, 0.015), carbonMat);
+      const block = makeMesh(new RoundedBoxGeometry(0.14, 0.068, 0.09, 2, 0.012), carbonMat);
       block.position.set(sgn * 0.335, 0, 0.6);
-      const holder = makeMesh(new RoundedBoxGeometry(0.19, 0.16, 0.15, 2, 0.015), brassMat);
+      if (sgn < 0) brushBlockL = block;
+      else brushBlockR = block;
+      const holder = makeMesh(new RoundedBoxGeometry(0.19, 0.105, 0.13, 2, 0.015), brassMat);
       holder.position.set(sgn * 0.46, 0, 0.6);
       const spring = makeMesh(createHelicalSpringGeo(0.036, 0.18, 4, 0.01), mkSteelMat(0.22, 0.92));
       spring.rotation.z = Math.PI / 2;
@@ -2624,6 +2633,8 @@ export class EmSceneEngine {
       commutatorRig,
       commSpin,
       splitRing2,
+      halfLeft,
+      halfRight,
       multiComm,
       slipRings,
       root,
@@ -2631,6 +2642,8 @@ export class EmSceneEngine {
       brushRightPart,
       brushLeft,
       brushRight,
+      brushBlockL,
+      brushBlockR,
       brushAnchorL,
       brushAnchorR,
       leadLeft,
@@ -3688,7 +3701,8 @@ export class EmSceneEngine {
     const wave = this._prefersReducedMotion ? 0.65 : (0.5 + 0.5 * Math.sin(performance.now() * 0.0055));
     for (let r = 0; r < roots.length; r++) {
       roots[r].traverseVisible((node) => {
-        if (!node.isMesh) return;
+        if (!node.isMesh || (node.userData && node.userData.noSpotlight)) return;
+        const selfTint = Boolean(node.userData && node.userData.spotlightSelfTint);
         const mats = Array.isArray(node.material) ? node.material : [node.material];
         for (let i = 0; i < mats.length; i++) {
           const mat = mats[i];
@@ -3697,8 +3711,13 @@ export class EmSceneEngine {
           const hex = mat.emissive.getHex();
           const intensity = mat.emissiveIntensity;
           this._spotlightSaved.push({ mat, hex, intensity });
-          mat.emissive.lerp(this._spotlightColor, 0.36 + 0.22 * wave);
-          mat.emissiveIntensity = Math.max(intensity, 0.30) + 0.26 * wave;
+          if (selfTint && mat.color) {
+            mat.emissive.lerp(mat.color, 0.35 + 0.22 * wave);
+            mat.emissiveIntensity = Math.max(intensity, 0.24) + 0.20 * wave;
+          } else {
+            mat.emissive.lerp(this._spotlightColor, 0.36 + 0.22 * wave);
+            mat.emissiveIntensity = Math.max(intensity, 0.30) + 0.26 * wave;
+          }
         }
       });
     }
@@ -3907,17 +3926,19 @@ export class EmSceneEngine {
       o.straightField.group.visible = showB && res.direction !== 'none';
       o.straightField.setDirection(sign);
       const flowBase = animFlow ? this.flowTime * spd * 0.35 : 0;
-      o.straightBeads.forEach((b, i) => {
-        b.visible = !hideI && hasI;
-        if (!b.visible) return;
-        const u = ((flowBase + i / o.straightBeads.length) % 1 + 1) % 1;
-        orientPulseOnDirection(b, 0, sign * (u * 2.5 - 1.25), 0, 0, sign, 0);
-      });
-
       // Near-cap 3D ⊙/⊗ cue strictly in paper-front / paper-back views
       const camPreset = (p && p.camPreset) || 'iso';
       const isPaperCam = camPreset === 'paper-front' || camPreset === 'paper-back';
       const isPaperBack = camPreset === 'paper-back';
+      const gripActive = showH && !hideI && !isPaperBack && hasI && Boolean(this.rightGripHand);
+      const gripY = o.gripHandSlot.position.y;
+      o.straightBeads.forEach((b, i) => {
+        const u = ((flowBase + i / o.straightBeads.length) % 1 + 1) % 1;
+        const by = sign * (u * 2.5 - 1.25);
+        b.visible = !hideI && hasI && !(gripActive && Math.abs(by - gripY) < 0.42);
+        if (!b.visible) return;
+        orientPulseOnDirection(b, 0, by, 0, 0, sign, 0);
+      });
       if (o.paper && o.paper.material) {
         o.paper.material.opacity = isPaperBack ? 0.14 : 0.86;
       }
@@ -4255,7 +4276,7 @@ export class EmSceneEngine {
       const showF2 = showV && hasF && (!isCausal || step === 3 || (step === 2 && targetWire === 2));
       o.pF1.visible = showF1;
       o.pF2.visible = showF2;
-      const wireOff = 0.068;
+      const wireOff = 0.052;
       const planeY = 0.15;
       o.pF1.position.set(-half + (attract ? wireOff : -wireOff), planeY, 0);
       o.pF2.position.set(half + (attract ? -wireOff : wireOff), planeY, 0);
@@ -4359,17 +4380,22 @@ export class EmSceneEngine {
       const spd2 = 0.22 + Math.abs(s.s2Current2) * 0.06;
       const flow1 = animFlow ? this.flowTime * spd1 * s1Sign : 0;
       const flow2 = animFlow ? this.flowTime * spd2 * s2Sign : 0;
+      const srcWire = targetWire === 1 ? 2 : 1;
+      const gripY = o.parallelGripSlot.position.y;
+      const gripHalfH = 0.34;
       o.pBeads1.forEach((b, i) => {
-        b.visible = !hideI && hasI1;
-        if (!b.visible) return;
         const u = ((flow1 + i / o.pBeads1.length) % 1 + 1) % 1;
-        orientPulseOnDirection(b, -half, u * 2.5 - 1.25, 0, 0, s1Sign, 0);
+        const by = u * 2.5 - 1.25;
+        b.visible = !hideI && hasI1 && !(showGripSrc && srcWire === 1 && Math.abs(by - gripY) < gripHalfH);
+        if (!b.visible) return;
+        orientPulseOnDirection(b, -half, by, 0, 0, s1Sign, 0);
       });
       o.pBeads2.forEach((b, i) => {
-        b.visible = !hideI && hasI2;
-        if (!b.visible) return;
         const u = ((flow2 + i / o.pBeads2.length) % 1 + 1) % 1;
-        orientPulseOnDirection(b, half, u * 2.5 - 1.25, 0, 0, s2Sign, 0);
+        const by = u * 2.5 - 1.25;
+        b.visible = !hideI && hasI2 && !(showGripSrc && srcWire === 2 && Math.abs(by - gripY) < gripHalfH);
+        if (!b.visible) return;
+        orientPulseOnDirection(b, half, by, 0, 0, s2Sign, 0);
       });
     } else {
       o.chargeField.group.visible = showB;
@@ -5421,6 +5447,52 @@ export class EmSceneEngine {
       this.stageS5.visible &&
       this.activeStation === 5
     );
+    const s1GripY = s1 && s1.gripHandSlot ? s1.gripHandSlot.position.y : 0.44;
+    let s1BeadsInsideHand = 0;
+    if (s1 && Array.isArray(s1.straightBeads)) {
+      for (const b of s1.straightBeads) {
+        if (b && b.visible && Math.abs(b.position.y - s1GripY) < 0.42) {
+          s1BeadsInsideHand += 1;
+        }
+      }
+    }
+    let commGapAt90 = null;
+    if (
+      this.machine &&
+      this.machine.splitRing2 &&
+      this.machine.splitRing2.visible &&
+      this.machine.halfLeft &&
+      this.machine.halfRight &&
+      this.machine.brushBlockR
+    ) {
+      this.scene.updateMatrixWorld(true);
+      const bBox = new THREE.Box3().setFromObject(this.machine.brushBlockR);
+      const tmpV = new THREE.Vector3();
+      let minVertGap = Infinity;
+      let overlapping = false;
+      for (const halfMesh of [this.machine.halfLeft, this.machine.halfRight]) {
+        const halfBox = new THREE.Box3().setFromObject(halfMesh);
+        if (halfBox.max.z < bBox.min.z || halfBox.min.z > bBox.max.z) continue;
+        const pos = halfMesh.geometry.getAttribute('position');
+        if (!pos) continue;
+        for (let i = 0; i < pos.count; i++) {
+          tmpV.fromBufferAttribute(pos, i).applyMatrix4(halfMesh.matrixWorld);
+          if (tmpV.x < bBox.min.x - 0.025) continue;
+          if (tmpV.y >= bBox.min.y - 0.002 && tmpV.y <= bBox.max.y + 0.002) {
+            overlapping = true;
+            minVertGap = 0;
+            break;
+          }
+          const dY = tmpV.y > bBox.max.y ? tmpV.y - bBox.max.y : bBox.min.y - tmpV.y;
+          if (dY < minVertGap) minVertGap = dY;
+        }
+        if (overlapping) break;
+      }
+      commGapAt90 = {
+        minVertGap: Number.isFinite(minVertGap) ? Number(minVertGap.toFixed(4)) : null,
+        overlapping,
+      };
+    }
     return {
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
@@ -5554,6 +5626,10 @@ export class EmSceneEngine {
       s2FieldBSign: Number(this._lastS2BSign ?? 1),
       machineThetaVisible: Boolean(this.machine && this.machine.machineThetaRig && this.machine.machineThetaRig.group.visible && this.stageMachine.visible),
       tourSpotlight: this._tourSpotlightId || null,
+      s1GripAlignOffsetZ: this.rightGripHand ? Number(this.rightGripHand.alignGroup.position.z.toFixed(3)) : 0,
+      s1CamY: Number(this.camera.position.y.toFixed(3)),
+      s1BeadsInsideHand,
+      commGapAt90,
     };
   }
 }

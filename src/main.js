@@ -50,6 +50,7 @@ const CAM_PRESETS = {
     back: { pos: [-2.15, 1.45, -3.55], target: [0, 0, -0.5] },
   },
   s1: { pos: [2.6, 2.0, 3.8], target: [0, 0, 0] },
+  s1Wire: { pos: [0.65, 2.85, 3.35], target: [0, 0.14, 0] },
   s2: { pos: [2.4, 1.85, 3.9], target: [0, 0, 0] },
   s2ParallelTop: { pos: [1.35, 3.65, 2.55], target: [0.0, 0.15, -0.05] },
   s2Charge: { pos: [2.45, 3.25, 3.35], target: [0, -0.05, 0] },
@@ -157,7 +158,10 @@ function getCameraForStation(station, camName = 'iso', explodeT = 0) {
   } else if (station === 2 && state.sci.s2Mode === 'charge') {
     cam = { pos: CAM_PRESETS.s2Charge.pos, target: CAM_PRESETS.s2Charge.target, up: [0, 1, 0] };
   } else {
-    const base = station === 1 ? CAM_PRESETS.s1 : CAM_PRESETS.s2;
+    const base =
+      station === 1
+        ? (state.sci.s1Mode === 'wire' ? CAM_PRESETS.s1Wire : CAM_PRESETS.s1)
+        : CAM_PRESETS.s2;
     cam = { pos: base.pos, target: base.target, up: [0, 1, 0] };
   }
   return applyPortraitFraming(cam, station, camName, ex);
@@ -902,7 +906,10 @@ function renderStationControls() {
           const prevCam = state.pres.camPreset;
           s.s1Mode = v;
           syncCamHudUI();
-          if (v !== 'wire' && (prevCam === 'paper-front' || prevCam === 'paper-back')) {
+          if (
+            prevCam === 'iso' ||
+            (v !== 'wire' && (prevCam === 'paper-front' || prevCam === 'paper-back'))
+          ) {
             const cam = getCameraForStation(1, state.pres.camPreset, 0);
             engine.flyTo(cam.pos, cam.target, 500, cam.up || [0, 1, 0]);
           }
