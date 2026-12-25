@@ -24,15 +24,8 @@
       <!-- TOP BAR -->
       <header class="topbar" role="banner">
         <div class="topbar-brand">
-          <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="9"></circle>
-              <circle cx="12" cy="12" r="3"></circle>
-              <line x1="12" y1="3" x2="12" y2="9"></line>
-              <line x1="12" y1="15" x2="12" y2="21"></line>
-              <line x1="3" y1="12" x2="9" y2="12"></line>
-              <line x1="15" y1="12" x2="21" y2="12"></line>
-            </svg>
+          <div class="brand-mark">
+            <img src="./assets/brand/uniplus-mark.svg" alt="Uni+ Education" class="brand-mark-img" width="40" height="25" decoding="async" />
           </div>
           <div class="brand-text">
             <h1 id="brandTitle" class="brand-title">HKDSE E&amp;M 3D 實物剖析室</h1>
@@ -125,6 +118,12 @@
 
           <!-- S0 Causal Overview Overlay (compact card docked bottom-left so hero cutaway motor stays clear) -->
           <div id="s0Overlay" class="s0-overlay hidden" role="region" aria-label="E&amp;M Causal Overview">
+            <div class="s0-brand-bar">
+              <img src="./assets/brand/uniplus-logo-full.svg" alt="Uni+ Education" class="s0-brand-logo" width="66" height="50" decoding="async" />
+              <div class="s0-brand-meta">
+                <span class="s0-brand-sub" data-copy="s0BrandSub">HKDSE 物理官方互動 3D 教材系列</span>
+              </div>
+            </div>
             <div class="s0-head">
               <span class="badge badge-core" data-copy="badgeCore">DSE 必修</span>
               <h2 id="s0Title" class="s0-title"></h2>
@@ -311,9 +310,12 @@
       <div id="quizBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quizHeading">
         <div id="quizModal" class="quiz-modal">
           <div class="modal-head">
-            <div>
-              <h2 id="quizHeading" class="modal-title" data-copy="quizHeading">POE 診斷小測</h2>
-              <p id="quizScoreText" class="modal-sub"></p>
+            <div class="modal-head-brand">
+              <img src="./assets/brand/uniplus-mark.svg" alt="Uni+ Education" class="quiz-brand-mark" width="36" height="22" decoding="async" />
+              <div class="modal-head-copy">
+                <h2 id="quizHeading" class="modal-title" data-copy="quizHeading">POE 診斷小測</h2>
+                <p id="quizScoreText" class="modal-sub"></p>
+              </div>
             </div>
             <div class="modal-head-actions">
               <button id="btnQuizTeacher" type="button" class="btn-sm" aria-pressed="false" data-copy="btnTeacher">教師模式</button>

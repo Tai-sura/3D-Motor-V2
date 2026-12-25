@@ -385,9 +385,9 @@ function updateStaticCopy() {
 function syncQuizHeadingText() {
   if (!dom.quizHeading) return;
   const n = QUIZ_QUESTIONS.length;
-  dom.quizHeading.textContent = isZh()
-    ? `POE 診斷小測（${n} 題 · 防劇透 3D 聯動）`
-    : `POE Diagnostic Quiz (${n} Qs · Anti-Spoiler 3D)`;
+  dom.quizHeading.innerHTML = isZh()
+    ? `POE 診斷小測<span class="quiz-head-meta">（${n} 題 · 防劇透 3D 聯動）</span>`
+    : `POE Diagnostic Quiz<span class="quiz-head-meta"> (${n} Qs · Anti-Spoiler 3D)</span>`;
 }
 
 function syncMobile2DLabel() {

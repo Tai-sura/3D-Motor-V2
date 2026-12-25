@@ -1,6 +1,6 @@
 {
   "project": "3D-Motor-V2",
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-25",
   "assets": [
     {
       "assetId": "threejs-r169-vendored",
@@ -126,6 +126,20 @@
       "shareAlikeReviewRequired": false,
       "commercialUseReview": "Synthesized under paid MiniMax API terms; human ear sign-off recommended on final MP3s before public release.",
       "notes": "24 files total (12 Cantonese female + 12 English male). Selected median-duration take out of 3 takes per track and normalized to -20.5 LUFS."
+    },
+    {
+      "assetId": "uniplus-official-brand-logos",
+      "path": "assets/brand/uniplus-{logo-full,mark}.svg",
+      "kind": "image",
+      "source": "Official Uni+ Education brand vector logo (Uniplus_Edu_Logo.svg) supplied directly by project owner",
+      "sourceUrl": "",
+      "license": "Proprietary (Uni+ Education Brand Asset)",
+      "modified": true,
+      "attributionRequired": false,
+      "attributionText": "Uni+ Education official brand mark",
+      "shareAlikeReviewRequired": false,
+      "commercialUseReview": "Owned brand asset approved for official Uni+ Education educational materials.",
+      "notes": "Tightly cropped verbatim path subsets: full logo (25 paths, viewBox 248 310 496 380) and ribbon+ mark (9 paths, viewBox 248 310 494 306)."
     }
   ]
 }

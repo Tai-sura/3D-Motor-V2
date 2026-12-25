@@ -720,9 +720,9 @@ def verify_mobile_option_a(browser, errors, report):
     }""")
     assert not tr_trunc, f"Truncated mobile transport buttons: {tr_trunc}"
 
-    # Verify S0 starts slim (<= 135px) and expands cleanly
+    # Verify S0 starts slim (<= 160px incl. Uni+ brand bar) and expands cleanly
     s0_h_slim = p844.evaluate("() => Math.round(document.getElementById('s0Overlay').getBoundingClientRect().height)")
-    assert s0_h_slim <= 135, f"Expected slim mobile S0 card <=135px, got {s0_h_slim}px"
+    assert s0_h_slim <= 160, f"Expected slim mobile S0 card <=160px, got {s0_h_slim}px"
     p844.click("#btnS0Toggle")
     p844.wait_for_timeout(150)
     s0_chain_vis = p844.evaluate("() => getComputedStyle(document.getElementById('s0Chain')).display !== 'none'")
@@ -1594,6 +1594,269 @@ def verify_external_audit_fixes(browser, errors, report):
     }
 
 
+def verify_uniplus_branding(browser, errors, report):
+    import re
+    import urllib.request
+
+    for rel in ("assets/brand/uniplus-mark.svg", "assets/brand/uniplus-logo-full.svg"):
+        req = urllib.request.Request(URL.rstrip("/") + "/" + rel, method="GET")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200, f"Expected HTTP 200 for {rel}, got {resp.status}"
+
+    # 1. Desktop 1440x900
+    dctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    page = dctx.new_page()
+    bad_reqs = []
+    page.on("pageerror", lambda e: errors.append(f"[brand1440] pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"[brand1440] console.error: {m.text}") if m.type == "error" else None)
+    page.on("response", lambda r: bad_reqs.append((r.status, r.url)) if r.status >= 400 and "brand/" in r.url else None)
+    wait_ready(page)
+    page.wait_for_timeout(300)
+
+    desk = page.evaluate("""() => {
+      const bm = document.querySelector('.brand-mark');
+      const bmImg = document.querySelector('.brand-mark-img');
+      const bmCs = getComputedStyle(bm);
+      const s0 = document.getElementById('s0Overlay');
+      const s0Bar = document.querySelector('.s0-brand-bar');
+      const s0Logo = document.querySelector('.s0-brand-logo');
+      const cam = document.querySelector('.cam-hud');
+      const bmRect = bmImg.getBoundingClientRect();
+      const s0Rect = s0.getBoundingClientRect();
+      const camRect = cam.getBoundingClientRect();
+      const s0BarRect = s0Bar.getBoundingClientRect();
+      const extraFlagship = Array.from(document.querySelectorAll('#stage3d img')).filter(el => !el.closest('#s0Overlay'));
+      return {
+        bmLoaded: bmImg.complete && bmImg.naturalWidth > 0,
+        bmW: Math.round(bmRect.width),
+        bmH: Math.round(bmRect.height),
+        bmBg: bmCs.backgroundColor,
+        bmBorderW: bmCs.borderTopWidth,
+        s0LogoLoaded: s0Logo.complete && s0Logo.naturalWidth > 0,
+        s0BarVisible: s0BarRect.width > 0 && s0BarRect.height > 0,
+        s0Sub: document.querySelector('.s0-brand-sub').textContent.trim(),
+        s0Top: Math.round(s0Rect.top),
+        camBottom: Math.round(camRect.bottom),
+        extraStageImgs: extraFlagship.length,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    }""")
+    assert not bad_reqs, f"Brand asset HTTP errors: {bad_reqs}"
+    assert desk["bmLoaded"], "Topbar .brand-mark-img failed to load"
+    assert desk["bmBg"] == "rgba(0, 0, 0, 0)", f"Expected transparent .brand-mark bg, got {desk['bmBg']}"
+    assert desk["bmBorderW"] == "0px", f"Expected zero border on .brand-mark, got {desk['bmBorderW']}"
+    assert desk["s0LogoLoaded"], "S0 .s0-brand-logo failed to load"
+    assert desk["s0BarVisible"], "S0 .s0-brand-bar not visible"
+    assert desk["s0Top"] >= desk["camBottom"] - 1, f"S0 overlaps cam-hud on 1440x900: s0Top={desk['s0Top']} < camBottom={desk['camBottom']}"
+    assert desk["extraStageImgs"] == 0, f"Unexpected standalone stage brand img (Option 1): {desk['extraStageImgs']}"
+    assert desk["overflow"] <= 1, f"Desktop 1440 overflow: {desk['overflow']}"
+    page.screenshot(path=str(OUT_DIR / "qa_brand_desktop_s0.png"))
+
+    # Toggle to EN and verify S0 + Quiz header
+    page.click("#btnLang")
+    page.wait_for_timeout(200)
+    en_info = page.evaluate("""() => {
+      const tb = document.querySelector('.topbar').innerText;
+      const s0 = document.getElementById('s0Overlay').innerText;
+      return {
+        s0Sub: document.querySelector('.s0-brand-sub').textContent.trim(),
+        topbarText: tb,
+        s0Text: s0,
+      };
+    }""")
+    assert en_info["s0Sub"] == "Official HKDSE Physics Interactive 3D Series", f"Unexpected EN s0BrandSub: {en_info['s0Sub']}"
+    # Check no stray CJK in topbar/S0 except the intentional '中文' lang switch button
+    cjk_pat = re.compile(r"[\u4e00-\u9fff]")
+    assert not cjk_pat.search(en_info["topbarText"].replace("中文", "")), f"Residual CJK in EN topbar: {en_info['topbarText']}"
+    assert not cjk_pat.search(en_info["s0Text"]), f"Residual CJK in EN S0: {en_info['s0Text']}"
+    page.screenshot(path=str(OUT_DIR / "qa_brand_desktop_en_s0.png"))
+
+    # Open Quiz modal in EN
+    page.click("#btnQuiz")
+    page.wait_for_timeout(220)
+    q_en = page.evaluate("""() => {
+      const m = document.querySelector('.quiz-brand-mark');
+      const h = document.getElementById('quizHeading');
+      const head = document.querySelector('.modal-head');
+      const mr = m.getBoundingClientRect();
+      const hr = h.getBoundingClientRect();
+      return {
+        loaded: m.complete && m.naturalWidth > 0,
+        markRight: Math.round(mr.right),
+        headLeft: Math.round(hr.left),
+        headingText: h.textContent.trim(),
+        headOverflow: head.scrollWidth - head.clientWidth,
+        headText: head.innerText,
+      };
+    }""")
+    assert q_en["loaded"], "Quiz .quiz-brand-mark failed to load"
+    assert q_en["markRight"] <= q_en["headLeft"] + 2, f"Quiz badge overlaps heading: {q_en}"
+    assert "20 Qs" in q_en["headingText"], f"Expected 20 Qs in EN quizHeading, got {q_en['headingText']}"
+    assert not cjk_pat.search(q_en["headText"]), f"Residual CJK in EN quiz head: {q_en['headText']}"
+    assert q_en["headOverflow"] <= 1, f"EN quiz modal-head overflow: {q_en['headOverflow']}"
+    page.click("#btnQuizClose")
+    page.wait_for_timeout(150)
+
+    # Toggle back to zh-HK and open Quiz modal
+    page.click("#btnLang")
+    page.wait_for_timeout(200)
+    page.click("#btnQuiz")
+    page.wait_for_timeout(220)
+    q_zh = page.evaluate("""() => {
+      const m = document.querySelector('.quiz-brand-mark');
+      const h = document.getElementById('quizHeading');
+      const head = document.querySelector('.modal-head');
+      const mr = m.getBoundingClientRect();
+      const hr = h.getBoundingClientRect();
+      return {
+        loaded: m.complete && m.naturalWidth > 0,
+        markRight: Math.round(mr.right),
+        headLeft: Math.round(hr.left),
+        headingText: h.textContent.trim(),
+        headOverflow: head.scrollWidth - head.clientWidth,
+      };
+    }""")
+    assert q_zh["loaded"] and q_zh["markRight"] <= q_zh["headLeft"] + 2, f"zh Quiz badge issue: {q_zh}"
+    assert "20 題" in q_zh["headingText"], f"Expected 20 題 in zh quizHeading, got {q_zh['headingText']}"
+    assert q_zh["headOverflow"] <= 1, f"zh quiz modal-head overflow: {q_zh['headOverflow']}"
+    page.screenshot(path=str(OUT_DIR / "qa_brand_desktop_quiz.png"))
+    page.click("#btnQuizClose")
+    page.wait_for_timeout(150)
+
+    # Switch to S3: S0 hidden, topbar mark remains visible
+    page.click(".station-tab[data-station='3']")
+    page.wait_for_timeout(500)
+    s3_chk = page.evaluate("""() => {
+      const s0 = document.getElementById('s0Overlay');
+      const bm = document.querySelector('.brand-mark-img').getBoundingClientRect();
+      return { s0Hidden: s0.classList.contains('hidden'), bmVisible: bm.width > 0 && bm.height > 0 };
+    }""")
+    assert s3_chk["s0Hidden"], "S0 overlay should be hidden on S3"
+    assert s3_chk["bmVisible"], "Topbar brand mark should stay visible on S3"
+    page.screenshot(path=str(OUT_DIR / "qa_brand_desktop_s3.png"))
+    dctx.close()
+
+    # 2. Narrow Embed 1180x740
+    ectx = browser.new_context(viewport={"width": 1180, "height": 740}, device_scale_factor=1)
+    epage = ectx.new_page()
+    epage.on("pageerror", lambda e: errors.append(f"[brand1180] pageerror: {e}"))
+    epage.on("console", lambda m: errors.append(f"[brand1180] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(epage)
+    epage.wait_for_timeout(250)
+    emb = epage.evaluate("""() => {
+      const s0 = document.getElementById('s0Overlay').getBoundingClientRect();
+      const cam = document.querySelector('.cam-hud').getBoundingClientRect();
+      const tb = document.querySelector('.topbar').getBoundingClientRect();
+      const clipped = [];
+      for (const b of document.querySelectorAll('.topbar button')) {
+        const r = b.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.right > tb.right + 1 || r.bottom > tb.bottom + 1) clipped.push(b.id || b.textContent.trim());
+      }
+      return {
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        topbarH: Math.round(tb.height),
+        clipped,
+        s0Top: Math.round(s0.top),
+        camBottom: Math.round(cam.bottom),
+      };
+    }""")
+    assert emb["overflow"] <= 1, f"Embed 1180 overflow: {emb['overflow']}"
+    assert not emb["clipped"], f"Embed 1180 clipped topbar buttons: {emb['clipped']}"
+    assert emb["s0Top"] >= emb["camBottom"] - 1, f"Embed 1180 S0 overlaps cam-hud: s0Top={emb['s0Top']} < camBottom={emb['camBottom']}"
+    epage.screenshot(path=str(OUT_DIR / "qa_brand_embed_1180_s0.png"))
+    ectx.close()
+
+    # 3. Mobile 390x844
+    m844_ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    m844 = m844_ctx.new_page()
+    m844.on("pageerror", lambda e: errors.append(f"[brand390] pageerror: {e}"))
+    m844.on("console", lambda m: errors.append(f"[brand390] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(m844)
+    m844.wait_for_timeout(250)
+    mob = m844.evaluate("""() => {
+      const bmImg = document.querySelector('.brand-mark-img');
+      const s0Logo = document.querySelector('.s0-brand-logo');
+      const s0 = document.getElementById('s0Overlay').getBoundingClientRect();
+      const cam = document.querySelector('.cam-hud').getBoundingClientRect();
+      const badge = document.getElementById('stageBadge').getBoundingClientRect();
+      const tb = document.querySelector('.topbar').getBoundingClientRect();
+      return {
+        topbarH: Math.round(tb.height),
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        bmLoaded: bmImg.complete && bmImg.naturalWidth > 0 && bmImg.getBoundingClientRect().width > 0,
+        s0LogoLoaded: s0Logo.complete && s0Logo.naturalWidth > 0 && s0Logo.getBoundingClientRect().width > 0,
+        s0H: Math.round(s0.height),
+        s0Top: Math.round(s0.top),
+        camBottom: Math.round(cam.bottom),
+        badgeBottom: Math.round(badge.bottom),
+      };
+    }""")
+    assert mob["topbarH"] <= 58, f"Mobile 390 topbar > 58px: {mob['topbarH']}"
+    assert mob["overflow"] <= 1, f"Mobile 390 overflow: {mob['overflow']}"
+    assert mob["bmLoaded"] and mob["s0LogoLoaded"], f"Mobile 390 logo missing: {mob}"
+    assert mob["s0H"] <= 160, f"Mobile 390 slim S0 > 160px: {mob['s0H']}"
+    assert mob["s0Top"] >= mob["camBottom"] - 1 and mob["s0Top"] >= mob["badgeBottom"] - 1, f"Mobile 390 S0 overlaps HUD: {mob}"
+    m844.screenshot(path=str(OUT_DIR / "qa_brand_mobile_390_s0.png"))
+
+    # Mobile quiz via drawer -> #btnMobileQuiz
+    m844.click("#btnDrawerToggle")
+    m844.wait_for_timeout(260)
+    m844.click("#btnMobileQuiz")
+    m844.wait_for_timeout(260)
+    mq = m844.evaluate("""() => {
+      const m = document.querySelector('.quiz-brand-mark');
+      const h = document.getElementById('quizHeading');
+      const head = document.querySelector('.modal-head');
+      const mr = m.getBoundingClientRect();
+      const hr = h.getBoundingClientRect();
+      return {
+        loaded: m.complete && m.naturalWidth > 0 && mr.width > 0,
+        markRight: Math.round(mr.right),
+        headLeft: Math.round(hr.left),
+        headOverflow: head.scrollWidth - head.clientWidth,
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    }""")
+    assert mq["loaded"] and mq["markRight"] <= mq["headLeft"] + 2, f"Mobile quiz badge issue: {mq}"
+    assert mq["headOverflow"] <= 1 and mq["docOverflow"] <= 1, f"Mobile quiz overflow: {mq}"
+    m844.screenshot(path=str(OUT_DIR / "qa_brand_mobile_390_quiz.png"))
+    m844_ctx.close()
+
+    # 4. Mobile 390x670
+    m670_ctx = browser.new_context(viewport={"width": 390, "height": 670}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    m670 = m670_ctx.new_page()
+    m670.on("pageerror", lambda e: errors.append(f"[brand670] pageerror: {e}"))
+    m670.on("console", lambda m: errors.append(f"[brand670] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(m670)
+    m670.wait_for_timeout(250)
+    mob670 = m670.evaluate("""() => {
+      const s0 = document.getElementById('s0Overlay').getBoundingClientRect();
+      const cam = document.querySelector('.cam-hud').getBoundingClientRect();
+      const tb = document.querySelector('.topbar').getBoundingClientRect();
+      return {
+        topbarH: Math.round(tb.height),
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        s0H: Math.round(s0.height),
+        s0Top: Math.round(s0.top),
+        camBottom: Math.round(cam.bottom),
+      };
+    }""")
+    assert mob670["topbarH"] <= 58 and mob670["overflow"] <= 1 and mob670["s0Top"] >= mob670["camBottom"] - 1, f"Mobile 670 issue: {mob670}"
+    m670.screenshot(path=str(OUT_DIR / "qa_brand_mobile_670_s0.png"))
+    m670_ctx.close()
+
+    report["uniplusBranding"] = {
+        "desktop1440": desk,
+        "embed1180": emb,
+        "mobile390": mob,
+        "mobile390Quiz": mq,
+        "mobile670": mob670,
+        "quizZh": q_zh["headingText"],
+        "quizEn": q_en["headingText"],
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -1622,6 +1885,7 @@ def main():
         verify_s4_bulb_glow(browser, errors, report)
         verify_s5_transformer_flagship(browser, errors, report)
         verify_external_audit_fixes(browser, errors, report)
+        verify_uniplus_branding(browser, errors, report)
         browser.close()
 
     report["errors"] = errors
