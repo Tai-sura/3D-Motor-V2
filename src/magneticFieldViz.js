@@ -1809,25 +1809,24 @@ const _pulsePos = new THREE.Vector3();
 export function createCurrentPulseGeo(radius = 0.046, length = 0.14) {
   const half = length * 0.5;
   const pts = [
-    new THREE.Vector2(0.001, -half),
-    new THREE.Vector2(radius * 0.34, -half * 0.72),
-    new THREE.Vector2(radius * 0.62, -half * 0.25),
-    new THREE.Vector2(radius * 0.58, half * 0.05),
-    new THREE.Vector2(radius * 1.0, half * 0.08),
-    new THREE.Vector2(radius * 0.48, half * 0.56),
+    new THREE.Vector2(0.001, -half * 0.55),
+    new THREE.Vector2(radius * 0.42, -half * 0.55),
+    new THREE.Vector2(radius * 1.0, -half * 0.42),
+    new THREE.Vector2(radius * 0.86, -half * 0.10),
+    new THREE.Vector2(radius * 0.52, half * 0.40),
     new THREE.Vector2(0.001, half),
   ];
-  return new THREE.LatheGeometry(pts, 14);
+  return new THREE.LatheGeometry(pts, 16);
 }
 
 /**
- * Soft semi-transparent champagne-gold material for conventional current chevrons.
- * Reveals underlying PBR brushed/enamel copper highlights while keeping flow unmistakable.
+ * Soft semi-transparent golden-amber material for conventional current chevrons.
+ * Matches VEC_COLORS.I (#f59e0b) while revealing underlying PBR copper highlights.
  */
 export function createCurrentPulseMaterial(emissiveIntensity = 0.52) {
   return new THREE.MeshStandardMaterial({
-    color: 0xfffbeb,
-    emissive: 0xfde68a,
+    color: 0xfde047,
+    emissive: 0xf59e0b,
     emissiveIntensity: Math.min(0.62, emissiveIntensity),
     roughness: 0.18,
     metalness: 0.04,

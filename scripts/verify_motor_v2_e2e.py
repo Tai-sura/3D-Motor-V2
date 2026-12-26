@@ -890,6 +890,9 @@ def verify_tour_choreography(browser, errors, report):
         "() => { const ts = window.__sim.getTourState(); return ts.step === 0 && ts.duration > 3 && (ts.src || '').includes('ch00.mp3'); }",
         timeout=15000,
     )
+    assert page.inner_text("#tourStepBadge").strip() == "1/12", f"Unexpected ch00 badge: {page.inner_text('#tourStepBadge')!r}"
+    assert page.locator("#tourChapterDots .tour-dot").first.inner_text().strip() == "1", "First tour dot should be '1'"
+    assert page.inner_text("#tourTitle").strip().startswith("1. "), f"ch00 title should start with '1. ': {page.inner_text('#tourTitle')!r}"
     if page.evaluate("() => window.__sim.getTourState().audioState === 'PLAYING'"):
         page.click("#btnTourPlay")
         page.wait_for_function("() => window.__sim.getTourState().audioState === 'PAUSED'", timeout=5000)
@@ -923,11 +926,13 @@ def verify_tour_choreography(browser, errors, report):
     st1_orb = page.evaluate("() => window.__sim.getState().pres")
     assert st1_orb["camPreset"] != "paper-back" and st1_orb["viewingBack"] is False, f"TC-01 regression: viewingBack leaked after user orbit: {st1_orb}"
 
-    # ch02: soft-iron core discrete contrast + spotlight + scrub back
+    # ch02: soft-iron core discrete contrast + solenoid poles beside ends (y ≈ 0) + spotlight + scrub back
     _wait_tour_chapter_loaded(page, 2, "ch02")
     page.evaluate("() => window.__sim.seekTourSec(0.5)")
     page.wait_for_timeout(120)
     assert page.evaluate("() => window.__sim.getState().sci.s1SoftIron") is False
+    sol_ny = page.evaluate("() => window.__sim.getSceneMetrics().solPoleNY")
+    assert sol_ny is not None and abs(sol_ny) < 0.05, f"Expected solenoid N pole beside coil end (y≈0), got {sol_ny}"
     page.evaluate("() => window.__sim.seekTourSec(12.5)")
     page.wait_for_timeout(180)
     st2 = page.evaluate("() => window.__sim.getState()")
@@ -957,10 +962,14 @@ def verify_tour_choreography(browser, errors, report):
     s3_2 = page.evaluate("() => window.__sim.getState().sci")
     assert s3_2["s2FieldB"] < 0, f"ch03 15.0s expected s2FieldB < 0: {s3_2}"
 
-    # ch04: top-down badge parity & top-proof preset inheritance
+    # ch04: top-down badge parity, persistent I1/I2 arrows, & top-proof preset inheritance
     _wait_tour_chapter_loaded(page, 4, "ch04")
+    page.evaluate("() => window.__sim.seekTourSec(1.0)")
+    page.wait_for_timeout(200)
+    assert page.evaluate("() => window.__sim.getSceneMetrics().s2ParallelIArrowsVisible") is True, "ch04 Step 1 expected I1/I2 arrows visible"
     page.evaluate("() => window.__sim.seekTourSec(6.5)")
     page.wait_for_timeout(220)
+    assert page.evaluate("() => window.__sim.getSceneMetrics().s2ParallelIArrowsVisible") is True, "ch04 Step 2 expected I1/I2 arrows visible"
     cs4_1 = page.evaluate("() => window.__sim.getTourCueState()")
     st4_1 = page.evaluate("() => window.__sim.getState().pres")
     assert st4_1["camPreset"] == "top-proof", f"ch04 6.5s camPreset mismatch: {st4_1}"
@@ -1053,17 +1062,18 @@ def verify_tour_choreography(browser, errors, report):
     assert s10_2["genLoadConnected"] is True
     assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "s4Bulb"
 
-    # ch11: 60% zero-overlap explode + solid -> laminated -> 10->100 kV + 2D highlight
+    # ch11 (chapter 12/12): assembled transformer coils seated on core limbs (explode=0) + solid -> laminated -> 10->100 kV
     _wait_tour_chapter_loaded(page, 11, "ch11")
     page.evaluate("() => window.__sim.seekTourSec(1.0)")
-    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().txExplode - 0.6) < 0.03", timeout=10000)
+    page.wait_for_function("() => window.__sim.getSceneMetrics().txExplode < 0.02", timeout=10000)
     page.wait_for_timeout(160)
+    assert page.inner_text("#tourStepBadge").strip() == "12/12", f"Unexpected ch11 badge: {page.inner_text('#tourStepBadge')!r}"
+    assert page.locator("#tourChapterDots .tour-dot").last.inner_text().strip() == "12", "Last tour dot should be '12'"
+    assert page.inner_text("#tourTitle").strip().startswith("12. "), f"ch11 title should start with '12. ': {page.inner_text('#tourTitle')!r}"
     s11_0_full = page.evaluate("() => window.__sim.getState()")
     s11_0 = s11_0_full["sci"]
-    ov11 = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
     assert s11_0["s5Laminated"] is False and s11_0["s5VoltageKv"] == 10
-    assert s11_0_full["pres"]["explode"] >= 0.58, f"ch11 expected explode >= 0.58: {s11_0_full['pres']}"
-    assert len(ov11["overlaps"]) == 0, f"ch11 exploded overlaps: {ov11['overlaps']}"
+    assert s11_0_full["pres"]["explode"] == 0, f"ch11 expected explode == 0 (coils seated on core): {s11_0_full['pres']}"
     page.evaluate("() => window.__sim.seekTourSec(5.0)")
     page.wait_for_timeout(180)
     assert page.evaluate("() => window.__sim.getState().sci.s5Laminated") is True

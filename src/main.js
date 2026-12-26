@@ -2534,7 +2534,7 @@ function renderTourChapterDots() {
       btn.className = 'tour-dot';
       btn.setAttribute('role', 'tab');
       btn.dataset.tourStep = String(idx);
-      btn.textContent = String(idx);
+      btn.textContent = String(idx + 1);
       btn.title = isZh() ? ch.zh.title : ch.en.title;
       btn.addEventListener('click', () => {
         applyTourChapter(idx, { autoPlay: true });

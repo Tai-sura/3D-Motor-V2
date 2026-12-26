@@ -768,7 +768,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: true,
         cam: 'iso',
-        camOverride: { pos: [4.35, 2.55, 7.15], target: [0.0, -0.95, 0.35] },
+        camOverride: { pos: [3.65, 2.25, 5.95], target: [0.0, -0.82, 0.22] },
         apply: (s) => {
           s.station = 5;
           s.sci.s5Laminated = false;
@@ -780,7 +780,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
           s.sci.txSoftIron = true;
           s.sci.txDcTransient = 0;
           s.pres.s5PlotTab = 'loss';
-          s.pres.explode = 0.60;
+          s.pres.explode = 0;
           s.pres.paused = false;
           s.pres.viewingBack = false;
         },
@@ -805,8 +805,8 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         lerpDur: 3.6,
         subZh: '同功率升壓 10 → 100 kV（×10）：電流 ÷10，電纜 I²R 損耗跌至 1/100！',
         subEn: 'Constant power, V 10 → 100 kV (×10): current ÷10 cuts I²R cable loss by 100×!',
-        badgeZh: '⚡ 電壓 10 → 100 kV（×10）：損耗 I²R 跌至 1/100！',
-        badgeEn: '⚡ Step Up 10 → 100 kV (×10): Cable I²R Loss ÷100!',
+        badgeZh: '⚡ 升壓 10→100 kV：I²R 損耗 ÷100！',
+        badgeEn: '⚡ 10→100 kV (×10): Cable I²R ÷100!',
         spotlight: null,
         highlight2D: true,
         apply: (s) => {

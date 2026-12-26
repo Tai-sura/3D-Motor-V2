@@ -944,6 +944,40 @@ export class EmSceneEngine {
     this.ensureHandsLoaded();
   }
 
+  _makeCurrentTagSprite(label) {
+    const cv = document.createElement('canvas');
+    cv.width = 128;
+    cv.height = 80;
+    const c = cv.getContext('2d');
+    c.clearRect(0, 0, 128, 80);
+    c.fillStyle = 'rgba(9, 13, 22, 0.90)';
+    c.strokeStyle = '#f59e0b';
+    c.lineWidth = 6;
+    if (typeof c.roundRect === 'function') {
+      c.beginPath();
+      c.roundRect(6, 6, 116, 68, 18);
+      c.fill();
+      c.stroke();
+    } else {
+      c.fillRect(6, 6, 116, 68);
+      c.strokeRect(6, 6, 116, 68);
+    }
+    c.fillStyle = '#fef08a';
+    c.font = 'bold 52px "Noto Sans HK", system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(label, 64, 42);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.maxAniso;
+    const spr = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false })
+    );
+    spr.renderOrder = 13;
+    spr.scale.set(0.30, 0.18, 1);
+    return spr;
+  }
+
   // -------------------------------------------------------------------------
   // S1: Straight Wire / Circular Coil / Solenoid + Soft Iron Core
   // -------------------------------------------------------------------------
@@ -972,9 +1006,9 @@ export class EmSceneEngine {
       roughness: 0.78,
       metalness: 0.12,
     });
-    const straightPulseGeo = createCurrentPulseGeo(0.070, 0.19);
-    const coilPulseGeo = createCurrentPulseGeo(0.108, 0.23);
-    const solPulseGeo = createCurrentPulseGeo(0.058, 0.16);
+    const straightPulseGeo = createCurrentPulseGeo(0.094, 0.24);
+    const coilPulseGeo = createCurrentPulseGeo(0.118, 0.26);
+    const solPulseGeo = createCurrentPulseGeo(0.068, 0.18);
     const beadMat = createCurrentPulseMaterial(0.52);
 
     const makePoleSprite = (label, bgHex) => {
@@ -1116,12 +1150,17 @@ export class EmSceneEngine {
     paperCueGroup.visible = false;
     straight.add(paperCueGroup);
 
+    const s1IArrow = createVectorArrow(VEC_COLORS.I, 0.030, 0.074, 0.155);
+    const s1ITag = this._makeCurrentTagSprite('I');
+    s1IArrow.visible = false;
+    s1ITag.visible = false;
+
     const gripCue = buildRightHandGripCue();
     gripCue.position.set(0, -0.58, 0);
     const gripHandSlot = new THREE.Group();
     gripHandSlot.position.set(0, 0.44, 0);
     gripHandSlot.visible = false;
-    straight.add(gripCue, gripHandSlot);
+    straight.add(s1IArrow, s1ITag, gripCue, gripHandSlot);
 
     // Circular coil sub-group (smooth drawn copper ring + Biot-Savart closed dipole streamlines)
     const coilGrp = new THREE.Group();
@@ -1183,8 +1222,8 @@ export class EmSceneEngine {
 
     const solPoleN = makePoleSprite('N', '#dc2626');
     const solPoleS = makePoleSprite('S', '#2563eb');
-    solPoleN.position.set(1.42, 0.94, 0.1);
-    solPoleS.position.set(-1.42, 0.94, 0.1);
+    solPoleN.position.set(1.34, 0.0, 0.18);
+    solPoleS.position.set(-1.34, 0.0, 0.18);
     const solGripSlot = new THREE.Group();
     solGripSlot.position.set(0, -0.04, 0.64);
     solGripSlot.visible = false;
@@ -1197,6 +1236,8 @@ export class EmSceneEngine {
       paper,
       straightField,
       straightBeads,
+      s1IArrow,
+      s1ITag,
       probe,
       probeHit,
       probeVec,
@@ -1264,8 +1305,8 @@ export class EmSceneEngine {
       metalness: 0.92,
       roughness: 0.78,
     });
-    const singlePulseGeo = createCurrentPulseGeo(0.086, 0.21);
-    const parallelPulseGeo = createCurrentPulseGeo(0.070, 0.19);
+    const singlePulseGeo = createCurrentPulseGeo(0.096, 0.24);
+    const parallelPulseGeo = createCurrentPulseGeo(0.094, 0.24);
     const beadMat = createCurrentPulseMaterial(0.52);
     const w1CopperMat = copperMat.clone();
     const w2CopperMat = copperMat.clone();
@@ -1525,6 +1566,14 @@ export class EmSceneEngine {
     pBAtTarget.visible = false;
     const pIAtTarget = createVectorArrow(VEC_COLORS.I, 0.032, 0.078, 0.16);
     pIAtTarget.visible = false;
+    const pI1Arrow = createVectorArrow(VEC_COLORS.I, 0.032, 0.078, 0.16);
+    const pI2Arrow = createVectorArrow(VEC_COLORS.I, 0.032, 0.078, 0.16);
+    const pI1Tag = this._makeCurrentTagSprite('I₁');
+    const pI2Tag = this._makeCurrentTagSprite('I₂');
+    pI1Arrow.visible = false;
+    pI2Arrow.visible = false;
+    pI1Tag.visible = false;
+    pI2Tag.visible = false;
     const pSensingCollar = makeMesh(
       new THREE.TorusGeometry(0.096, 0.015, 12, 32),
       new THREE.MeshBasicMaterial({ color: VEC_COLORS.B, transparent: true, opacity: 0.92, toneMapped: false }),
@@ -1566,6 +1615,10 @@ export class EmSceneEngine {
       pF2,
       pBAtTarget,
       pIAtTarget,
+      pI1Arrow,
+      pI1Tag,
+      pI2Arrow,
+      pI2Tag,
       pSensingCollar,
       pSourceRing,
       pHandBridge,
@@ -1661,6 +1714,10 @@ export class EmSceneEngine {
       pF2,
       pBAtTarget,
       pIAtTarget,
+      pI1Arrow,
+      pI1Tag,
+      pI2Arrow,
+      pI2Tag,
       pSensingCollar,
       pSourceRing,
       pHandBridge,
@@ -3628,7 +3685,7 @@ export class EmSceneEngine {
         zh ? `② 導線 ${targetWire} · 弗萊明左手` : `② Wire ${targetWire} · L-Hand Rule`,
         {
           id: 's2p-tgt',
-          anchor: [outSign * 0.22, 0.62, 0.08],
+          anchor: [outSign * 0.34, 0.44, 0.36],
           note: zh ? `B${bSub} + I${iSub} → F${iSub} ${tgtDirZh}` : `B${bSub} + I${iSub} → F${iSub} ${tgtDirEn}`,
         }
       );
@@ -3991,6 +4048,18 @@ export class EmSceneEngine {
         o.gripCue.rotation.z = sign > 0 ? 0 : Math.PI;
         o.gripCue.visible = wantGrip;
       }
+      if (o.s1IArrow && o.s1ITag) {
+        const showS1I = showV && !hideI && hasI && !isPaperCam;
+        o.s1IArrow.visible = showS1I;
+        o.s1ITag.visible = showS1I;
+        if (showS1I) {
+          const yMid = 1.02;
+          o.s1IArrow.position.set(0.20, yMid - sign * 0.24, 0);
+          o.s1IArrow.rotation.set(0, 0, sign > 0 ? 0 : Math.PI);
+          o.s1IArrow.setLength(0.48);
+          o.s1ITag.position.set(0.40, yMid, 0.04);
+        }
+      }
       o.solGripSlot.visible = false;
     } else if (s.s1Mode === 'coil') {
       o.paperCueGroup.visible = false;
@@ -4074,11 +4143,11 @@ export class EmSceneEngine {
       const showPoles = showB && res.polarity !== 'none';
       o.solPoleN.visible = showPoles;
       o.solPoleS.visible = showPoles;
-      const poleX = lenScene * 0.5 + 0.52;
+      const poleX = lenScene * 0.5 + 0.36;
       const bNorm = Math.min(1, Math.max(0, (Math.log10(Math.max(res.B_center, 1e-4)) + 4) / 5));
-      const poleScale = 0.38 + 0.14 * bNorm;
-      o.solPoleN.position.set(sign > 0 ? poleX : -poleX, 0.94, 0.1);
-      o.solPoleS.position.set(sign > 0 ? -poleX : poleX, 0.94, 0.1);
+      const poleScale = 0.36 + 0.10 * bNorm;
+      o.solPoleN.position.set(sign > 0 ? poleX : -poleX, 0.0, 0.18);
+      o.solPoleS.position.set(sign > 0 ? -poleX : poleX, 0.0, 0.18);
       o.solPoleN.scale.set(poleScale, poleScale, 1);
       o.solPoleS.scale.set(poleScale, poleScale, 1);
 
@@ -4318,12 +4387,7 @@ export class EmSceneEngine {
         o.pSourceRing.position.set(xSrc, planeY, 0);
       }
       if (o.pIAtTarget) {
-        o.pIAtTarget.visible = isCausal && showV && !hideI && hasTgt && (step === 2 || step === 3);
-        if (o.pIAtTarget.visible) {
-          o.pIAtTarget.position.set(xTgt + outSign * 0.14, planeY + sTgtSign * 0.06, 0);
-          o.pIAtTarget.rotation.set(0, 0, sTgtSign > 0 ? 0 : Math.PI);
-          o.pIAtTarget.setLength(0.56);
-        }
+        o.pIAtTarget.visible = false;
       }
 
       // Dual 3D hand guides: Right-Hand Grip on source wire + Fleming Left-Hand closer to target wire
@@ -4353,7 +4417,7 @@ export class EmSceneEngine {
       const showLeftTgt = showH && !hideI && hasF && Boolean(this.flemingLeftParallel) && isCausal && (step === 2 || step === 3);
       o.parallelLeftSlot.visible = showLeftTgt;
       if (showLeftTgt) {
-        o.parallelLeftSlot.position.set(xTgt + outSign * 0.44, 0.56, 0.12);
+        o.parallelLeftSlot.position.set(xTgt + outSign * 0.48, 0.42, 0.44);
         const bAtTgt = new THREE.Vector3(0, 0, bZSign);
         const iTgtVec = new THREE.Vector3(0, sTgtSign, 0);
         const fTgtVec = new THREE.Vector3(fTgtDirX, 0, 0);
@@ -4370,7 +4434,7 @@ export class EmSceneEngine {
         if (o.pHandBridge.visible) {
           const posAttr = o.pHandBridge.geometry.getAttribute('position');
           posAttr.setXYZ(0, xTgt, planeY, 0);
-          posAttr.setXYZ(1, xTgt + outSign * 0.32, 0.50, 0.08);
+          posAttr.setXYZ(1, xTgt + outSign * 0.36, 0.38, 0.34);
           posAttr.needsUpdate = true;
           o.pHandBridge.computeLineDistances();
         }
@@ -4381,6 +4445,35 @@ export class EmSceneEngine {
       const flow1 = animFlow ? this.flowTime * spd1 * s1Sign : 0;
       const flow2 = animFlow ? this.flowTime * spd2 * s2Sign : 0;
       const srcWire = targetWire === 1 ? 2 : 1;
+      const yMid = 1.02;
+      if (o.pI1Arrow && o.pI1Tag) {
+        const showI1 = showV && !hideI && hasI1;
+        o.pI1Arrow.visible = showI1;
+        o.pI1Tag.visible = showI1;
+        if (showI1) {
+          const x1I = -half - (showGripSrc && srcWire === 1 ? 0.34 : 0.17);
+          o.pI1Arrow.position.set(x1I, yMid - s1Sign * 0.24, 0);
+          o.pI1Arrow.rotation.set(0, 0, s1Sign > 0 ? 0 : Math.PI);
+          o.pI1Arrow.setLength(0.48);
+          o.pI1Tag.position.set(x1I - 0.18, yMid, 0.04);
+        }
+      }
+      if (o.pI2Arrow && o.pI2Tag) {
+        const showI2 = showV && !hideI && hasI2;
+        o.pI2Arrow.visible = showI2;
+        o.pI2Tag.visible = showI2;
+        if (showI2) {
+          const useInnerLeft = isCausal && targetWire === 2 && half >= 0.48;
+          const x2I = useInnerLeft
+            ? half - 0.18
+            : half + (showGripSrc && srcWire === 2 ? 0.34 : 0.17);
+          const y2Mid = useInnerLeft ? 1.06 : yMid;
+          o.pI2Arrow.position.set(x2I, y2Mid - s2Sign * 0.24, 0);
+          o.pI2Arrow.rotation.set(0, 0, s2Sign > 0 ? 0 : Math.PI);
+          o.pI2Arrow.setLength(0.48);
+          o.pI2Tag.position.set(useInnerLeft ? x2I - 0.19 : x2I + 0.18, y2Mid, 0.04);
+        }
+      }
       const gripY = o.parallelGripSlot.position.y;
       const gripHalfH = 0.34;
       o.pBeads1.forEach((b, i) => {
@@ -5630,6 +5723,17 @@ export class EmSceneEngine {
       s1CamY: Number(this.camera.position.y.toFixed(3)),
       s1BeadsInsideHand,
       commGapAt90,
+      solPoleNY: s1 && s1.solPoleN ? Number(s1.solPoleN.position.y.toFixed(3)) : null,
+      s2ParallelIArrowsVisible: Boolean(
+        this.stageS2 &&
+        this.stageS2.visible &&
+        s2.parallel &&
+        s2.parallel.visible &&
+        s2.pI1Arrow &&
+        s2.pI1Arrow.visible &&
+        s2.pI2Arrow &&
+        s2.pI2Arrow.visible
+      ),
     };
   }
 }
