@@ -206,17 +206,24 @@ def run_functional_flows(browser, errors, report):
 
     # Part Picker dropdown + Study Drawer (12-row bilingual glossary) + Eco Mode roundtrip
     page.evaluate("() => { window.__sim.setRingType('commutator'); window.__sim.jumpToAngle(30); }")
+    page.click("#sideTabStudy")
+    page.wait_for_timeout(120)
     page.select_option("#partPicker", "commutatorRig")
     page.wait_for_timeout(150)
     assert "換向器" in page.inner_text("#partInspectorBody")
-    page.click("#studyDrawerSummary")
-    page.wait_for_timeout(200)
+    if not page.evaluate("() => document.getElementById('studyDrawer').open"):
+        page.click("#studyDrawerSummary")
+        page.wait_for_timeout(150)
     glossary_rows = page.evaluate("() => document.querySelectorAll('#studyDrawer .glossary-tbl tbody tr').length")
     assert glossary_rows >= 12, f"Expected >= 12 glossary rows in study drawer, got {glossary_rows}"
     page.locator("#studyDrawer").scroll_into_view_if_needed()
     page.wait_for_timeout(150)
     page.screenshot(path=str(OUT_DIR / "v1_study_drawer.png"))
     page.click("#studyDrawerSummary")
+    page.wait_for_timeout(100)
+    page.click("#studyDrawerSummary")
+    page.wait_for_timeout(100)
+    page.click("#sideTabControls")
     page.wait_for_timeout(100)
 
     page.click("#btnTogEco")
@@ -580,16 +587,21 @@ def verify_all_controls(browser, errors, report):
       const g = document.querySelector('#stationControls .toggle-grid');
       const btns = Array.from(g.querySelectorAll('.ctrl-switch'));
       const gr = g.getBoundingClientRect();
+      const adv = document.querySelector('#s3AdvancedDetails .toggle-grid');
+      const advBtns = adv ? Array.from(adv.querySelectorAll('.ctrl-switch')) : [];
       return {
         count: btns.length,
         texts: btns.map(b => b.textContent.trim()),
         gridW: gr.width,
         widths: btns.map(b => b.getBoundingClientRect().width),
+        advCount: advBtns.length,
+        advTexts: advBtns.map(b => b.textContent.trim()),
       };
     }""")
-    assert s3_grid["count"] == 7, f"Expected 7 S3 toggle switches, got {s3_grid}"
-    assert not any(("3D 眼睛" in tx or "3D Eye" in tx) for tx in s3_grid["texts"]), f"Eye switch leaked in S3: {s3_grid}"
-    assert s3_grid["widths"][-1] >= s3_grid["gridW"] - 2, f"Expected 7th S3 switch to span full width: {s3_grid}"
+    assert s3_grid["count"] == 4, f"Expected 4 core S3 toggle switches, got {s3_grid}"
+    assert s3_grid["advCount"] == 3, f"Expected 3 advanced S3 toggle switches, got {s3_grid}"
+    assert not any(("3D 眼睛" in tx or "3D Eye" in tx) for tx in (s3_grid["texts"] + s3_grid["advTexts"])), f"Eye switch leaked in S3: {s3_grid}"
+    assert all(w <= s3_grid["gridW"] * 0.52 for w in s3_grid["widths"]), f"Expected balanced 2x2 S3 core toggle-grid: {s3_grid}"
     page.evaluate("() => window.__sim.jumpToAngle(15)")
     page.wait_for_timeout(120)
     # Cam HUD comm/back MUST be visible on S3
@@ -656,6 +668,8 @@ def verify_all_controls(browser, errors, report):
     set_slider("#stationControls input[type='range']", 1)
     page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().txExplode - 1.0) < 0.02", timeout=10000)
     assert abs(page.evaluate("() => window.__sim.getSceneMetrics().txExplode") - 1.0) < 0.02
+    page.click("#s5PlotTabs button[data-s5tab='loss']")
+    page.wait_for_timeout(120)
     page.click("#stationControls button[data-value='false']")
     page.wait_for_timeout(100)
     solid_loss = page.evaluate("() => window.__sim.getPhysicsSnapshot().eddy.P_active")
@@ -663,8 +677,12 @@ def verify_all_controls(browser, errors, report):
     page.wait_for_timeout(100)
     lam_loss = page.evaluate("() => window.__sim.getPhysicsSnapshot().eddy.P_active")
     assert solid_loss > lam_loss * 10
+    page.click("#s5PlotTabs button[data-s5tab='wave']")
+    page.wait_for_timeout(120)
     set_slider("#stationControls input[aria-label*='Nₚ']", 200)
     set_slider("#stationControls input[aria-label*='Nₛ']", 1000)
+    page.click("#s5PlotTabs button[data-s5tab='grid']")
+    page.wait_for_timeout(120)
     set_slider("#ctrlS5VoltageSlider", 400)
     page.wait_for_timeout(120)
     s5_snap = page.evaluate("() => window.__sim.getPhysicsSnapshot()")
@@ -673,6 +691,9 @@ def verify_all_controls(browser, errors, report):
     # ---- Quiz 3D Demo switches station + snaps camera cleanly ----
     page.evaluate("() => window.__sim.openQuiz()")
     page.wait_for_timeout(150)
+    assert page.evaluate("() => window.__sim.getState().learn.quizFilter") == "station", "Expected default station filter when opening Quiz from S5"
+    page.click("[data-qfilter='all']")
+    page.wait_for_timeout(120)
     page.locator("#quizList .q-item").first.locator(".btn-sm").last.click()
     page.wait_for_timeout(250)
     assert page.evaluate("() => window.__sim.getState().station") == 1
@@ -1026,7 +1047,7 @@ def verify_tour_choreography(browser, errors, report):
     assert page.evaluate("() => window.__sim.getState().pres.explode") < 0.2
     page.evaluate("() => window.__sim.seekTourSec(6.0)")
     page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().explode - 1.0) < 0.02", timeout=10000)
-    page.wait_for_timeout(850)
+    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().cameraPosY - 3.25) < 0.15", timeout=12000)
     assert abs(page.evaluate("() => window.__sim.getState().pres.explode") - 1.0) < 0.01
     assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "statorPoles"
     ov8 = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
@@ -1036,7 +1057,7 @@ def verify_tour_choreography(browser, errors, report):
     page.wait_for_timeout(160)
     assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "rotorCore"
     page.evaluate("() => window.__sim.seekTourSec(13.5)")
-    page.wait_for_timeout(850)
+    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().cameraPosY - 2.05) < 0.15", timeout=12000)
     assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "armatureCoils"
     cam8_3 = page.evaluate("() => window.__sim.getSceneMetrics().cameraPosY")
     assert abs(cam8_1 - cam8_3) > 0.8, f"ch08 follow-focus cameraPosY did not shift between statorPoles and armatureCoils: {cam8_1} vs {cam8_3}"
@@ -1539,7 +1560,7 @@ def verify_external_audit_fixes(browser, errors, report):
     }""")
     page.wait_for_timeout(120)
     simple_kf90 = page.inner_text(".kf-btn[data-kf-deg='90']")
-    assert "90° 縫+慣性" in simple_kf90, f"Simple 90° label mismatch: {simple_kf90}"
+    assert "90° 縫" in simple_kf90, f"Simple 90° label mismatch: {simple_kf90}"
     page.evaluate("""() => {
       const s = window.__sim.getState();
       window.__sim.applyPreset('P4');
@@ -1565,6 +1586,11 @@ def verify_external_audit_fixes(browser, errors, report):
     # Opt #1: backEmfEnabled links slider I0 = V/R and shows live I_eff = 2.00 A at stall
     page.evaluate("() => { window.__sim.applyPreset('P4'); window.__sim.setExplode(0); window.__sim.setPaused(true); }")
     page.wait_for_timeout(150)
+    if page.locator("#s3AdvancedDetails").count() > 0:
+        is_open = page.evaluate("() => document.getElementById('s3AdvancedDetails').open")
+        if not is_open:
+            page.click("#s3AdvancedDetails > summary")
+            page.wait_for_timeout(100)
     page.locator("#stationControls button.ctrl-switch", has_text="反電動勢註解").click()
     page.wait_for_timeout(150)
     ctrl_txt = page.inner_text("#stationControls")
@@ -2189,6 +2215,271 @@ def verify_hand_and_comm_fixes(browser, errors, report):
     }
 
 
+def verify_impeccable_option_a(browser, errors, report):
+    # 1. Compact landscape 667x375: all primary chrome visible with 0 overflow
+    c667 = browser.new_context(viewport={"width": 667, "height": 375}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    p667 = c667.new_page()
+    p667.on("pageerror", lambda e: errors.append(f"[optA667] pageerror: {e}"))
+    p667.on("console", lambda m: errors.append(f"[optA667] console.error: {m.text}") if m.type == "error" else None)
+    wait_ready(p667)
+    p667.evaluate("() => window.__sim.setStation(3)")
+    p667.wait_for_timeout(200)
+    m667 = p667.evaluate("""() => {
+      const vis = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      };
+      return {
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        stationTabs: vis('#stationTabs'),
+        camHud: vis('.cam-hud'),
+        btnQuiz: vis('#btnQuiz'),
+        btnTeacher: vis('#btnTeacher'),
+        btnMobile2D: vis('#btnMobile2D'),
+        toggles: vis('.transport-toggles'),
+      };
+    }""")
+    assert m667["overflow"] <= 0, f"667x375 horizontal overflow: {m667}"
+    for k in ("stationTabs", "camHud", "btnQuiz", "btnTeacher", "btnMobile2D", "toggles"):
+        assert m667[k] is True, f"667x375 missing expected control '{k}': {m667}"
+    c667.close()
+
+    # 2. Landscape 844x390: 2D overlay visible + Tour clear height + zero .kf-btn truncation
+    c844 = browser.new_context(viewport={"width": 844, "height": 390}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    p844 = c844.new_page()
+    p844.on("pageerror", lambda e: errors.append(f"[optA844] pageerror: {e}"))
+    wait_ready(p844)
+    p844.evaluate("() => window.__sim.setStation(3)")
+    p844.wait_for_timeout(200)
+    p844.click("#btnMobile2D")
+    p844.wait_for_timeout(220)
+    ov844 = p844.evaluate("""() => {
+      const s2 = document.getElementById('stage2d').getBoundingClientRect();
+      const g2 = document.getElementById('graph2d').getBoundingClientRect();
+      const kfTrunc = Array.from(document.querySelectorAll('.kf-btn')).filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.textContent.trim());
+      return { stageW: Math.round(s2.width), stageH: Math.round(s2.height), graphW: Math.round(g2.width), kfTrunc };
+    }""")
+    assert ov844["stageW"] > 200 and ov844["stageH"] > 100 and ov844["graphW"] > 100, f"844x390 2D overlay broken: {ov844}"
+    assert not ov844["kfTrunc"], f"844x390 .kf-btn truncated: {ov844['kfTrunc']}"
+    p844.click("#btnMobile2D")
+    p844.click("#btnTour")
+    p844.wait_for_timeout(300)
+    t844 = p844.evaluate("""() => {
+      const tb = document.getElementById('tourBar').getBoundingClientRect();
+      const top = document.querySelector('.topbar').getBoundingClientRect();
+      return { clearH: Math.round(tb.top - top.bottom), vh: window.innerHeight, tourH: Math.round(tb.height) };
+    }""")
+    assert t844["clearH"] >= int(t844["vh"] * 0.42), f"844x390 tour clear height too small: {t844}"
+    p844.click("#btnTourClose")
+    c844.close()
+
+    # 3. Drawer sync/inert/detent + mobile a11y + mobile 2D switcher + S0 close/reopen + Assump popover
+    cm = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    pm = cm.new_page()
+    pm.on("pageerror", lambda e: errors.append(f"[optAmob] pageerror: {e}"))
+    wait_ready(pm)
+    pm.wait_for_timeout(200)
+    a11y_mob = pm.evaluate("""() => ({
+      playLabel: document.getElementById('btnPlay').getAttribute('aria-label') || '',
+      resetLabel: document.getElementById('btnReset').getAttribute('aria-label') || '',
+      badgeLive: document.getElementById('stageBadge').getAttribute('aria-live'),
+      sideInertClosed: document.getElementById('sidePanel').inert,
+    })""")
+    assert a11y_mob["playLabel"] and a11y_mob["resetLabel"], f"Mobile empty accessible names: {a11y_mob}"
+    assert a11y_mob["badgeLive"] is None, f"#stageBadge should not have aria-live: {a11y_mob}"
+    assert a11y_mob["sideInertClosed"] is True, f"Closed mobile drawer should be inert: {a11y_mob}"
+
+    # S0 dismiss & reopen pill + Assump popover
+    pm.click("#btnS0Close")
+    pm.wait_for_timeout(120)
+    assert "hidden" in (pm.get_attribute("#s0Overlay", "class") or "")
+    assert "hidden" not in (pm.get_attribute("#btnS0Reopen", "class") or "")
+    pm.click("#btnS0Reopen")
+    pm.wait_for_timeout(120)
+    assert "hidden" not in (pm.get_attribute("#s0Overlay", "class") or "")
+    pm.click("#btnAssumpInfo")
+    pm.wait_for_timeout(120)
+    assert "hidden" not in (pm.get_attribute("#assumpPopover", "class") or "")
+    pm.click("#btnAssumpClose")
+    pm.wait_for_timeout(100)
+    assert "hidden" in (pm.get_attribute("#assumpPopover", "class") or "")
+
+    # Mobile 2D full-width switcher
+    pm.evaluate("() => window.__sim.setStation(3)")
+    pm.click("#btnMobile2D")
+    pm.wait_for_timeout(200)
+    m2d_g = pm.evaluate("() => ({ crossHidden: getComputedStyle(document.querySelector('.plot-slot-cross')).display === 'none', graphW: Math.round(document.getElementById('graph2d').getBoundingClientRect().width) })")
+    assert m2d_g["crossHidden"] and m2d_g["graphW"] > 300, f"Mobile 2D graph mode broken: {m2d_g}"
+    pm.click("#mobile2dSwitch .m2d-tab[data-m2d='cross']")
+    pm.wait_for_timeout(200)
+    m2d_c = pm.evaluate("() => ({ graphHidden: getComputedStyle(document.querySelector('.plot-slot-graph')).display === 'none', crossW: Math.round(document.getElementById('cross2d').getBoundingClientRect().width) })")
+    assert m2d_c["graphHidden"] and m2d_c["crossW"] > 300, f"Mobile 2D cross mode broken: {m2d_c}"
+    pm.click("#btnMobile2D")
+
+    # Mobile layers grid includes #btnTogLabels and .speed-control
+    pm.click("#btnMobileLayers")
+    pm.wait_for_timeout(150)
+    mlay = pm.evaluate("""() => {
+      const lbl = document.getElementById('btnTogLabels');
+      const spd = document.querySelector('.transport-toggles .speed-control');
+      return { lblVis: lbl && getComputedStyle(lbl).display !== 'none', spdInLayers: Boolean(spd) };
+    }""")
+    assert mlay["lblVis"] and mlay["spdInLayers"], f"Mobile layers menu missing label toggle or speed: {mlay}"
+    pm.click("#btnMobileLayers")
+
+    # Drawer detent half <-> full & inert cleared when open
+    pm.click("#btnDrawerToggle")
+    pm.wait_for_timeout(260)
+    d1 = pm.evaluate("() => ({ open: window.__sim.getState().pres.drawerOpen, half: document.body.classList.contains('drawer-half'), inert: document.getElementById('sidePanel').inert })")
+    assert d1["open"] and d1["half"] and not d1["inert"], f"Drawer half-sheet failed: {d1}"
+    pm.click("#btnDrawerSize")
+    pm.wait_for_timeout(220)
+    d2 = pm.evaluate("() => ({ full: document.getElementById('sidePanel').classList.contains('drawer-full'), half: document.body.classList.contains('drawer-half') })")
+    assert d2["full"] and not d2["half"], f"Drawer full expand failed: {d2}"
+    # Reset closes drawer cleanly
+    pm.evaluate("() => window.__sim.resetStation()")
+    pm.wait_for_timeout(200)
+    assert pm.evaluate("() => window.__sim.getState().pres.drawerOpen") is False
+    # Tour open/close keeps drawerOpen false
+    pm.click("#btnDrawerToggle")
+    pm.wait_for_timeout(150)
+    pm.evaluate("() => { window.__sim.openTour(); window.__sim.closeTour(); }")
+    pm.wait_for_timeout(180)
+    assert pm.evaluate("() => window.__sim.getState().pres.drawerOpen") is False
+    # Resize 768 -> 1440 clears drawerOpen & inert
+    pm.set_viewport_size({"width": 768, "height": 1024})
+    pm.click("#btnDrawerToggle")
+    pm.wait_for_timeout(150)
+    pm.set_viewport_size({"width": 1440, "height": 900})
+    pm.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    d_desk = pm.evaluate("() => ({ open: window.__sim.getState().pres.drawerOpen, inert: document.getElementById('sidePanel').inert })")
+    assert not d_desk["open"] and not d_desk["inert"], f"Resize to desktop left stale drawer state: {d_desk}"
+    cm.close()
+
+    # 4. Desktop Option A suite: warn switch, S5 3-mode + ISS-02/ISS-03, Quiz features, Reset+Undo, shortcuts
+    cd = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    pd = cd.new_page()
+    pd.on("pageerror", lambda e: errors.append(f"[optAdesk] pageerror: {e}"))
+    wait_ready(pd)
+
+    # S3 .ctrl-switch.warn styling when Switch Open active
+    pd.click(".station-tab[data-station='3']")
+    pd.wait_for_timeout(200)
+    pd.locator("#stationControls button.ctrl-switch", has_text="閉合開關").click()
+    pd.wait_for_timeout(120)
+    warn_cls = pd.evaluate("() => { const b = Array.from(document.querySelectorAll('#stationControls .ctrl-switch')).find(x => x.textContent.includes('斷開開關')); return b ? { cls: b.className, border: getComputedStyle(b).borderColor } : null; }")
+    assert warn_cls and "warn" in warn_cls["cls"] and "239" in warn_cls["border"], f"Warn switch not styled red: {warn_cls}"
+
+    # Station-scoped Reset + Undo toast (preserve S1 current & lang)
+    pd.evaluate("() => { window.__sim.setStation(1); window.__sim.setS1Current(-6.0); window.__sim.setStation(3); }")
+    pd.wait_for_timeout(150)
+    pd.click("#btnReset")
+    pd.wait_for_timeout(180)
+    after_rst = pd.evaluate("() => ({ s1I: window.__sim.getState().sci.s1Current, circuit: window.__sim.getState().sci.circuitClosed, toastVis: !document.getElementById('toastBar').classList.contains('hidden') })")
+    assert abs(after_rst["s1I"] + 6.0) < 0.01 and after_rst["circuit"] is True and after_rst["toastVis"], f"Station-scoped reset/toast failed: {after_rst}"
+    pd.click("#btnToastUndo")
+    pd.wait_for_timeout(180)
+    assert pd.evaluate("() => window.__sim.getState().sci.circuitClosed") is False, "Undo toast did not restore S3 state"
+
+    # S5 3-mode sync + ISS-02 (ch11 lands at 100 kV) + ISS-03 (Ns label stays within canvas bounds)
+    pd.evaluate("() => window.__sim.setStation(5)")
+    pd.wait_for_timeout(200)
+    pd.click("#s5PlotTabs button[data-s5tab='grid']")
+    pd.wait_for_timeout(150)
+    assert pd.locator("#ctrlS5VoltageSlider").is_visible(), "S5 grid mode did not show kV slider"
+    assert pd.locator("#telemetryGrid .metric-cell").count() == 4, "S5 grid mode should show 4 focused telemetry cells"
+    pd.click("#s5PlotTabs button[data-s5tab='loss']")
+    pd.wait_for_timeout(150)
+    assert pd.locator("#telemetryGrid .metric-cell").count() == 4, "S5 loss mode should show 4 focused telemetry cells"
+    # ISS-03 cross-section bounds sanity
+    s5_cross_ok = pd.evaluate("""() => {
+      const c = document.getElementById('cross2d');
+      return c.width > 0 && c.height > 0;
+    }""")
+    assert s5_cross_ok
+
+    # ISS-02: ch11 Beat 2 lands cleanly at 100 kV
+    pd.evaluate("""() => {
+      window.__sim.openTour();
+      window.__sim.setTourStep(10, { autoPlay: false });
+      window.__sim.seekTourSec(16.0);
+    }""")
+    pd.wait_for_timeout(200)
+    ch11_kv = pd.evaluate("() => window.__sim.getState().sci.s5VoltageKv")
+    assert ch11_kv == 100, f"ISS-02 ch11 Beat 2 did not land at 100 kV, got {ch11_kv}"
+    pd.click("#btnTourClose")
+    pd.wait_for_timeout(150)
+
+    # Quiz: 'station' filter, Teacher per-question reveal, neutral .selected-teacher, focus retention, localStorage persistence & clear
+    pd.evaluate("() => window.__sim.setStation(3)")
+    pd.click("#btnQuiz")
+    pd.wait_for_timeout(200)
+    q_st = pd.evaluate("() => ({ filter: window.__sim.getState().learn.quizFilter, count: document.querySelectorAll('#quizList .q-item').length })")
+    assert q_st["filter"] == "station" and q_st["count"] == 4, f"Quiz S3 station filter expected 4 items, got {q_st}"
+    pd.click("#btnQuizTeacher")
+    pd.wait_for_timeout(150)
+    pd.locator("#quizList .q-item").first.locator(".q-opt").nth(1).click()
+    pd.wait_for_timeout(120)
+    q_teach = pd.evaluate("""() => {
+      const card = document.querySelector('#quizList .q-item');
+      const opt = card.querySelectorAll('.q-opt')[1];
+      return {
+        hasNeutral: opt.classList.contains('selected-teacher'),
+        focusedCtrl: document.activeElement ? document.activeElement.getAttribute('data-qctrl') : null,
+      };
+    }""")
+    assert q_teach["hasNeutral"], f"Teacher mode click missing .selected-teacher: {q_teach}"
+    assert q_teach["focusedCtrl"] == "opt-1", f"Quiz re-render lost keyboard focus: {q_teach}"
+    pd.locator("#quizList .q-item").first.locator("[data-qctrl='teacher-reveal']").click()
+    pd.wait_for_timeout(120)
+    assert "答案" in pd.locator("#quizList .q-item").first.inner_text(), "Teacher reveal button did not reveal answer"
+    pd.click("#btnQuizClose")
+    # Persistence across reload
+    pd.reload(wait_until="domcontentloaded")
+    pd.wait_for_function("window.__ready === true", timeout=20000)
+    assert pd.evaluate("() => Object.keys(window.__sim.getState().learn.quizAnswers).length") >= 1, "Quiz progress did not persist across reload"
+    pd.click("#btnQuiz")
+    pd.wait_for_timeout(150)
+    pd.click("#btnQuizClearAll")
+    pd.wait_for_timeout(150)
+    assert pd.evaluate("() => Object.keys(window.__sim.getState().learn.quizAnswers).length") == 0, "Clear saved quiz failed"
+    pd.click("#btnQuizClose")
+
+    # Keyboard shortcuts: 0-5, T, ArrowLeft/ArrowRight when paused on S3, ? modal + Esc
+    pd.keyboard.press("3")
+    pd.wait_for_timeout(150)
+    assert pd.evaluate("() => window.__sim.getState().station") == 3
+    pd.evaluate("() => { window.__sim.setPaused(true); window.__sim.setAngleDeg(30); }")
+    pd.keyboard.press("ArrowRight")
+    pd.wait_for_timeout(100)
+    ang_after = round((pd.evaluate("() => window.__sim.getState().sci.thetaRad") * 180) / 3.141592653589793)
+    assert abs(ang_after - 35) <= 1, f"ArrowRight nudge expected ~35 deg, got {ang_after}"
+    pd.keyboard.press("t")
+    pd.wait_for_timeout(120)
+    assert pd.evaluate("() => window.__sim.getState().pres.theatreMode") is True
+    pd.keyboard.press("Escape")
+    pd.wait_for_timeout(120)
+    assert pd.evaluate("() => window.__sim.getState().pres.theatreMode") is False
+    pd.keyboard.press("?")
+    pd.wait_for_timeout(120)
+    assert "hidden" not in (pd.get_attribute("#shortcutsBackdrop", "class") or "")
+    pd.keyboard.press("Escape")
+    pd.wait_for_timeout(120)
+    assert "hidden" in (pd.get_attribute("#shortcutsBackdrop", "class") or "")
+    cd.close()
+
+    report["flows"]["impeccableOptionA"] = {
+        "m667": m667,
+        "ov844": ov844,
+        "tour844": t844,
+        "ch11Kv": ch11_kv,
+        "quizStation": q_st,
+    }
+
+
 def main():
     errors = []
     report = {"viewports": {}, "flows": {}}
@@ -2220,6 +2511,7 @@ def main():
         verify_uniplus_branding(browser, errors, report)
         verify_s2_parallel_pedagogy(browser, errors, report)
         verify_hand_and_comm_fixes(browser, errors, report)
+        verify_impeccable_option_a(browser, errors, report)
         browser.close()
 
     report["errors"] = errors

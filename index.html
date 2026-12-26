@@ -34,57 +34,41 @@
           </div>
         </div>
 
-        <select id="mobileStationSelect" class="mobile-station-select mobile-only" aria-label="Select E&amp;M Learning Station"></select>
+        <select id="mobileStationSelect" class="mobile-station-select mobile-only" aria-label="選擇電磁學學習站"></select>
 
-        <nav id="stationTabs" class="station-tabs" aria-label="E&amp;M Learning Stations"></nav>
+        <nav id="stationTabs" class="station-tabs" aria-label="電磁學學習站"></nav>
 
         <div class="topbar-actions">
-          <button id="btnLang" type="button" class="btn-chip" aria-label="Switch Language">EN</button>
-          <button id="btnTour" type="button" class="btn-chip" aria-label="Guided Tour">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-            <span data-copy="btnTour">導覽</span>
+          <button id="btnLang" type="button" class="btn-chip" aria-label="切換語言">EN</button>
+          <button id="btnTour" type="button" class="btn-chip btn-chip-gold" aria-label="語音導覽">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"></path><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path></svg>
+            <span class="chip-lbl" data-copy="btnTour">導覽</span>
           </button>
-          <button id="btnQuiz" type="button" class="btn-chip" aria-label="POE Quiz">
+          <button id="btnQuiz" type="button" class="btn-chip" aria-label="POE 診斷小測">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
-            <span data-copy="btnQuiz">POE 小測</span>
+            <span class="chip-lbl" data-copy="btnQuiz">POE 小測</span>
           </button>
-          <button id="btnTeacher" type="button" class="btn-chip" aria-pressed="false" aria-label="Teacher Mode">
+          <button id="btnTeacher" type="button" class="btn-chip" aria-pressed="false" aria-label="教師模式">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h20"></path><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"></path><path d="m7 21 5-5 5 5"></path></svg>
-            <span data-copy="btnTeacher">教師模式</span>
+            <span class="chip-lbl" data-copy="btnTeacher">教師模式</span>
           </button>
-          <button id="btnTheatre" type="button" class="btn-chip btn-chip-gold" aria-pressed="false" aria-label="Theatre Mode">
+          <button id="btnTheatre" type="button" class="btn-chip" aria-pressed="false" aria-label="劇院模式">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
-            <span id="theatreLabel" data-copy="btnTheatre">劇院模式</span>
-          </button>
-          <button id="btnDrawerToggle" type="button" class="btn-chip mobile-only" aria-expanded="false" aria-controls="sidePanel" aria-label="Controls Panel">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>
-            <span data-copy="btnControls">控制面板</span>
+            <span id="theatreLabel" class="chip-lbl" data-copy="btnTheatre">劇院模式</span>
           </button>
         </div>
       </header>
 
-      <!-- ASSUMPTIONS BAR -->
-      <div id="assumptionsBar" class="assumptions-bar" role="note">
-        <span class="badge badge-assump" data-copy="badgeAssump">模型假設</span>
-        <span id="assumptionText" data-copy="assumptionBar"></span>
-        <div class="legend-inline" aria-label="Vector Legend">
-          <span class="leg-item"><i class="leg-dot" style="background:#22d3ee"></i>B</span>
-          <span class="leg-item"><i class="leg-dot" style="background:#f59e0b"></i>I</span>
-          <span class="leg-item"><i class="leg-dot" style="background:#a855f7"></i>F</span>
-          <span class="leg-item"><i class="leg-dot" style="background:#10b981"></i>v</span>
-        </div>
-      </div>
-
       <!-- MAIN WORKSPACE GRID -->
       <main id="workspace" class="workspace">
         <!-- 3D STAGE -->
-        <section id="stage3d" class="stage3d" aria-label="3D Interactive Electromagnetic Stage">
+        <section id="stage3d" class="stage3d" aria-label="3D 互動電磁學舞台">
           <canvas id="gl3d"></canvas>
           <div id="labelsOverlay" class="labels-overlay" aria-hidden="true"></div>
 
-          <!-- Top-left camera presets floating HUD -->
-          <div class="cam-hud" role="group" aria-label="Camera Presets">
-            <button id="btnCamMenu" type="button" class="hud-btn cam-menu-trigger mobile-only" aria-expanded="false" aria-label="Camera View">
+          <!-- Top-left camera presets floating HUD (pure camera views only) -->
+          <div class="cam-hud" role="group" aria-label="鏡頭視角">
+            <button id="btnCamMenu" type="button" class="hud-btn cam-menu-trigger mobile-only" aria-expanded="false" aria-label="鏡頭視角選單">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"></path><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
               <span id="camMenuLabel">立體</span>
               <span class="cam-caret" aria-hidden="true">▾</span>
@@ -96,13 +80,38 @@
             <button type="button" class="hud-btn hidden" data-cam="paper-back" data-copy="camPaperBack">紙背</button>
             <button type="button" class="hud-btn" data-cam="comm" data-copy="camComm">換向器</button>
             <button type="button" class="hud-btn" data-cam="back" data-copy="camBack">風扇端</button>
-            <button id="btnCollapseSide" type="button" class="hud-btn desktop-only" title="Toggle Side Panel" aria-label="Toggle Side Panel">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="15" y1="3" x2="15" y2="21"></line></svg>
+          </div>
+
+          <!-- Top-right stage status & standalone panel collapse toggle -->
+          <div class="stage-top-right">
+            <div id="stageBadge" class="stage-badge"></div>
+            <button id="btnCollapseSide" type="button" class="hud-btn stage-side-toggle desktop-only" aria-expanded="true" aria-controls="sidePanel" title="收合側欄" aria-label="收合側欄">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="15" y1="3" x2="15" y2="21"></line></svg>
             </button>
           </div>
 
-          <!-- Live telemetry pill badge in 3D corner (compact in theatre / mobile) -->
-          <div id="stageBadge" class="stage-badge" aria-live="polite"></div>
+          <!-- Persistent B/I/F/v legend + compact Model Assumptions popover trigger -->
+          <div id="stageLegendBar" class="stage-legend-bar" aria-label="向量顏色圖例與模型假設">
+            <div class="legend-inline">
+              <span class="leg-item"><i class="leg-dot leg-b" aria-hidden="true"></i>B</span>
+              <span class="leg-item"><i class="leg-dot leg-i" aria-hidden="true"></i>I</span>
+              <span class="leg-item"><i class="leg-dot leg-f" aria-hidden="true"></i>F</span>
+              <span class="leg-item"><i class="leg-dot leg-v" aria-hidden="true"></i>v</span>
+            </div>
+            <button id="btnAssumpInfo" type="button" class="assump-trigger" aria-expanded="false" aria-controls="assumpPopover" aria-label="查看模型假設">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+              <span data-copy="assumpBtn">假設</span>
+            </button>
+          </div>
+
+          <div id="assumpPopover" class="assump-popover hidden" role="dialog" aria-label="模型假設詳情">
+            <div class="assump-pop-head">
+              <span id="assumpPopTitle" class="assump-pop-title" data-copy="assumpTitle">當前模型假設與近似條件</span>
+              <button id="btnAssumpClose" type="button" class="btn-sm btn-close-x" aria-label="關閉假設說明">×</button>
+            </div>
+            <p id="assumpPopStation" class="assump-pop-station"></p>
+            <p id="assumptionText" class="assump-pop-text" data-copy="assumptionBar"></p>
+          </div>
 
           <!-- Paper-back observer warning (S1 wire paper-back camera) -->
           <div id="paperBackBanner" class="paper-back-banner hidden" role="status" aria-live="polite"></div>
@@ -113,18 +122,22 @@
               <span id="quizReveal3DText">揭示 3D 答案</span>
             </button>
             <button id="btnReturnQuiz" type="button" class="return-quiz-btn hidden">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
               <span id="returnQuizText">返回小測</span>
             </button>
           </div>
 
-          <!-- S0 Causal Overview Overlay (compact card docked bottom-left so hero cutaway motor stays clear) -->
-          <div id="s0Overlay" class="s0-overlay hidden" role="region" aria-label="E&amp;M Causal Overview">
+          <!-- Reopen S0 Overview pill (shown only when S0 card is dismissed) -->
+          <button id="btnS0Reopen" type="button" class="s0-reopen-btn hidden" data-copy="s0ReopenCard">總覽卡</button>
+
+          <!-- S0 Causal Overview Overlay (keeps hero cutaway visible) -->
+          <div id="s0Overlay" class="s0-overlay hidden" role="region" aria-label="電磁學全景因果鏈總覽">
             <div class="s0-brand-bar">
               <img src="./assets/brand/uniplus-logo-full.svg" alt="Uni+ Education" class="s0-brand-logo" width="66" height="50" decoding="async" />
               <div class="s0-brand-meta">
                 <span class="s0-brand-sub" data-copy="s0BrandSub">HKDSE 物理官方互動 3D 教材系列</span>
               </div>
+              <button id="btnS0Close" type="button" class="btn-sm btn-close-x s0-close-btn" aria-label="收起總覽卡">×</button>
             </div>
             <div class="s0-head">
               <span class="badge badge-core" data-copy="badgeCore">DSE 必修</span>
@@ -141,82 +154,92 @@
             </div>
           </div>
 
-          <!-- Mobile single-line caption bar (replaces 2-col leader labels under 680px) -->
+          <!-- Mobile single-line caption bar -->
           <div id="mobileCaption" class="mobile-caption hidden" role="status" aria-live="polite"></div>
 
           <!-- Audio-Master Tour dynamic action cue badge -->
           <div id="tourCueBadge" class="tour-cue-badge hidden" role="status" aria-live="polite"></div>
         </section>
 
-        <!-- Guided Tour Bar (floats over 3D on desktop, docks below 3D on mobile) -->
-        <div id="tourBar" class="tour-bar hidden" role="region" aria-label="Guided Tour">
+        <!-- Guided Tour Bar -->
+        <div id="tourBar" class="tour-bar hidden" role="region" aria-label="語音導覽列">
           <div class="tour-heading-group">
             <span id="tourHeading" class="tour-heading"></span>
-            <span id="tourStepBadge" class="tour-step-badge mobile-only">1/12</span>
+            <span id="tourStepBadge" class="tour-step-badge">1/12</span>
             <span id="tourTimeText" class="tour-time">0:00 / 0:00</span>
           </div>
           <div class="tour-controls">
-            <button id="btnTourMute" type="button" class="btn-sm" aria-pressed="false" aria-label="Mute or unmute narration">
+            <button id="btnTourMute" type="button" class="btn-sm" aria-pressed="false" aria-label="靜音或開啟旁白">
               <svg id="btnTourMuteIcon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
               <span id="btnTourMuteText" class="tour-btn-text">靜音</span>
             </button>
-            <button id="btnTourPrev" type="button" class="btn-sm" aria-label="Previous chapter">
+            <button id="btnTourPrev" type="button" class="btn-sm" aria-label="上一章">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
               <span class="tour-btn-text" data-copy="tourPrev">上一章</span>
             </button>
-            <button id="btnTourPlay" type="button" class="btn-sm tour-play-btn" aria-label="Pause or play tour">
+            <button id="btnTourPlay" type="button" class="btn-sm tour-play-btn" aria-label="暫停或播放導覽">
               <svg id="btnTourPlayIcon" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
               <span id="btnTourPlayText">暫停</span>
             </button>
-            <button id="btnTourNext" type="button" class="btn-sm" aria-label="Next chapter">
+            <button id="btnTourNext" type="button" class="btn-sm" aria-label="下一章">
               <span class="tour-btn-text" data-copy="tourNext">下一章</span>
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
             </button>
-            <button id="btnTourReplay" type="button" class="btn-sm tour-replay-btn" aria-label="Replay current chapter">
+            <button id="btnTourReplay" type="button" class="btn-sm tour-replay-btn" aria-label="重播本章">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>
               <span class="tour-btn-text" data-copy="tourReplay">重播</span>
             </button>
           </div>
           <div class="tour-top-mobile-actions">
-            <button id="btnTourChapters" type="button" class="btn-sm tour-chapters-btn mobile-only" aria-expanded="false" aria-controls="tourChapterDots">
+            <button id="btnTourChapters" type="button" class="btn-sm tour-chapters-btn" aria-expanded="false" aria-controls="tourChapterDots" aria-label="開啟章節選單">
               <span data-copy="tourChapters">章節</span>
               <span class="cam-caret" aria-hidden="true">▾</span>
             </button>
-            <button id="btnTour2D" type="button" class="btn-sm tour-2d-btn mobile-only" aria-pressed="false" aria-label="Toggle 2D plots">2D</button>
-            <button id="btnTourClose" type="button" class="btn-sm btn-close-x" aria-label="Close Tour">×</button>
+            <button id="btnTour2D" type="button" class="btn-sm tour-2d-btn mobile-only" aria-pressed="false" aria-label="切換 2D 圖表">2D</button>
+            <button id="btnTourClose" type="button" class="btn-sm btn-close-x" aria-label="關閉導覽">×</button>
           </div>
-          <div id="tourChapterDots" class="tour-chapter-dots" role="tablist" aria-label="Tour Chapters"></div>
-          <div id="tourProgress" class="tour-progress" role="slider" tabindex="0" aria-label="Tour Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="tourChapterDots" class="tour-chapter-dots" role="tablist" aria-label="導覽章節"></div>
+          <div id="tourProgress" class="tour-progress" role="slider" tabindex="0" aria-label="導覽進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div id="tourProgressFill" class="tour-progress-fill"></div>
             <div id="tourProgressMarkers" class="tour-progress-markers" aria-hidden="true"></div>
           </div>
           <div id="tourTitle" class="tour-title"></div>
-          <div id="tourSubtitle" class="tour-subtitle"></div>
+          <div id="tourSubtitle" class="tour-subtitle" title="點擊展開完整字幕"></div>
           <div id="tourAudioNote" class="tour-audio-note"></div>
         </div>
 
         <!-- SYNCED 2D PLOTS & 1:1 CROSS-SECTION -->
-        <section id="stage2d" class="stage2d" aria-label="Synced 2D Cross-Section and Live Graph">
-          <div class="plot-slot">
+        <section id="stage2d" class="stage2d" aria-label="同步 2D 剖面與即時曲線圖">
+          <div id="mobile2dSwitch" class="mobile-2d-switch" role="tablist" aria-label="切換 2D 圖表">
+            <button type="button" class="m2d-tab" data-m2d="cross" role="tab" aria-selected="false" data-copy="mobile2dCross">1:1 剖面圖</button>
+            <button type="button" class="m2d-tab active" data-m2d="graph" role="tab" aria-selected="true" data-copy="mobile2dGraph">即時曲線圖</button>
+          </div>
+          <div class="plot-slot plot-slot-cross">
             <canvas id="cross2d"></canvas>
           </div>
-          <div class="plot-slot">
-            <canvas id="graph2d"></canvas>
-            <div id="s5PlotTabs" class="s5-plot-tabs hidden" role="tablist" aria-label="S5 2D View">
+          <div class="plot-slot plot-slot-graph">
+            <div id="s5PlotTabs" class="s5-plot-tabs hidden" role="tablist" aria-label="S5 2D 視圖切換">
               <button type="button" class="s5-plot-tab active" data-s5tab="wave" role="tab" aria-selected="true">波形</button>
               <button type="button" class="s5-plot-tab" data-s5tab="loss" role="tab" aria-selected="false">損耗</button>
               <button type="button" class="s5-plot-tab" data-s5tab="grid" role="tab" aria-selected="false">電網</button>
             </div>
+            <div class="plot-canvas-wrap">
+              <canvas id="graph2d"></canvas>
+            </div>
           </div>
         </section>
 
-        <!-- RIGHT CONTROL PANEL / MOBILE SLIDE-UP DRAWER -->
-        <aside id="sidePanel" class="side-panel" aria-label="Controls and Inspector">
-          <div class="drawer-header mobile-only">
-            <span id="drawerTitle" class="panel-heading" data-copy="btnControls">控制面板</span>
-            <button id="btnDrawerClose" type="button" class="btn-sm" data-copy="btnClose">關閉</button>
+        <!-- RIGHT CONTROL PANEL / LIVE HALF-SHEET DRAWER -->
+        <aside id="sidePanel" class="side-panel" aria-label="讀數與調控面板">
+          <div class="drawer-header mobile-only-flex">
+            <span class="drawer-handle" aria-hidden="true"></span>
+            <span id="drawerTitle" class="panel-heading" data-copy="btnControlsFull">控制面板</span>
+            <div class="drawer-header-actions">
+              <button id="btnDrawerSize" type="button" class="btn-sm" aria-pressed="false" data-copy="btnDrawerExpand">展開 ▴</button>
+              <button id="btnDrawerClose" type="button" class="btn-sm" data-copy="btnClose">關閉</button>
+            </div>
           </div>
-          <div class="mobile-quick-bar mobile-only" role="group" aria-label="Quick Modes">
+          <div class="mobile-quick-bar mobile-only-flex" role="group" aria-label="快速模式">
             <button id="btnMobileQuiz" type="button" class="btn-chip">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
               <span data-copy="btnQuiz">POE 小測</span>
@@ -227,43 +250,55 @@
             </button>
           </div>
 
+          <!-- Pinned compact Telemetry & Mode Banner -->
+          <div class="panel-pinned">
+            <div class="panel-row-between">
+              <h2 id="telemetryHeading" class="panel-heading">即時物理讀數 (3 sf)</h2>
+              <span id="telemetryTag" class="badge badge-core" data-copy="badgeCore">DSE 必修</span>
+            </div>
+            <div id="telemetryGrid" class="telemetry-grid"></div>
+            <div id="modeBanner" class="mode-banner hidden" role="status" aria-live="polite"></div>
+          </div>
+
+          <!-- 3-Tab Side Panel Switcher -->
+          <div id="sideTabBar" class="side-tab-bar" role="tablist" aria-label="側欄功能分頁">
+            <button id="sideTabControls" type="button" class="side-tab active" data-sidetab="controls" role="tab" aria-selected="true" aria-controls="sidePaneControls" data-copy="sideTabControls">調控</button>
+            <button id="sideTabStudy" type="button" class="side-tab" data-sidetab="study" role="tab" aria-selected="false" aria-controls="sidePaneStudy" data-copy="sideTabStudy">零件・公式</button>
+            <button id="sideTabPresets" type="button" class="side-tab" data-sidetab="presets" role="tab" aria-selected="false" aria-controls="sidePanePresets" data-copy="sideTabPresets">必考預設</button>
+          </div>
+
           <div class="panel-scroll">
-            <!-- Telemetry Grid -->
-            <section class="panel-block" aria-label="Live Telemetry">
-              <div class="panel-row-between">
-                <h2 id="telemetryHeading" class="panel-heading">即時物理讀數 (3 sf)</h2>
-                <span id="telemetryTag" class="badge badge-core" data-copy="badgeCore">DSE 必修</span>
-              </div>
-              <div id="telemetryGrid" class="telemetry-grid"></div>
-              <div id="modeBanner" class="mode-banner hidden" role="status"></div>
-            </section>
+            <!-- Tab 1: Station-Specific Controls -->
+            <div id="sidePaneControls" class="side-pane" role="tabpanel" aria-labelledby="sideTabControls">
+              <section class="panel-block" aria-label="當前站點參數">
+                <div id="stationControls"></div>
+              </section>
+            </div>
 
-            <!-- Station-Specific Controls -->
-            <section class="panel-block" aria-label="Station Parameters">
-              <div id="stationControls"></div>
-            </section>
+            <!-- Tab 2: Part Inspector + Study Reference Drawer -->
+            <div id="sidePaneStudy" class="side-pane hidden" role="tabpanel" aria-labelledby="sideTabStudy">
+              <section id="inspectorBlock" class="panel-block" aria-label="零件結構檢視">
+                <div class="panel-row-between">
+                  <h2 class="panel-heading" data-copy="partInspectorTitle">零件結構與考評點</h2>
+                  <span id="partTag" class="badge badge-ext hidden"></span>
+                </div>
+                <select id="partPicker" class="part-picker" aria-label="選擇 3D 零件"></select>
+                <div id="partInspectorBody" class="inspector-body"></div>
+              </section>
 
-            <!-- Part Inspector (S0/S3/S4) -->
-            <section id="inspectorBlock" class="panel-block" aria-label="Part Inspector">
-              <div class="panel-row-between">
-                <h2 class="panel-heading" data-copy="partInspectorTitle">零件結構與考評點</h2>
-                <span id="partTag" class="badge badge-ext hidden"></span>
-              </div>
-              <select id="partPicker" class="part-picker" aria-label="Select 3D Part"></select>
-              <div id="partInspectorBody" class="inspector-body"></div>
-            </section>
+              <details id="studyDrawer" class="panel-block study-drawer" open>
+                <summary id="studyDrawerSummary" class="panel-heading study-summary" data-copy="studyDrawerTitle">重點公式 · 三步因果鏈 · 雙語詞彙表</summary>
+                <div id="studyDrawerBody" class="study-body"></div>
+              </details>
+            </div>
 
-            <!-- Collapsible Study Reference Drawer (closed by default) -->
-            <details id="studyDrawer" class="panel-block study-drawer">
-              <summary id="studyDrawerSummary" class="panel-heading study-summary" data-copy="studyDrawerTitle">重點公式 · 三步因果鏈 · 雙語詞彙表</summary>
-              <div id="studyDrawerBody" class="study-body"></div>
-            </details>
-
-            <!-- P1-P8 Presets -->
-            <section class="panel-block" aria-label="Teaching Presets">
-              <h2 class="panel-heading" data-copy="presetsHeading">P1–P8 必考預設情境</h2>
-              <div id="presetGrid" class="preset-grid"></div>
-            </section>
+            <!-- Tab 3: P1-P8 Presets -->
+            <div id="sidePanePresets" class="side-pane hidden" role="tabpanel" aria-labelledby="sideTabPresets">
+              <section class="panel-block" aria-label="教學預設情境">
+                <h2 class="panel-heading" data-copy="presetsHeading">P1–P8 必考預設情境</h2>
+                <div id="presetGrid" class="preset-grid"></div>
+              </section>
+            </div>
           </div>
         </aside>
       </main>
@@ -272,17 +307,17 @@
       <footer id="transportBar" class="transport-bar" role="contentinfo">
         <div class="transport-inner">
           <div class="transport-left">
-            <button id="btnPlay" type="button" class="btn-transport btn-transport-gold" aria-pressed="false">
+            <button id="btnPlay" type="button" class="btn-transport btn-transport-gold" aria-pressed="false" aria-label="暫停">
               <svg id="playIcon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
               <span id="playLabel">暫停</span>
             </button>
-            <button id="btnReset" type="button" class="btn-transport">
+            <button id="btnReset" type="button" class="btn-transport" aria-label="重設本站" title="重設本站參數">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>
               <span data-copy="btnReset">重設</span>
             </button>
             <label class="speed-control">
               <span data-copy="speedLabel">速度</span>
-              <select id="speedSelect" aria-label="Simulation Speed">
+              <select id="speedSelect" aria-label="播放速度">
                 <option value="0.25" selected>0.25×</option>
                 <option value="0.5">0.5×</option>
                 <option value="1">1×</option>
@@ -290,11 +325,15 @@
                 <option value="2">2×</option>
               </select>
             </label>
-            <button id="btnMobile2D" type="button" class="btn-tog mobile-only" aria-pressed="false">
+            <button id="btnMobile2D" type="button" class="btn-tog mobile-2d-trigger" aria-pressed="false" aria-label="切換 2D 圖表">
               <span data-copy="mobile2D">2D圖 ▴</span>
             </button>
-            <button id="btnMobileLayers" type="button" class="btn-tog mobile-only" aria-expanded="false">
+            <button id="btnMobileLayers" type="button" class="btn-tog mobile-only" aria-expanded="false" aria-label="圖層設定">
               <span data-copy="mobileLayers">圖層</span>
+            </button>
+            <button id="btnDrawerToggle" type="button" class="btn-tog drawer-thumb-btn mobile-only" aria-expanded="false" aria-controls="sidePanel" aria-label="調控面板">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"></line><circle cx="9" cy="6" r="2"></circle><line x1="4" y1="12" x2="20" y2="12"></line><circle cx="15" cy="12" r="2"></circle><line x1="4" y1="18" x2="20" y2="18"></line><circle cx="10" cy="18" r="2"></circle></svg>
+              <span data-copy="btnControls">調控</span>
             </button>
           </div>
 
@@ -303,7 +342,9 @@
             <button id="btnTogVectors" type="button" class="btn-tog active" aria-pressed="true" data-copy="btnVectors">向量箭頭</button>
             <button id="btnTogBField" type="button" class="btn-tog active" aria-pressed="true" data-copy="btnBField">磁場線</button>
             <button id="btnTogHand" type="button" class="btn-tog active" aria-pressed="true" data-copy="btnHand">定則手勢</button>
-            <button id="btnTogEco" type="button" class="btn-tog" aria-pressed="false" data-copy="btnEco">節能</button>
+            <span class="transport-sep" aria-hidden="true"></span>
+            <button id="btnTogEco" type="button" class="btn-tog btn-tog-eco" aria-pressed="false" data-copy="btnEco" title="關閉陰影並降低畫質以節省電量">低耗電畫質</button>
+            <button id="btnShortcuts" type="button" class="btn-tog desktop-only" aria-label="鍵盤快捷鍵說明" title="鍵盤快捷鍵 (?)">?</button>
           </div>
         </div>
       </footer>
@@ -321,22 +362,54 @@
             </div>
             <div class="modal-head-actions">
               <button id="btnQuizTeacher" type="button" class="btn-sm" aria-pressed="false" data-copy="btnTeacher">教師模式</button>
-              <button id="btnQuizClose" type="button" class="btn-sm btn-close-x" aria-label="Close Quiz">×</button>
+              <button id="btnQuizClose" type="button" class="btn-sm btn-close-x" aria-label="關閉小測">×</button>
             </div>
           </div>
 
           <div class="quiz-filter-row">
-            <div class="filter-pills" role="group" aria-label="Question Filter">
-              <button type="button" class="btn-sm active" data-qfilter="all" data-copy="quizFilterAll">全部</button>
-              <button type="button" class="btn-sm" data-qfilter="wrong" data-copy="quizFilterWrong">錯題</button>
-              <button type="button" class="btn-sm" data-qfilter="unanswered" data-copy="quizFilterUnans">未答</button>
+            <div class="filter-pills" role="group" aria-label="題目篩選">
+              <button type="button" class="btn-sm active" data-qfilter="all" aria-pressed="true" data-copy="quizFilterAll">全部</button>
+              <button type="button" class="btn-sm" data-qfilter="station" aria-pressed="false" data-copy="quizFilterStation">本站</button>
+              <button type="button" class="btn-sm" data-qfilter="wrong" aria-pressed="false" data-copy="quizFilterWrong">錯題</button>
+              <button type="button" class="btn-sm" data-qfilter="unanswered" aria-pressed="false" data-copy="quizFilterUnans">未答</button>
             </div>
-            <button id="btnQuizRetryWrong" type="button" class="btn-sm" data-copy="quizRetryWrong">重做錯題</button>
+            <div class="quiz-filter-actions">
+              <button id="btnQuizRetryWrong" type="button" class="btn-sm" data-copy="quizRetryWrong">重做錯題</button>
+              <button id="btnQuizClearAll" type="button" class="btn-sm" data-copy="quizClearAll">清除紀錄</button>
+            </div>
           </div>
 
           <div id="quizList" class="quiz-body"></div>
         </div>
       </div>
+
+      <!-- Keyboard Shortcuts Modal -->
+      <div id="shortcutsBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+        <div class="shortcuts-modal">
+          <div class="modal-head">
+            <h2 id="shortcutsTitle" class="modal-title">鍵盤快捷鍵</h2>
+            <button id="btnShortcutsClose" type="button" class="btn-sm btn-close-x" aria-label="關閉快捷鍵說明">×</button>
+          </div>
+          <div class="shortcuts-body">
+            <div class="sc-row"><kbd>0–5</kbd><span>切換 S0–S5 學習站</span></div>
+            <div class="sc-row"><kbd>Space</kbd><span>暫停／播放（導覽時控音軌）</span></div>
+            <div class="sc-row"><kbd>← / →</kbd><span>暫停時微調轉子角度 ±5°</span></div>
+            <div class="sc-row"><kbd>V</kbd><span>循環切換鏡頭視角</span></div>
+            <div class="sc-row"><kbd>T</kbd><span>開關劇院全屏模式</span></div>
+            <div class="sc-row"><kbd>?</kbd><span>顯示此快捷鍵表</span></div>
+            <div class="sc-row"><kbd>Esc</kbd><span>關閉彈窗／導覽／劇院</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Non-blocking Reset Undo Toast -->
+      <div id="toastBar" class="toast-bar hidden" role="status" aria-live="polite">
+        <span id="toastText"></span>
+        <button id="btnToastUndo" type="button" class="btn-sm toast-undo-btn" data-copy="btnUndo">復原</button>
+      </div>
+
+      <!-- Discrete Screen-Reader Announcements (never flooded at 12.5 Hz) -->
+      <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
 
       <!-- Mobile drawer backdrop -->
       <div id="drawerBackdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>

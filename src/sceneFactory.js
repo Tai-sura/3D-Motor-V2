@@ -584,9 +584,15 @@ export class EmSceneEngine {
     this.scene.environment = this.envTex;
     this.scene.environmentIntensity = 1.12;
     this.maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy() || 4);
-    this._prefersReducedMotion = Boolean(
-      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    );
+    this._reducedMotionQuery = window.matchMedia
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+    this._prefersReducedMotion = Boolean(this._reducedMotionQuery && this._reducedMotionQuery.matches);
+    if (this._reducedMotionQuery && this._reducedMotionQuery.addEventListener) {
+      this._reducedMotionQuery.addEventListener('change', (ev) => {
+        this._prefersReducedMotion = Boolean(ev.matches);
+      });
+    }
 
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.16, 65);
     this.camera.position.set(2.85, 2.05, 4.35);
@@ -689,7 +695,13 @@ export class EmSceneEngine {
     this.stageS5 = new THREE.Group();
     this.scene.add(this.stageS1, this.stageS2, this.stageMachine, this.stageS5);
 
-    this.labels = new Labels(labelsContainer, this.camera, canvas, { margin: 14, gap: 6 });
+    this.labels = new Labels(labelsContainer, this.camera, canvas, {
+      margin: 14,
+      gap: 6,
+      onPick: (id) => {
+        if (this.onPickPart) this.onPickPart(id);
+      },
+    });
     this.picker = new Picker(canvas, this.camera, {
       onPick: (p) => this.onPickPart && this.onPickPart(p ? p.userData.partId : null),
       onHover: (p) => {
@@ -757,6 +769,8 @@ export class EmSceneEngine {
       const hits = this._probeRaycaster.intersectObject(this.s1.probeHit, false);
       if (hits.length > 0) {
         this._draggingProbe = true;
+        this._probePointerId = ev.pointerId;
+        try { canvas.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
         this.controls.enabled = false;
         canvas.style.cursor = 'grabbing';
         ev.preventDefault();
@@ -779,12 +793,19 @@ export class EmSceneEngine {
     this._onProbeUp = () => {
       if (!this._draggingProbe) return;
       this._draggingProbe = false;
+      if (this._probePointerId !== null && this._probePointerId !== undefined) {
+        try { canvas.releasePointerCapture(this._probePointerId); } catch { /* ignore */ }
+        this._probePointerId = null;
+      }
       this.controls.enabled = true;
       canvas.style.cursor = '';
     };
     canvas.addEventListener('pointerdown', this._onProbeDown);
     window.addEventListener('pointermove', this._onProbeMove);
     window.addEventListener('pointerup', this._onProbeUp);
+    window.addEventListener('pointercancel', this._onProbeUp);
+    canvas.addEventListener('lostpointercapture', this._onProbeUp);
+    window.addEventListener('blur', this._onProbeUp);
 
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -810,6 +831,9 @@ export class EmSceneEngine {
     this.camera.fov = w / h < 0.85 ? 46 : 36;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    if (this.labels && typeof this.labels.setViewportSize === 'function') {
+      this.labels.setViewportSize(w, h);
+    }
   }
 
   flyTo(pos, target, durationMs = 680, up = [0, 1, 0]) {

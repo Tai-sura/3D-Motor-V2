@@ -22,10 +22,13 @@ import {
   formatAutoPrefix,
 } from './emPhysics.js';
 import { EmSceneEngine } from './sceneFactory.js';
-import { renderCrossSection2D, renderGraph2D } from './plots2d.js';
+import { renderCrossSection2D, renderGraph2D, syncCanvas2DSize } from './plots2d.js';
 import {
   createInitialState,
   saveLang,
+  saveQuizProgress,
+  clearQuizProgress,
+  resetStationSci,
   SessionStateStack,
   applyAllowlistedDeepLinks,
 } from './stateManager.js';
@@ -203,6 +206,18 @@ let tourLastCueKey = '';
 let tourLastLerpExplode = null;
 let tourMarkersKey = '';
 let s0MobileExpanded = false;
+let s0Dismissed = false;
+let toastTimer = null;
+let toastUndoFn = null;
+let lastShortcutsFocused = null;
+let _lastLayerPortrait = null;
+let _lastSrMsg = '';
+let _cachedMetricsKey = '';
+let _cachedBannerKey = '';
+let _cachedBadgeText = '';
+let _cachedS1SubHtml = '';
+let _cachedTorqueCurveKey = '';
+let _cachedTorqueCurveVal = null;
 let lastPortraitMode = false;
 let lastQuizFocused = null;
 let quizDemoActive = false;
@@ -215,6 +230,7 @@ const dom = {
   appShell: $('appShell'),
   workspace: $('workspace'),
   stage3d: $('stage3d'),
+  stage2d: $('stage2d'),
   glCanvas: $('gl3d'),
   labelsOverlay: $('labelsOverlay'),
   cross2d: $('cross2d'),
@@ -223,12 +239,18 @@ const dom = {
   mobileStationSelect: $('mobileStationSelect'),
   brandTitle: $('brandTitle'),
   brandSub: $('brandSub'),
+  btnAssumpInfo: $('btnAssumpInfo'),
+  assumpPopover: $('assumpPopover'),
+  assumpPopStation: $('assumpPopStation'),
+  btnAssumpClose: $('btnAssumpClose'),
   assumptionText: $('assumptionText'),
   stageBadge: $('stageBadge'),
   camHud: document.querySelector('.cam-hud'),
   btnCamMenu: $('btnCamMenu'),
   camMenuLabel: $('camMenuLabel'),
   s0Overlay: $('s0Overlay'),
+  btnS0Close: $('btnS0Close'),
+  btnS0Reopen: $('btnS0Reopen'),
   s0Title: $('s0Title'),
   btnS0Toggle: $('btnS0Toggle'),
   s0Lead: $('s0Lead'),
@@ -238,6 +260,7 @@ const dom = {
   btnS0Motor: $('btnS0Motor'),
   btnS0Gen: $('btnS0Gen'),
   mobileCaption: $('mobileCaption'),
+  mobile2dSwitch: $('mobile2dSwitch'),
   btnLang: $('btnLang'),
   btnTour: $('btnTour'),
   btnQuiz: $('btnQuiz'),
@@ -245,11 +268,16 @@ const dom = {
   btnTheatre: $('btnTheatre'),
   theatreLabel: $('theatreLabel'),
   btnDrawerToggle: $('btnDrawerToggle'),
+  btnDrawerSize: $('btnDrawerSize'),
   btnDrawerClose: $('btnDrawerClose'),
   btnMobileQuiz: $('btnMobileQuiz'),
   btnMobileTeacher: $('btnMobileTeacher'),
   drawerBackdrop: $('drawerBackdrop'),
   sidePanel: $('sidePanel'),
+  sideTabBar: $('sideTabBar'),
+  sidePaneControls: $('sidePaneControls'),
+  sidePaneStudy: $('sidePaneStudy'),
+  sidePanePresets: $('sidePanePresets'),
   btnCollapseSide: $('btnCollapseSide'),
   telemetryHeading: $('telemetryHeading'),
   telemetryTag: $('telemetryTag'),
@@ -264,6 +292,8 @@ const dom = {
   studyDrawerSummary: $('studyDrawerSummary'),
   studyDrawerBody: $('studyDrawerBody'),
   presetGrid: $('presetGrid'),
+  transportLeft: document.querySelector('.transport-left'),
+  speedControl: document.querySelector('.speed-control'),
   btnPlay: $('btnPlay'),
   playIcon: $('playIcon'),
   playLabel: $('playLabel'),
@@ -277,6 +307,14 @@ const dom = {
   btnTogBField: $('btnTogBField'),
   btnTogHand: $('btnTogHand'),
   btnTogEco: $('btnTogEco'),
+  btnShortcuts: $('btnShortcuts'),
+  shortcutsBackdrop: $('shortcutsBackdrop'),
+  shortcutsTitle: $('shortcutsTitle'),
+  btnShortcutsClose: $('btnShortcutsClose'),
+  toastBar: $('toastBar'),
+  toastText: $('toastText'),
+  btnToastUndo: $('btnToastUndo'),
+  srStatus: $('srStatus'),
   tourBar: $('tourBar'),
   tourCueBadge: $('tourCueBadge'),
   tourHeading: $('tourHeading'),
@@ -309,6 +347,7 @@ const dom = {
   btnQuizTeacher: $('btnQuizTeacher'),
   btnQuizClose: $('btnQuizClose'),
   btnQuizRetryWrong: $('btnQuizRetryWrong'),
+  btnQuizClearAll: $('btnQuizClearAll'),
   btnReturnQuiz: $('btnReturnQuiz'),
   returnQuizText: $('returnQuizText'),
   paperBackBanner: $('paperBackBanner'),
@@ -321,10 +360,11 @@ const engine = new EmSceneEngine(dom.glCanvas, dom.labelsOverlay, {
   onPickPart: (partId) => {
     state.learn.selectedPart = partId;
     renderInspector();
+    if (partId && !state.learn.tourOpen) setSideTab('study');
     updateMobileCaption(partId);
   },
   onHoverPart: (partId) => {
-    if (window.innerWidth <= 680 && partId) {
+    if (isPortraitMobile() && partId) {
       updateMobileCaption(partId);
     }
   },
@@ -343,9 +383,232 @@ engine.onS1ProbeDrag = (rM, phiRad) => {
   updateTelemetry();
 };
 
-// Helper: copy shortcut
+// Helper: copy shortcut & responsive/UI helpers
 const t = (key) => (UI_COPY[state.prefs.lang] || UI_COPY.zh)[key] || key;
 const isZh = () => state.prefs.lang === 'zh';
+
+function isPortraitMobile() {
+  return window.innerWidth <= 680 && (window.innerHeight > 460 || window.innerHeight >= window.innerWidth);
+}
+
+function isDrawerMode() {
+  return window.innerWidth <= 960 && window.innerHeight > 460;
+}
+
+function announceSr(text) {
+  if (!dom.srStatus || !text || text === _lastSrMsg) return;
+  _lastSrMsg = text;
+  dom.srStatus.textContent = text;
+}
+
+function showToast(msg, onUndo) {
+  if (!dom.toastBar || !dom.toastText) return;
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  toastUndoFn = typeof onUndo === 'function' ? onUndo : null;
+  dom.toastText.textContent = msg;
+  if (dom.btnToastUndo) {
+    dom.btnToastUndo.classList.toggle('hidden', !toastUndoFn);
+    dom.btnToastUndo.textContent = t('btnUndo');
+  }
+  dom.toastBar.classList.remove('hidden');
+  toastTimer = setTimeout(() => {
+    dom.toastBar.classList.add('hidden');
+    toastUndoFn = null;
+    toastTimer = null;
+  }, 6000);
+}
+
+function setSideTab(tab) {
+  const valid = tab === 'study' || tab === 'presets' ? tab : 'controls';
+  state.pres.sideTab = valid;
+  if (dom.sideTabBar) {
+    dom.sideTabBar.querySelectorAll('.side-tab').forEach((btn) => {
+      const active = btn.getAttribute('data-sidetab') === valid;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+  }
+  if (dom.sidePaneControls) dom.sidePaneControls.classList.toggle('hidden', valid !== 'controls');
+  if (dom.sidePaneStudy) dom.sidePaneStudy.classList.toggle('hidden', valid !== 'study');
+  if (dom.sidePanePresets) dom.sidePanePresets.classList.toggle('hidden', valid !== 'presets');
+}
+
+function setMobile2dTab(tab) {
+  const valid = tab === 'cross' ? 'cross' : 'graph';
+  state.pres.mobile2dTab = valid;
+  document.body.classList.toggle('m2d-show-cross', valid === 'cross');
+  if (dom.mobile2dSwitch) {
+    dom.mobile2dSwitch.querySelectorAll('.m2d-tab').forEach((btn) => {
+      const active = btn.getAttribute('data-m2d') === valid;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+  }
+  resizeAll();
+}
+
+function setDrawerDetent(detent) {
+  const valid = detent === 'full' ? 'full' : 'half';
+  state.pres.drawerDetent = valid;
+  if (dom.sidePanel) dom.sidePanel.classList.toggle('drawer-full', valid === 'full');
+  document.body.classList.toggle('drawer-half', Boolean(state.pres.drawerOpen && isDrawerMode() && valid !== 'full'));
+  if (dom.btnDrawerSize) {
+    dom.btnDrawerSize.textContent = valid === 'full' ? t('btnDrawerHalf') : t('btnDrawerExpand');
+    dom.btnDrawerSize.setAttribute('aria-pressed', valid === 'full' ? 'true' : 'false');
+  }
+}
+
+function syncSideCollapseUI() {
+  const collapsed = Boolean(state.pres.sideCollapsed);
+  if (dom.workspace) dom.workspace.classList.toggle('side-collapsed', collapsed);
+  if (dom.btnCollapseSide) {
+    const lbl = collapsed ? t('sidePanelExpand') : t('sidePanelCollapse');
+    dom.btnCollapseSide.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    dom.btnCollapseSide.title = lbl;
+    dom.btnCollapseSide.setAttribute('aria-label', lbl);
+  }
+}
+
+function syncShortcutsCopy() {
+  if (!dom.shortcutsBackdrop) return;
+  const zh = isZh();
+  if (dom.shortcutsTitle) dom.shortcutsTitle.textContent = zh ? '鍵盤快捷鍵' : 'Keyboard Shortcuts';
+  if (dom.btnShortcutsClose) dom.btnShortcutsClose.setAttribute('aria-label', zh ? '關閉快捷鍵說明' : 'Close keyboard shortcuts');
+  const descs = zh
+    ? [
+        '切換 S0–S5 學習站',
+        '暫停／播放（導覽時控音軌）',
+        '暫停時微調轉子角度 ±5°',
+        '循環切換鏡頭視角',
+        '開關劇院全屏模式',
+        '顯示此快捷鍵表',
+        '關閉彈窗／導覽／劇院',
+      ]
+    : [
+        'Switch to Stations S0–S5',
+        'Pause / Play (audio during tour)',
+        'Nudge coil angle ±5° when paused',
+        'Cycle camera presets',
+        'Toggle Theatre fullscreen mode',
+        'Show this shortcuts dialog',
+        'Close modal / tour / theatre',
+      ];
+  dom.shortcutsBackdrop.querySelectorAll('.sc-row span').forEach((el, idx) => {
+    if (descs[idx]) el.textContent = descs[idx];
+  });
+}
+
+function setShortcutsOpen(open) {
+  if (!dom.shortcutsBackdrop) return;
+  const next = Boolean(open);
+  if (next) {
+    syncShortcutsCopy();
+    lastShortcutsFocused = document.activeElement;
+    setAssumpOpen(false);
+    dom.shortcutsBackdrop.classList.remove('hidden');
+    if (dom.btnShortcutsClose) dom.btnShortcutsClose.focus();
+  } else {
+    dom.shortcutsBackdrop.classList.add('hidden');
+    if (lastShortcutsFocused && typeof lastShortcutsFocused.focus === 'function') {
+      lastShortcutsFocused.focus();
+      lastShortcutsFocused = null;
+    }
+  }
+}
+
+function updateAssumpCopy() {
+  if (!dom.assumpPopStation) return;
+  const zh = isZh();
+  const byStation = zh
+    ? {
+        0: 'S0 總覽：展示實務摩打半剖結構，爆炸與切面只改變視覺排列，不影響物理模型。',
+        1: 'S1 電生磁：假設無限長直導線與長螺線管；軟鐵芯 μᵣ = 200 為非飽和教學示意倍數。',
+        2: 'S2 磁生力：平行導線長度取 L = 0.50 m；運動電荷速度固定 v = 2.00×10⁶ m s⁻¹。',
+        3: 'S3 直流摩打：實務 6 組線圈＋弧形磁極之 2.5× 磁通集中與反電動勢 kE = 0.08 僅作示意。',
+        4: 'S4 發電機：實務弧形磁極之 Φ₀ 為單相近似參考，換向輸出取多相包絡。',
+        5: 'S5 變壓器／電網：渦流 100 W 基準獨立於負載功率；高壓輸電網固定 P = 1 MW、R = 2 Ω。',
+      }
+    : {
+        0: 'S0 Overview: Practical motor cutaway; explode & slice modes only change visual arrangement.',
+        1: 'S1 B-Field: Ideal infinite wire/solenoid; soft-iron μᵣ = 200 is illustrative only.',
+        2: 'S2 Force: Parallel wire length L = 0.50 m; moving charge speed v = 2.00×10⁶ m s⁻¹.',
+        3: 'S3 DC Motor: 2.5× flux boost and back-e.m.f. kE = 0.08 on practical 6-coil model are illustrative.',
+        4: 'S4 Generator: Curved-pole Φ₀ is a single-coil sinusoidal approx; DC output shows multi-phase envelope.',
+        5: 'S5 Transformer/Grid: 100 W eddy baseline is independent of load power; HV grid fixes P = 1 MW, R = 2 Ω.',
+      };
+  dom.assumpPopStation.textContent = byStation[state.station] || byStation[0];
+}
+
+function setAssumpOpen(open) {
+  const next = Boolean(open);
+  if (next) updateAssumpCopy();
+  if (dom.assumpPopover) dom.assumpPopover.classList.toggle('hidden', !next);
+  if (dom.btnAssumpInfo) dom.btnAssumpInfo.setAttribute('aria-expanded', next ? 'true' : 'false');
+}
+
+function syncSpeedControlPlacement() {
+  if (!dom.speedControl || !dom.transportToggles || !dom.transportLeft || !dom.btnReset) return;
+  if (isPortraitMobile()) {
+    const sep = dom.transportToggles.querySelector('.transport-sep');
+    if (dom.speedControl.parentElement !== dom.transportToggles) {
+      dom.transportToggles.insertBefore(dom.speedControl, sep || dom.btnTogEco || null);
+    }
+  } else if (dom.speedControl.parentElement !== dom.transportLeft) {
+    dom.transportLeft.insertBefore(dom.speedControl, dom.btnReset.nextSibling);
+  }
+}
+
+function getAvailableLayers() {
+  const st = state.station;
+  const s = state.sci;
+  const p = state.pres;
+  const labels = st === 5
+    ? true
+    : st === 2
+      ? s.s2Mode === 'parallel'
+      : st === 1
+        ? false
+        : st === 0
+          ? (p.viewMode !== 'exterior' && p.explode >= 0.15)
+          : (p.viewMode !== 'exterior');
+  const vectors = st >= 1 && st <= 4;
+  const hand = st === 1 || st === 3 || st === 4 || (st === 2 && (s.s2Mode === 'wire' || s.s2Mode === 'parallel'));
+  return { labels, vectors, bfield: true, hand };
+}
+
+function updateLayerAvailability() {
+  const avail = getAvailableLayers();
+  const apply = (btn, ok) => {
+    if (!btn) return;
+    btn.disabled = !ok;
+    btn.title = ok ? '' : t('layerNotAvail');
+  };
+  apply(dom.btnTogLabels, avail.labels);
+  apply(dom.btnTogVectors, avail.vectors);
+  apply(dom.btnTogBField, avail.bfield);
+  apply(dom.btnTogHand, avail.hand);
+}
+
+function syncResponsiveChipLabels() {
+  const port = isPortraitMobile();
+  const quizLbl = dom.btnQuiz ? dom.btnQuiz.querySelector('.chip-lbl') : null;
+  if (quizLbl) quizLbl.textContent = port ? t('btnQuizShort') : t('btnQuiz');
+  const tourLbl = dom.btnTour ? dom.btnTour.querySelector('.chip-lbl') : null;
+  if (tourLbl) tourLbl.textContent = t('btnTour');
+  if (dom.theatreLabel) {
+    dom.theatreLabel.textContent = state.pres.theatreMode
+      ? t('btnExitTheatre')
+      : (port ? t('btnTheatreShort') : t('btnTheatre'));
+  }
+}
+
+function syncS0TitleText() {
+  if (!dom.s0Title) return;
+  dom.s0Title.textContent = isPortraitMobile() ? t('s0TitleShort') : t('s0Title');
+}
 
 function syncHtmlLang() {
   document.documentElement.lang = isZh() ? 'zh-HK' : 'en';
@@ -356,19 +619,61 @@ function syncHtmlLang() {
 
 function updateStaticCopy() {
   syncHtmlLang();
+  const zh = isZh();
   dom.brandTitle.textContent = t('brandTitle');
   dom.brandSub.textContent = t('brandSub');
-  dom.btnLang.textContent = isZh() ? 'EN' : '中文';
+  dom.btnLang.textContent = zh ? 'EN' : '中文';
   document.querySelectorAll('[data-copy]').forEach((el) => {
     const key = el.getAttribute('data-copy');
     if (key) el.textContent = t(key);
   });
-  dom.telemetryHeading.textContent = isZh() ? '即時物理讀數 (3 sf)' : 'Live Readouts (3 sf)';
-  dom.theatreLabel.textContent = state.pres.theatreMode ? t('btnExitTheatre') : t('btnTheatre');
-  dom.returnQuizText.textContent = isZh() ? '返回小測' : 'Return to Quiz';
+  dom.telemetryHeading.textContent = zh ? '即時物理讀數 (3 sf)' : 'Live Readouts (3 sf)';
+  dom.returnQuizText.textContent = zh ? '返回小測' : 'Return to Quiz';
 
-  // S0 card copy
-  dom.s0Title.textContent = t('s0Title');
+  // Localize static aria-labels & titles
+  const setAttr = (el, attr, val) => { if (el) el.setAttribute(attr, val); };
+  setAttr(dom.mobileStationSelect, 'aria-label', zh ? '選擇電磁學學習站' : 'Select E&M learning station');
+  setAttr(dom.stationTabs, 'aria-label', zh ? '電磁學學習站' : 'E&M learning stations');
+  setAttr(dom.btnLang, 'aria-label', zh ? '切換語言' : 'Switch language');
+  setAttr(dom.btnTour, 'aria-label', zh ? '語音導覽' : 'Voice-guided tour');
+  setAttr(dom.btnQuiz, 'aria-label', zh ? 'POE 診斷小測' : 'POE diagnostic quiz');
+  setAttr(dom.btnTeacher, 'aria-label', t('btnTeacher'));
+  setAttr(dom.btnTheatre, 'aria-label', state.pres.theatreMode ? t('btnExitTheatre') : t('btnTheatre'));
+  setAttr(dom.btnAssumpInfo, 'aria-label', zh ? '查看模型假設' : 'View model assumptions');
+  setAttr(dom.btnAssumpClose, 'aria-label', zh ? '關閉假設說明' : 'Close model assumptions');
+  setAttr(dom.btnS0Close, 'aria-label', zh ? '收起總覽卡' : 'Dismiss overview card');
+  setAttr(dom.btnShortcuts, 'aria-label', zh ? '鍵盤快捷鍵說明' : 'Keyboard shortcuts');
+  setAttr(dom.btnShortcuts, 'title', zh ? '鍵盤快捷鍵 (?)' : 'Keyboard shortcuts (?)');
+  setAttr(dom.btnQuizClose, 'aria-label', zh ? '關閉小測' : 'Close quiz');
+  setAttr(dom.btnTourClose, 'aria-label', zh ? '關閉導覽' : 'Close tour');
+  setAttr(dom.btnTourPrev, 'aria-label', t('tourPrev'));
+  setAttr(dom.btnTourNext, 'aria-label', t('tourNext'));
+  setAttr(dom.btnTourReplay, 'aria-label', t('tourReplay'));
+  setAttr(dom.btnTourPlay, 'aria-label', zh ? '暫停或播放導覽' : 'Pause or play tour');
+  setAttr(dom.btnTourMute, 'aria-label', zh ? '靜音或開啟旁白' : 'Mute or unmute narration');
+  setAttr(dom.btnTourChapters, 'aria-label', zh ? '開啟章節選單' : 'Open chapter menu');
+  setAttr(dom.btnTour2D, 'aria-label', zh ? '切換 2D 圖表' : 'Toggle 2D plots');
+  setAttr(dom.tourProgress, 'aria-label', zh ? '導覽進度' : 'Tour progress');
+  setAttr(dom.tourSubtitle, 'title', zh ? '點擊展開完整字幕' : 'Tap to expand full subtitle');
+  setAttr(dom.btnMobile2D, 'aria-label', zh ? '切換 2D 圖表' : 'Toggle 2D plots');
+  setAttr(dom.btnMobileLayers, 'aria-label', zh ? '圖層設定' : 'Layer options');
+  setAttr(dom.btnDrawerToggle, 'aria-label', t('btnControlsFull'));
+  setAttr(dom.speedSelect, 'aria-label', t('speedLabel'));
+  setAttr(dom.partPicker, 'aria-label', zh ? '選擇 3D 零件' : 'Select 3D part');
+  setAttr(dom.camHud, 'aria-label', zh ? '鏡頭視角' : 'Camera presets');
+  setAttr(dom.btnCamMenu, 'aria-label', zh ? '鏡頭視角選單' : 'Camera presets menu');
+
+  _lastLayerPortrait = isPortraitMobile();
+  syncResponsiveChipLabels();
+  syncS0TitleText();
+  syncShortcutsCopy();
+  syncSideCollapseUI();
+  updateAssumpCopy();
+  if (dom.btnDrawerSize) {
+    dom.btnDrawerSize.textContent = state.pres.drawerDetent === 'full' ? t('btnDrawerHalf') : t('btnDrawerExpand');
+  }
+
+  // S0 card copy & full 5-station causal map (S1→S5)
   dom.s0Lead.textContent = t('s0Lead');
   dom.s0RuleHint.textContent = t('s0RuleHint');
   dom.s0Excluded.textContent = t('s0Excluded');
@@ -376,14 +681,15 @@ function updateStaticCopy() {
   const nodes = [
     { st: 1, code: 'S1', zh: '電生磁', en: 'I → B' },
     { st: 2, code: 'S2', zh: '磁生力', en: 'B+I → F' },
-    { st: 3, code: 'S3', zh: '直流摩打', en: 'Motor' },
-    { st: 4, code: 'S4', zh: '發電機', en: 'AC / DC' },
+    { st: 3, code: 'S3', zh: '摩打', en: 'Motor' },
+    { st: 4, code: 'S4', zh: '發電機', en: 'AC · DC' },
+    { st: 5, code: 'S5', zh: '變壓·電網', en: 'Tx · Grid' },
   ];
   for (const n of nodes) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 's0-node';
-    btn.innerHTML = `<strong>${n.code}</strong><span>${isZh() ? n.zh : n.en}</span>`;
+    btn.innerHTML = `<strong>${n.code}</strong><span>${zh ? n.zh : n.en}</span>`;
     btn.addEventListener('click', () => setStation(n.st));
     dom.s0Chain.appendChild(btn);
   }
@@ -417,10 +723,15 @@ function updateStaticCopy() {
 
 function syncQuizHeadingText() {
   if (!dom.quizHeading) return;
-  const n = QUIZ_QUESTIONS.length;
-  dom.quizHeading.innerHTML = isZh()
-    ? `POE 診斷小測<span class="quiz-head-meta">（${n} 題 · 防劇透 3D 聯動）</span>`
-    : `POE Diagnostic Quiz<span class="quiz-head-meta"> (${n} Qs · Anti-Spoiler 3D)</span>`;
+  const full = t('quizHeading');
+  const idx = full.indexOf('（');
+  const idxEn = full.indexOf(' (');
+  const splitAt = idx >= 0 ? idx : idxEn;
+  if (splitAt > 0) {
+    dom.quizHeading.innerHTML = `${full.slice(0, splitAt)}<span class="quiz-head-meta">${full.slice(splitAt)}</span>`;
+  } else {
+    dom.quizHeading.textContent = full;
+  }
 }
 
 function syncMobile2DLabel() {
@@ -458,6 +769,9 @@ function populatePartPicker() {
   placeholder.value = '';
   placeholder.textContent = t('partPickerPlaceholder');
   dom.partPicker.appendChild(placeholder);
+
+  const coreOpts = [];
+  const extOpts = [];
   for (const [id, entry] of Object.entries(PART_INFO)) {
     const isS5Entry = entry.station === 5;
     if (wantS5 !== isS5Entry) continue;
@@ -465,7 +779,20 @@ function populatePartPicker() {
     const opt = document.createElement('option');
     opt.value = id;
     opt.textContent = info.name;
-    dom.partPicker.appendChild(opt);
+    if (info.tag === 'ext') extOpts.push(opt);
+    else coreOpts.push(opt);
+  }
+  if (coreOpts.length > 0) {
+    const g = document.createElement('optgroup');
+    g.label = t('partGroupCore');
+    coreOpts.forEach((o) => g.appendChild(o));
+    dom.partPicker.appendChild(g);
+  }
+  if (extOpts.length > 0) {
+    const g = document.createElement('optgroup');
+    g.label = t('partGroupExt');
+    extOpts.forEach((o) => g.appendChild(o));
+    dom.partPicker.appendChild(g);
   }
   const cur = state.learn.selectedPart;
   const curValid = cur && PART_INFO[cur] && ((PART_INFO[cur].station === 5) === wantS5);
@@ -517,7 +844,7 @@ function renderStudyDrawer() {
   dom.studyDrawerBody.innerHTML = `
     <div class="study-eq">${eq}</div>
     <div class="study-cond${condWarn ? ' warn' : ''}">${condText}</div>
-    <ol class="study-steps">${steps.map((s) => `<li>${s}</li>`).join('')}</ol>
+    <ol class="study-steps">${steps.map((s) => `<li>${s.replace(/^\d+\.\s*/, '')}</li>`).join('')}</ol>
     <table class="glossary-tbl">
       <thead><tr>${data.glossaryHead.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
       <tbody>${rowsHtml}</tbody>
@@ -787,11 +1114,17 @@ function mkSwitch(label, active, onToggle, warn = false) {
 }
 
 function syncS0OverlayVisibility() {
-  if (!dom.s0Overlay) return;
-  dom.s0Overlay.classList.toggle(
-    'hidden',
-    state.station !== 0 || state.learn.tourOpen || state.pres.explode > 0.15 || state.pres.viewMode === 'xray'
-  );
+  const canShowS0 =
+    state.station === 0 &&
+    !state.learn.tourOpen &&
+    state.pres.explode <= 0.15 &&
+    state.pres.viewMode !== 'xray';
+  if (dom.s0Overlay) {
+    dom.s0Overlay.classList.toggle('hidden', !canShowS0 || s0Dismissed);
+  }
+  if (dom.btnS0Reopen) {
+    dom.btnS0Reopen.classList.toggle('hidden', !(canShowS0 && s0Dismissed));
+  }
 }
 
 function syncPaperBackState() {
@@ -881,6 +1214,7 @@ function renderStationControls() {
         (v) => {
           state.pres.viewMode = v;
           syncS0OverlayVisibility();
+          updateLayerAvailability();
           renderStationControls();
         }
       )
@@ -891,6 +1225,7 @@ function renderStationControls() {
       (v) => {
         state.pres.explode = v;
         syncS0OverlayVisibility();
+        updateLayerAvailability();
         const cam = getCameraForStation(0, state.pres.camPreset, v);
         engine.flyTo(cam.pos, cam.target, 220, cam.up || [0, 1, 0]);
       }
@@ -898,20 +1233,6 @@ function renderStationControls() {
     const s0ExpInp = s0ExpWrap.querySelector('input');
     if (s0ExpInp) s0ExpInp.id = 'ctrlExplodeSlider';
     grp.appendChild(s0ExpWrap);
-    const goRow = document.createElement('div');
-    goRow.className = 'seg-row';
-    const bM = document.createElement('button');
-    bM.type = 'button';
-    bM.className = 'seg-btn active';
-    bM.textContent = zh ? '進入 S3 直流摩打' : 'Open S3 DC Motor';
-    bM.addEventListener('click', () => setStation(3));
-    const bG = document.createElement('button');
-    bG.type = 'button';
-    bG.className = 'seg-btn active-cyan';
-    bG.textContent = zh ? '進入 S4 發電機' : 'Open S4 Generator';
-    bG.addEventListener('click', () => setStation(4));
-    goRow.append(bM, bG);
-    grp.appendChild(goRow);
   } else if (state.station === 1) {
     grp.appendChild(
       mkSegGroup(
@@ -934,6 +1255,7 @@ function renderStationControls() {
             engine.flyTo(cam.pos, cam.target, 500, cam.up || [0, 1, 0]);
           }
           renderStationControls();
+          updateLayerAvailability();
           updateTelemetry();
         }
       )
@@ -1084,6 +1406,7 @@ function renderStationControls() {
           syncCamHudUI();
           renderStationControls();
           refreshEngineLabels();
+          updateLayerAvailability();
           updateTelemetry();
           if (prevMode === 'charge' || v === 'charge') {
             const cam = getCameraForStation(2, state.pres.camPreset, 0);
@@ -1343,7 +1666,7 @@ function renderStationControls() {
           { value: 'xray', label: t('viewXray') },
         ],
         p.viewMode,
-        (v) => { p.viewMode = v; renderStationControls(); }
+        (v) => { p.viewMode = v; updateLayerAvailability(); renderStationControls(); }
       )
     );
     // Explode slider
@@ -1397,7 +1720,7 @@ function renderStationControls() {
         )
       );
     }
-    // Ring type (S3 includes No Commutator direct twisting leads!)
+    // Ring type (S3 includes No Commutator direct twisting leads in 3 equal columns!)
     const ringOpts = isGen
       ? [
           { value: 'commutator', label: t('ringComm') },
@@ -1408,21 +1731,25 @@ function renderStationControls() {
           { value: 'commutator', label: t('ringComm') },
           { value: 'slip', label: t('ringSlip') },
         ];
-    grp.appendChild(
-      mkSegGroup(
-        zh ? '換向部件' : 'Ring Assembly',
-        ringOpts,
-        isGen ? s.genRingType : s.motorRingType,
-        (v) => {
-          if (isGen) s.genRingType = v;
-          else s.motorRingType = v;
-          syncCamHudUI();
-          renderStationControls();
-          renderStudyDrawer();
-          updateTelemetry();
-        }
-      )
+    const ringGrp = mkSegGroup(
+      zh ? '換向部件' : 'Ring Assembly',
+      ringOpts,
+      isGen ? s.genRingType : s.motorRingType,
+      (v) => {
+        if (isGen) s.genRingType = v;
+        else s.motorRingType = v;
+        syncCamHudUI();
+        renderStationControls();
+        renderStudyDrawer();
+        updateTelemetry();
+      }
     );
+    if (!isGen) {
+      const rRow = ringGrp.querySelector('.seg-row');
+      if (rRow) rRow.classList.add('seg-row-3');
+    }
+    grp.appendChild(ringGrp);
+
     // Angle scrub slider + 4 exam keyframe shortcuts
     const curDegRounded = Math.round(((normalizeAngleRad(s.thetaRad) * 180) / Math.PI)) % 360;
     const angleWrap = mkSlider(
@@ -1457,15 +1784,15 @@ function renderStationControls() {
         ]
       : (s.machineBuild === 'practical'
           ? [
-              { deg: 0, lbl: zh ? '0° 多槽驅動' : '0° Multi-Coil' },
+              { deg: 0, lbl: zh ? '0° 多槽驅動' : '0° Multi' },
               { deg: 45, lbl: '45°' },
-              { deg: 90, lbl: zh ? '90° 無死點' : '90° No Dead Spot' },
+              { deg: 90, lbl: zh ? '90° 無死點' : '90° Live' },
               { deg: 105, lbl: zh ? '105° 接力' : '105° Relay' },
             ]
           : [
               { deg: 0, lbl: zh ? '0° τ最大' : '0° τ Max' },
               { deg: 45, lbl: '45°' },
-              { deg: 90, lbl: zh ? '90° 縫+慣性' : '90° Gap' },
+              { deg: 90, lbl: zh ? '90° 縫隙' : '90° Gap' },
               { deg: 105, lbl: zh ? '105° 換向' : '105° Swap' },
             ]);
     const kfRow = document.createElement('div');
@@ -1557,12 +1884,26 @@ function renderStationControls() {
         mkSwitch(s.circuitClosed ? t('switchClosed') : t('switchOpen'), s.circuitClosed, (v) => { s.circuitClosed = v; if (!v) motorOmega = 0; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }, !s.circuitClosed),
         mkSwitch(s.magnetEnabled ? t('magnetOn') : t('magnetOff'), s.magnetEnabled, (v) => { s.magnetEnabled = v; if (!v) motorOmega = 0; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }, !s.magnetEnabled),
         mkSwitch(t('batRev'), s.batteryReversed, (v) => { s.batteryReversed = v; renderStationControls(); updateTelemetry(); }),
-        mkSwitch(t('poleSwap'), s.polesSwapped, (v) => { s.polesSwapped = v; renderStationControls(); updateTelemetry(); }),
+        mkSwitch(t('poleSwap'), s.polesSwapped, (v) => { s.polesSwapped = v; renderStationControls(); updateTelemetry(); })
+      );
+      grp.appendChild(tg);
+
+      const adv = document.createElement('details');
+      adv.id = 's3AdvancedDetails';
+      adv.className = 'ctrl-advanced';
+      if (s.backEmfEnabled) adv.open = true;
+      const advSum = document.createElement('summary');
+      advSum.className = 'ctrl-adv-summary';
+      advSum.textContent = zh ? '進階結構與延伸註解' : 'Advanced & Extension';
+      const advGrid = document.createElement('div');
+      advGrid.className = 'toggle-grid';
+      advGrid.append(
         mkSwitch(t('ironCore'), s.softIronCore, (v) => { s.softIronCore = v; renderStationControls(); updateTelemetry(); }),
         mkSwitch(t('backEmf'), s.backEmfEnabled, (v) => { s.backEmfEnabled = v; renderStationControls(); updateTelemetry(); }),
         mkSwitch(t('flowAnim'), p.animateCurrent !== false, (v) => { p.animateCurrent = v; renderStationControls(); })
       );
-      grp.appendChild(tg);
+      adv.append(advSum, advGrid);
+      grp.appendChild(adv);
     } else {
       grp.appendChild(
         mkSlider(
@@ -1582,6 +1923,7 @@ function renderStationControls() {
       grp.appendChild(tg);
     }
   } else if (state.station === 5) {
+    const s5Tab = p.s5PlotTab || 'wave';
     const s5ExpWrap = mkSlider(
       t('explodeLabel'),
       { min: 0, max: 1, step: 0.01, value: p.explode, format: (v) => `${Math.round(v * 100)}%` },
@@ -1641,113 +1983,153 @@ function renderStationControls() {
     });
     grp.appendChild(scenRow);
 
-    grp.appendChild(
-      mkSegGroup(
-        zh ? '變壓器鐵芯結構' : 'Core Structure',
-        [
-          { value: true, label: t('lamCore') },
-          { value: false, label: t('solidCore') },
-        ],
-        s.s5Laminated,
-        (v) => { s.s5Laminated = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
-        'active-cyan'
-      )
-    );
-    grp.appendChild(
-      mkSegGroup(
-        zh ? '輸入電源類型' : 'Input Source Type',
-        [
-          { value: 'ac', label: zh ? 'A.C. 50 Hz' : 'A.C. 50 Hz' },
-          { value: 'dc', label: zh ? 'D.C. 直流' : 'D.C. Steady' },
-        ],
-        s.txSourceType || 'ac',
-        (v) => {
-          s.txSourceType = v;
-          s.txDcTransient = 0;
-          renderStationControls();
-          renderStudyDrawer();
-          updateTelemetry();
-        },
-        'active'
-      )
-    );
-    if ((s.txSourceType || 'ac') === 'dc') {
-      const pulseBtn = document.createElement('button');
-      pulseBtn.type = 'button';
-      pulseBtn.id = 'btnS5DcPulse';
-      pulseBtn.className = 's5-pulse-btn';
-      pulseBtn.textContent = zh ? '⚡ 開關通斷瞬態（體驗短暫感生）' : '⚡ Switch Make/Break Pulse';
-      pulseBtn.addEventListener('click', () => {
-        s.txDcTransient = 1.0;
+    const s5ModeGrp = mkSegGroup(
+      zh ? 'S5 專題模式（同步 2D 圖表）' : 'S5 Mode (Synced with 2D Plot)',
+      [
+        { value: 'wave', label: zh ? '變壓器原理' : 'Transformer' },
+        { value: 'loss', label: zh ? '渦流與損耗' : 'Losses' },
+        { value: 'grid', label: zh ? '高壓輸電網' : 'HV Grid' },
+      ],
+      s5Tab,
+      (v) => {
+        p.s5PlotTab = v;
+        syncS5PlotTabsUI();
+        renderStationControls();
         updateTelemetry();
-      });
-      grp.appendChild(pulseBtn);
-    }
+      },
+      'active-cyan'
+    );
+    const s5ModeRow = s5ModeGrp.querySelector('.seg-row');
+    if (s5ModeRow) s5ModeRow.classList.add('seg-row-3');
+    grp.appendChild(s5ModeGrp);
 
-    const s5VpWrap = mkSlider(
-      zh ? '輸入電壓 Vₚ' : 'Input Voltage Vₚ',
-      { min: 12, max: 240, step: 4, value: s.txVp, format: (v) => `${v} V` },
-      (v) => { s.txVp = v; updateTelemetry(); }
-    );
-    const s5VpInp = s5VpWrap.querySelector('input');
-    if (s5VpInp) s5VpInp.id = 'ctrlS5VpSlider';
-    grp.appendChild(s5VpWrap);
-
-    grp.appendChild(
-      mkSlider(
-        zh ? '原線圈匝數 Nₚ' : 'Primary Turns Nₚ',
-        { min: 100, max: 2000, step: 100, value: s.txNp, format: (v) => `${v}` },
-        (v) => { s.txNp = v; updateTelemetry(); }
-      )
-    );
-    grp.appendChild(
-      mkSlider(
-        zh ? '副線圈匝數 Nₛ' : 'Secondary Turns Nₛ',
-        { min: 20, max: 2000, step: 20, value: s.txNs, format: (v) => `${v}` },
-        (v) => { s.txNs = v; updateTelemetry(); }
-      )
-    );
-    const s5VoltWrap = mkSlider(
-      zh ? '高壓輸電電壓 V (P = 1 MW, R = 2 Ω)' : 'Grid Voltage V (1 MW, R = 2 Ω)',
-      { min: 10, max: 400, step: 10, value: s.s5VoltageKv, format: (v) => `${v} kV` },
-      (v) => { s.s5VoltageKv = v; updateTelemetry(); }
-    );
-    const s5VoltInp = s5VoltWrap.querySelector('input');
-    if (s5VoltInp) s5VoltInp.id = 'ctrlS5VoltageSlider';
-    grp.appendChild(s5VoltWrap);
-
-    const s5Toggles = document.createElement('div');
-    s5Toggles.className = 'toggle-grid';
     const loadOn = s.txLoadConnected !== false;
-    const cuThick = s.txCopperThick !== false;
-    const fxClosed = s.txFluxClosed !== false;
-    const softFe = s.txSoftIron !== false;
-    s5Toggles.append(
-      mkSwitch(
-        loadOn ? (zh ? '接燈泡負載' : 'Bulb Load ON') : (zh ? '開路空載' : 'Open Secondary'),
-        loadOn,
-        (v) => { s.txLoadConnected = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }
-      ),
-      mkSwitch(
-        cuThick ? (zh ? '粗低阻銅線' : 'Thick Copper') : (zh ? '細高阻銅線' : 'Thin Copper'),
-        cuThick,
-        (v) => { s.txCopperThick = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
-        !cuThick
-      ),
-      mkSwitch(
-        fxClosed ? (zh ? '閉合鐵芯' : 'Closed Core') : (zh ? '漏磁氣隙' : 'Air-Gap Leak'),
-        fxClosed,
-        (v) => { s.txFluxClosed = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
-        !fxClosed
-      ),
-      mkSwitch(
-        softFe ? (zh ? '軟鐵低磁滯' : 'Soft Iron') : (zh ? '硬鋼高磁滯' : 'Hard Steel'),
-        softFe,
-        (v) => { s.txSoftIron = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
-        !softFe
-      )
-    );
-    grp.appendChild(s5Toggles);
+    if (s5Tab === 'wave') {
+      grp.appendChild(
+        mkSegGroup(
+          zh ? '輸入電源類型' : 'Input Source Type',
+          [
+            { value: 'ac', label: 'A.C. 50 Hz' },
+            { value: 'dc', label: zh ? 'D.C. 直流' : 'D.C. Steady' },
+          ],
+          s.txSourceType || 'ac',
+          (v) => {
+            s.txSourceType = v;
+            s.txDcTransient = 0;
+            renderStationControls();
+            renderStudyDrawer();
+            updateTelemetry();
+          },
+          'active'
+        )
+      );
+      if ((s.txSourceType || 'ac') === 'dc') {
+        const pulseBtn = document.createElement('button');
+        pulseBtn.type = 'button';
+        pulseBtn.id = 'btnS5DcPulse';
+        pulseBtn.className = 's5-pulse-btn';
+        pulseBtn.textContent = zh ? '⚡ 開關通斷瞬態（體驗短暫感生）' : '⚡ Switch Make/Break Pulse';
+        pulseBtn.addEventListener('click', () => {
+          s.txDcTransient = 1.0;
+          updateTelemetry();
+        });
+        grp.appendChild(pulseBtn);
+      }
+
+      const s5VpWrap = mkSlider(
+        zh ? '輸入電壓 Vₚ' : 'Input Voltage Vₚ',
+        { min: 12, max: 240, step: 4, value: s.txVp, format: (v) => `${v} V` },
+        (v) => { s.txVp = v; updateTelemetry(); }
+      );
+      const s5VpInp = s5VpWrap.querySelector('input');
+      if (s5VpInp) s5VpInp.id = 'ctrlS5VpSlider';
+      grp.appendChild(s5VpWrap);
+
+      grp.appendChild(
+        mkSlider(
+          zh ? '原線圈匝數 Nₚ' : 'Primary Turns Nₚ',
+          { min: 100, max: 2000, step: 100, value: s.txNp, format: (v) => `${v}` },
+          (v) => { s.txNp = v; updateTelemetry(); }
+        )
+      );
+      grp.appendChild(
+        mkSlider(
+          zh ? '副線圈匝數 Nₛ' : 'Secondary Turns Nₛ',
+          { min: 20, max: 2000, step: 20, value: s.txNs, format: (v) => `${v}` },
+          (v) => { s.txNs = v; updateTelemetry(); }
+        )
+      );
+      const loadRow = document.createElement('div');
+      loadRow.className = 'toggle-grid';
+      loadRow.appendChild(
+        mkSwitch(
+          loadOn ? (zh ? '接燈泡負載' : 'Bulb Load ON') : (zh ? '開路空載' : 'Open Secondary'),
+          loadOn,
+          (v) => { s.txLoadConnected = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }
+        )
+      );
+      grp.appendChild(loadRow);
+    } else if (s5Tab === 'loss') {
+      grp.appendChild(
+        mkSegGroup(
+          zh ? '變壓器鐵芯結構' : 'Core Structure',
+          [
+            { value: true, label: t('lamCore') },
+            { value: false, label: t('solidCore') },
+          ],
+          s.s5Laminated,
+          (v) => { s.s5Laminated = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
+          'active-cyan'
+        )
+      );
+      const s5Toggles = document.createElement('div');
+      s5Toggles.className = 'toggle-grid';
+      const cuThick = s.txCopperThick !== false;
+      const fxClosed = s.txFluxClosed !== false;
+      const softFe = s.txSoftIron !== false;
+      s5Toggles.append(
+        mkSwitch(
+          loadOn ? (zh ? '接燈泡負載' : 'Bulb Load ON') : (zh ? '開路空載' : 'Open Secondary'),
+          loadOn,
+          (v) => { s.txLoadConnected = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); }
+        ),
+        mkSwitch(
+          cuThick ? (zh ? '粗低阻銅線' : 'Thick Copper') : (zh ? '細高阻銅線' : 'Thin Copper'),
+          cuThick,
+          (v) => { s.txCopperThick = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
+          !cuThick
+        ),
+        mkSwitch(
+          fxClosed ? (zh ? '閉合鐵芯' : 'Closed Core') : (zh ? '漏磁氣隙' : 'Air-Gap Leak'),
+          fxClosed,
+          (v) => { s.txFluxClosed = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
+          !fxClosed
+        ),
+        mkSwitch(
+          softFe ? (zh ? '軟鐵低磁滯' : 'Soft Iron') : (zh ? '硬鋼高磁滯' : 'Hard Steel'),
+          softFe,
+          (v) => { s.txSoftIron = v; renderStationControls(); renderStudyDrawer(); updateTelemetry(); },
+          !softFe
+        )
+      );
+      grp.appendChild(s5Toggles);
+    } else {
+      const s5VoltWrap = mkSlider(
+        zh ? '高壓輸電電壓 V (P = 1 MW, R = 2 Ω)' : 'Grid Voltage V (1 MW, R = 2 Ω)',
+        { min: 10, max: 400, step: 10, value: s.s5VoltageKv, format: (v) => `${v} kV` },
+        (v) => { s.s5VoltageKv = v; updateTelemetry(); }
+      );
+      const s5VoltInp = s5VoltWrap.querySelector('input');
+      if (s5VoltInp) s5VoltInp.id = 'ctrlS5VoltageSlider';
+      grp.appendChild(s5VoltWrap);
+
+      const gridNote = document.createElement('div');
+      gridNote.className = 'formula-sub-card';
+      gridNote.textContent = zh
+        ? '固定輸出功率 P = 1 MW、電纜電阻 R = 2 Ω：升壓 n 倍 ⇒ 電流 I ÷ n ⇒ 電纜損耗 P_loss = I²R ÷ n²。'
+        : 'Fixed power P = 1 MW & cable R = 2 Ω: stepping V up n× cuts I by n× and cable loss I²R by n²×.';
+      grp.appendChild(gridNote);
+    }
   }
 
   root.appendChild(grp);
@@ -1757,19 +2139,65 @@ function renderStationControls() {
 // LIVE TELEMETRY (Strictly from emPhysics.js SSOT at 3 sf)
 // =========================================================================
 function setMetrics(cells, badgeText = '', bannerText = '', bannerClass = '') {
-  dom.telemetryGrid.innerHTML = cells
-    .map(
-      (c) => `
-      <div class="metric-cell">
-        <div class="metric-label">${c.k}</div>
-        <div class="metric-val ${c.cls || ''}">${c.v}</div>
-      </div>`
-    )
-    .join('');
-  dom.stageBadge.textContent = badgeText;
-  dom.modeBanner.className = bannerText ? `mode-banner ${bannerClass}` : 'mode-banner hidden';
-  if (bannerText) {
-    dom.modeBanner.textContent = bannerText;
+  const sig = cells.map((c) => c.k).join('|');
+  if (sig !== _cachedMetricsKey || dom.telemetryGrid.childElementCount !== cells.length) {
+    _cachedMetricsKey = sig;
+    dom.telemetryGrid.innerHTML = '';
+    for (const c of cells) {
+      const cell = document.createElement('div');
+      cell.className = 'metric-cell';
+      const lbl = document.createElement('div');
+      lbl.className = 'metric-label';
+      lbl.textContent = c.k;
+      const val = document.createElement('div');
+      val.className = `metric-val ${c.cls || ''}`;
+      val.textContent = c.v;
+      cell.append(lbl, val);
+      dom.telemetryGrid.appendChild(cell);
+    }
+  } else {
+    const kids = dom.telemetryGrid.children;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i];
+      const valEl = kids[i].children[1];
+      const nextCls = `metric-val ${c.cls || ''}`;
+      if (valEl.className !== nextCls) valEl.className = nextCls;
+      if (valEl.textContent !== c.v) valEl.textContent = c.v;
+    }
+  }
+  if (badgeText !== _cachedBadgeText) {
+    _cachedBadgeText = badgeText;
+    dom.stageBadge.textContent = badgeText;
+  }
+  const bKey = `${bannerClass}::${bannerText}`;
+  if (bKey !== _cachedBannerKey) {
+    _cachedBannerKey = bKey;
+    dom.modeBanner.className = bannerText ? `mode-banner ${bannerClass}` : 'mode-banner hidden';
+    if (bannerText) {
+      dom.modeBanner.textContent = bannerText;
+    }
+  }
+}
+
+function getCachedMotorTorqueCurve(params) {
+  const key = [
+    params.B, params.I, params.N, params.poleType, params.ringType,
+    params.coilCount, params.softIronCore ? 1 : 0, params.batteryReversed ? 1 : 0,
+    params.polesSwapped ? 1 : 0, params.magnetEnabled ? 1 : 0, params.circuitClosed ? 1 : 0,
+  ].join('|');
+  if (key !== _cachedTorqueCurveKey || !_cachedTorqueCurveVal) {
+    _cachedTorqueCurveKey = key;
+    _cachedTorqueCurveVal = sampleMotorTorqueCurve(params, 72);
+  }
+  return _cachedTorqueCurveVal;
+}
+
+function setS1SubHtml(html) {
+  const subEl = document.getElementById('s1FormulaSub');
+  if (!subEl) return;
+  if (html !== _cachedS1SubHtml || !subEl.innerHTML) {
+    _cachedS1SubHtml = html;
+    subEl.innerHTML = html;
   }
 }
 
@@ -1873,15 +2301,13 @@ function updateTelemetry() {
         ],
         `S1 · B = ${bStr}`
       );
-      const subEl = document.getElementById('s1FormulaSub');
-      if (subEl) {
-        const absI = formatSigFigs(Math.abs(s.s1Current), 3);
-        const rM = formatSigFigs(s.s1Radius, 3);
-        subEl.innerHTML =
-          `<div><strong>B = μ₀I / (2πr)</strong></div>` +
-          `<div>= (4π×10⁻⁷ × ${absI}) / (2π × ${rM} m)</div>` +
-          `<div>= <span style="color:var(--cyan)">${bStr}</span></div>`;
-      }
+      const absI = formatSigFigs(Math.abs(s.s1Current), 3);
+      const rM = formatSigFigs(s.s1Radius, 3);
+      setS1SubHtml(
+        `<div><strong>B = μ₀I / (2πr)</strong></div>` +
+        `<div>= (4π×10⁻⁷ × ${absI}) / (2π × ${rM} m)</div>` +
+        `<div>= <span style="color:var(--cyan)">${bStr}</span></div>`
+      );
     } else if (s.s1Mode === 'coil') {
       const bStr = mask.B ? '???' : formatAutoPrefix(snap.B, 'T');
       const poleStr = mask.B ? '???' : snap.polarity === 'north_front' ? 'N' : snap.polarity === 'south_front' ? 'S' : '—';
@@ -1907,20 +2333,18 @@ function updateTelemetry() {
           { k: zh ? '磁極 (右端)' : 'Right Pole', v: poleStr },
         ],
         `S1 · B = ${bCen} · ${s.s1SoftIron ? 'μᵣ=200' : 'Air'}`,
-        s.s1SoftIron ? (zh ? '模型假設：μᵣ = 200 為非飽和軟鐵芯教學示意倍數。' : 'Assumption: μᵣ = 200 is illustrative only.') : ''
+        s.s1SoftIron ? (zh ? 'μᵣ = 200 為非飽和軟鐵芯教學示意倍數。' : 'μᵣ = 200 is illustrative only.') : ''
       );
-      const subEl = document.getElementById('s1FormulaSub');
-      if (subEl) {
-        const nTurnM = formatSigFigs(s.s1Turns / solLen, 3);
-        const absI = formatSigFigs(Math.abs(s.s1Current), 3);
-        const lM = formatSigFigs(solLen, 3);
-        const muPref = s.s1SoftIron ? 'μᵣ' : '';
-        const muFactor = s.s1SoftIron ? `${snap.muR} × ` : '';
-        subEl.innerHTML =
-          `<div><strong>n = N / ℓ</strong> = ${s.s1Turns} / ${lM} m = ${nTurnM} m⁻¹</div>` +
-          `<div><strong>B = ${muPref}μ₀NI / ℓ</strong> = ${muFactor}4π×10⁻⁷ × ${nTurnM} × ${absI}</div>` +
-          `<div>= <span style="color:var(--cyan)">${bCen}</span>${mask.B ? '' : ` · B/2 = ${bEnd}`}</div>`;
-      }
+      const nTurnM = formatSigFigs(s.s1Turns / solLen, 3);
+      const absI = formatSigFigs(Math.abs(s.s1Current), 3);
+      const lM = formatSigFigs(solLen, 3);
+      const muPref = s.s1SoftIron ? 'μᵣ' : '';
+      const muFactor = s.s1SoftIron ? `${snap.muR} × ` : '';
+      setS1SubHtml(
+        `<div><strong>n = N / ℓ</strong> = ${s.s1Turns} / ${lM} m = ${nTurnM} m⁻¹</div>` +
+        `<div><strong>B = ${muPref}μ₀NI / ℓ</strong> = ${muFactor}4π×10⁻⁷ × ${nTurnM} × ${absI}</div>` +
+        `<div>= <span style="color:var(--cyan)">${bCen}</span>${mask.B ? '' : ` · B/2 = ${bEnd}`}</div>`
+      );
     }
     return;
   }
@@ -2130,7 +2554,8 @@ function updateTelemetry() {
 
   if (state.station === 5) {
     const { eddy, tx, grid } = snap;
-    const isGridTab = state.pres.s5PlotTab === 'grid';
+    const s5Tab = state.pres.s5PlotTab || 'wave';
+    const isGridTab = s5Tab === 'grid';
     const kindLabel = tx.kind === 'step_up'
       ? (zh ? '升壓變壓器' : 'Step-Up')
       : tx.kind === 'step_down'
@@ -2175,19 +2600,31 @@ function updateTelemetry() {
       : s.s5Laminated
         ? `${formatSigFigs(eddy.P_active, 3)} W (÷400)`
         : `${formatSigFigs(eddy.P_active, 3)} W (${zh ? '基準' : 'base'})`;
-    setMetrics(
-      [
-        { k: zh ? '輸入 Vₚ / Iₚ' : 'Input Vₚ / Iₚ', v: `${formatAutoPrefix(tx.Vp, 'V')} · ${formatAutoPrefix(tx.Ip, 'A')}`, cls: 'is-gold' },
-        { k: zh ? '輸出 Vₛ / Iₛ' : 'Output Vₛ / Iₛ', v: `${formatAutoPrefix(tx.Vs, 'V')} · ${formatAutoPrefix(tx.Is, 'A')}`, cls: tx.dcSteadyZero ? 'is-red' : 'is-cyan' },
+
+    let cells;
+    if (s5Tab === 'loss') {
+      cells = [
         { k: zh ? '效率 η / 損耗' : 'Eff. η / Loss', v: `${effStr} · ${formatAutoPrefix(tx.P_loss, 'W')}`, cls: noPowerTransfer ? '' : (tx.efficiency >= 0.9 ? 'is-green' : 'is-red') },
         { k: zh ? '渦流基準（獨立示意）' : 'Eddy Ref (100 W scale)', v: eddyRefVal, cls: tx.dcSteadyZero || s.s5Laminated ? 'is-green' : 'is-red' },
+        { k: 'P_in → P_out', v: `${formatSigFigs(tx.P_in, 3)} → ${formatSigFigs(tx.P_out, 3)} W`, cls: 'is-gold' },
+        { k: zh ? '輸出 Vₛ / Iₛ' : 'Output Vₛ / Iₛ', v: `${formatAutoPrefix(tx.Vs, 'V')} · ${formatAutoPrefix(tx.Is, 'A')}`, cls: tx.dcSteadyZero ? 'is-red' : 'is-cyan' },
+      ];
+    } else if (s5Tab === 'grid') {
+      cells = [
+        { k: zh ? '輸電電壓 V' : 'Grid Voltage V', v: `${s.s5VoltageKv} kV`, cls: 'is-gold' },
         { k: zh ? '輸電電流 I' : 'Grid Line I', v: `${formatSigFigs(grid.I_line, 3)} A`, cls: 'is-cyan' },
-        { k: zh ? '電纜損耗 %' : 'Cable Loss', v: `${formatSigFigs(grid.lossPct, 3)}%`, cls: grid.lossPct < 1 ? 'is-green' : 'is-red' },
-      ],
-      stageBadgeText,
-      banner,
-      bannerCls
-    );
+        { k: zh ? '電纜損耗 P_loss' : 'Cable P_loss', v: formatAutoPrefix(grid.P_loss, 'W'), cls: grid.lossPct < 1 ? 'is-green' : 'is-red' },
+        { k: zh ? '電纜損耗 %' : 'Cable Loss %', v: `${formatSigFigs(grid.lossPct, 3)}%`, cls: grid.lossPct < 1 ? 'is-green' : 'is-red' },
+      ];
+    } else {
+      cells = [
+        { k: zh ? '輸入 Vₚ / Iₚ' : 'Input Vₚ / Iₚ', v: `${formatAutoPrefix(tx.Vp, 'V')} · ${formatAutoPrefix(tx.Ip, 'A')}`, cls: 'is-gold' },
+        { k: zh ? '輸出 Vₛ / Iₛ' : 'Output Vₛ / Iₛ', v: `${formatAutoPrefix(tx.Vs, 'V')} · ${formatAutoPrefix(tx.Is, 'A')}`, cls: tx.dcSteadyZero ? 'is-red' : 'is-cyan' },
+        { k: zh ? '匝數比 Nₛ/Nₚ' : 'Turns Nₛ/Nₚ', v: `${formatSigFigs(tx.turnsRatio, 3)}×` },
+        { k: zh ? '效率 η / 損耗' : 'Eff. η / Loss', v: `${effStr} · ${formatAutoPrefix(tx.P_loss, 'W')}`, cls: noPowerTransfer ? '' : (tx.efficiency >= 0.9 ? 'is-green' : 'is-red') },
+      ];
+    }
+    setMetrics(cells, stageBadgeText, banner, bannerCls);
     return;
   }
 
@@ -2242,22 +2679,19 @@ function updateTelemetry() {
   }
   const tauStr = mask.F ? '???' : `${formatSigFigs(snap.torque_mNm, 3)} mN m`;
   const torqueCurve = !s.backEmfEnabled
-    ? sampleMotorTorqueCurve(
-        {
-          B: s.fieldB,
-          I: s.motorCurrent,
-          N: s.machineBuild === 'practical' ? 60 : (s.simpleTurns || 4),
-          poleType: s.machineBuild === 'practical' ? 'curved' : 'flat',
-          ringType: s.motorRingType,
-          coilCount: s.machineBuild === 'practical' ? 6 : 1,
-          softIronCore: s.softIronCore,
-          batteryReversed: s.batteryReversed,
-          polesSwapped: s.polesSwapped,
-          magnetEnabled: s.magnetEnabled,
-          circuitClosed: s.circuitClosed,
-        },
-        72
-      )
+    ? getCachedMotorTorqueCurve({
+        B: s.fieldB,
+        I: s.motorCurrent,
+        N: s.machineBuild === 'practical' ? 60 : (s.simpleTurns || 4),
+        poleType: s.machineBuild === 'practical' ? 'curved' : 'flat',
+        ringType: s.motorRingType,
+        coilCount: s.machineBuild === 'practical' ? 6 : 1,
+        softIronCore: s.softIronCore,
+        batteryReversed: s.batteryReversed,
+        polesSwapped: s.polesSwapped,
+        magnetEnabled: s.magnetEnabled,
+        circuitClosed: s.circuitClosed,
+      })
     : null;
   const rippleCellVal = s.backEmfEnabled
     ? `${formatSigFigs(snap.backEmf, 3)} V`
@@ -2319,6 +2753,7 @@ function setStation(id) {
   const next = Math.max(0, Math.min(5, Math.round(Number(id) || 0)));
   state.station = next;
   state.learn.activePreset = null;
+  s0Dismissed = false;
   clearQuizMask();
   if (next === 3 || next === 4) {
     state.pres.camPreset = 'iso';
@@ -2335,7 +2770,11 @@ function setStation(id) {
   renderInspector();
   renderStudyDrawer();
   refreshEngineLabels();
+  updateAssumpCopy();
+  updateTransportUI();
   updateTelemetry();
+  const stMeta = STATIONS.find((x) => x.id === next);
+  if (stMeta) announceSr(`${stMeta.code} ${isZh() ? stMeta.zh : stMeta.en}`);
 }
 
 function setCamPreset(name) {
@@ -2394,33 +2833,43 @@ function toggleTheatre(force) {
   state.pres.theatreMode = next;
   document.body.classList.toggle('theatre-mode', next);
   dom.btnTheatre.setAttribute('aria-pressed', next ? 'true' : 'false');
-  dom.theatreLabel.textContent = next ? t('btnExitTheatre') : t('btnTheatre');
+  syncResponsiveChipLabels();
   if (next) {
     setDrawerOpen(false);
     setMobileLayersOpen(false);
     setCamMenuOpen(false);
+    setAssumpOpen(false);
   }
   resizeAll();
 }
 
 function setDrawerOpen(open) {
-  state.pres.drawerOpen = Boolean(open);
-  dom.sidePanel.classList.toggle('drawer-open', state.pres.drawerOpen);
-  dom.drawerBackdrop.classList.toggle('hidden', !state.pres.drawerOpen);
-  dom.btnDrawerToggle.setAttribute('aria-expanded', state.pres.drawerOpen ? 'true' : 'false');
-  if (state.pres.drawerOpen) {
+  const drawerMode = isDrawerMode();
+  const next = Boolean(open && drawerMode);
+  state.pres.drawerOpen = next;
+  dom.sidePanel.classList.toggle('drawer-open', next);
+  dom.sidePanel.inert = drawerMode && !next;
+  document.body.classList.toggle('drawer-half', Boolean(next && drawerMode && state.pres.drawerDetent !== 'full'));
+  dom.drawerBackdrop.classList.toggle('hidden', !next);
+  dom.btnDrawerToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+  if (next) {
     setMobileLayersOpen(false);
     setCamMenuOpen(false);
+    setAssumpOpen(false);
   }
 }
 
 function updateTransportUI() {
   const paused = state.pres.paused;
+  const playTxt = paused ? t('btnPlay') : t('btnPause');
   dom.btnPlay.setAttribute('aria-pressed', paused ? 'true' : 'false');
-  dom.playLabel.textContent = paused ? t('btnPlay') : t('btnPause');
+  dom.btnPlay.setAttribute('aria-label', playTxt);
+  dom.playLabel.textContent = playTxt;
   dom.playIcon.innerHTML = paused
     ? '<polygon points="6 4 20 12 6 20 6 4"></polygon>'
     : '<rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect>';
+  dom.btnReset.setAttribute('aria-label', t('btnResetStation'));
+  dom.btnReset.title = t('btnResetStation');
   dom.speedSelect.value = String(state.pres.speed);
   const syncTog = (btn, on) => {
     btn.classList.toggle('active', on);
@@ -2430,7 +2879,11 @@ function updateTransportUI() {
   syncTog(dom.btnTogVectors, state.pres.showVectors);
   syncTog(dom.btnTogBField, state.pres.showBField);
   syncTog(dom.btnTogHand, state.pres.showHand);
-  if (dom.btnTogEco) syncTog(dom.btnTogEco, Boolean(state.pres.ecoMode));
+  if (dom.btnTogEco) {
+    syncTog(dom.btnTogEco, Boolean(state.pres.ecoMode));
+    dom.btnTogEco.title = t('btnEcoTip');
+  }
+  updateLayerAvailability();
   if (dom.btnMobile2D) {
     syncTog(dom.btnMobile2D, Boolean(state.pres.mobile2dOpen));
     syncMobile2DLabel();
@@ -2449,8 +2902,9 @@ function syncLayoutClasses() {
   document.body.classList.toggle('theatre-mode', state.pres.theatreMode);
   document.body.classList.toggle('mobile-2d-open', Boolean(state.pres.mobile2dOpen));
   document.body.classList.toggle('tour-active', Boolean(state.learn.tourOpen));
+  document.body.classList.toggle('eco-mode', Boolean(state.pres.ecoMode));
   dom.btnTheatre.setAttribute('aria-pressed', state.pres.theatreMode ? 'true' : 'false');
-  dom.theatreLabel.textContent = state.pres.theatreMode ? t('btnExitTheatre') : t('btnTheatre');
+  syncResponsiveChipLabels();
   if (dom.btnMobile2D) {
     dom.btnMobile2D.classList.toggle('active', Boolean(state.pres.mobile2dOpen));
     dom.btnMobile2D.setAttribute('aria-pressed', state.pres.mobile2dOpen ? 'true' : 'false');
@@ -2459,7 +2913,11 @@ function syncLayoutClasses() {
     dom.btnTour2D.classList.toggle('active', Boolean(state.pres.mobile2dOpen));
     dom.btnTour2D.setAttribute('aria-pressed', state.pres.mobile2dOpen ? 'true' : 'false');
   }
-  dom.workspace.classList.toggle('side-collapsed', state.pres.sideCollapsed);
+  syncSideCollapseUI();
+  setSideTab(state.pres.sideTab || 'controls');
+  setMobile2dTab(state.pres.mobile2dTab || 'graph');
+  setDrawerDetent(state.pres.drawerDetent || 'half');
+  setDrawerOpen(state.pres.drawerOpen);
   resizeAll();
 }
 
@@ -2783,11 +3241,12 @@ function reloadTourAudioForLang(startSec = 0) {
 
 function openTour() {
   if (state.learn.quizOpen || quizDemoActive) closeQuiz(false);
-  if (!state.learn.tourOpen) stateStack.push('tour', state);
   setDrawerOpen(false);
   setMobileLayersOpen(false);
   setCamMenuOpen(false);
+  setAssumpOpen(false);
   setTourDotsOpen(false);
+  if (!state.learn.tourOpen) stateStack.push('tour', state);
   initTourAudio();
   state.learn.tourOpen = true;
   state.learn.tourStep = 0;
@@ -2797,7 +3256,7 @@ function openTour() {
   tourLastCamKey = null;
   tourLastCueKey = '';
   tourMarkersKey = '';
-  if (window.innerWidth <= 680) {
+  if (isPortraitMobile()) {
     state.pres.mobile2dOpen = false;
     document.body.classList.remove('mobile-2d-open');
     if (dom.btnMobile2D) {
@@ -2869,14 +3328,17 @@ function updateTourUI() {
     dom.tourStepBadge.textContent = `${state.learn.tourStep + 1}/${TOUR_CHAPTERS.length}`;
   }
   const loading = tourAudio ? tourAudio.isLoading() : false;
+  const blocked = tourAudio ? Boolean(tourAudio.fallbackActive) : false;
   dom.btnTourPrev.disabled = state.learn.tourStep <= 0;
   dom.btnTourNext.disabled = state.learn.tourStep >= TOUR_CHAPTERS.length - 1;
   syncTourButtonIconsAndLabels();
   dom.tourAudioNote.textContent = tourEnded
     ? t('tourEnded')
-    : loading
-      ? t('tourLoading')
-      : t('tourAudioNote');
+    : blocked
+      ? t('tourAutoplayBlocked')
+      : loading
+        ? t('tourLoading')
+        : t('tourAudioNote');
   renderTourChapterDots();
   renderTourProgressMarkers(ch.id, lang, dur);
   syncTourProgressUI();
@@ -2896,6 +3358,7 @@ function closeTour() {
   engine.setTourSpotlight(null);
   if (dom.tourCueBadge) dom.tourCueBadge.classList.add('hidden');
   if (dom.tourProgressMarkers) dom.tourProgressMarkers.innerHTML = '';
+  if (dom.tourSubtitle) dom.tourSubtitle.classList.remove('sub-expanded');
   document.body.classList.remove('tour-highlight-2d');
   setTourDotsOpen(false);
   document.body.classList.remove('tour-active');
@@ -2916,10 +3379,16 @@ function closeTour() {
 // QUIZ
 function openQuiz() {
   if (state.learn.tourOpen) closeTour();
+  setDrawerOpen(false);
+  setMobileLayersOpen(false);
+  setCamMenuOpen(false);
+  setAssumpOpen(false);
+  setShortcutsOpen(false);
   if (!state.learn.quizOpen) {
     lastQuizFocused = document.activeElement;
     stateStack.push('quiz', state);
   }
+  state.learn.quizFilter = state.station >= 1 ? 'station' : 'all';
   state.learn.quizOpen = true;
   quizDemoActive = false;
   clearQuizMask();
@@ -2957,36 +3426,94 @@ function closeQuiz(restore = true) {
 function renderQuiz() {
   syncQuizHeadingText();
   const zh = isZh();
+  if (!state.learn.teacherRevealed) state.learn.teacherRevealed = {};
+
+  // Capture focus so re-rendering quiz keeps keyboard users anchored
+  let restoreFocus = null;
+  const activeEl = document.activeElement;
+  if (activeEl && dom.quizList && dom.quizList.contains(activeEl)) {
+    const qCard = activeEl.closest('[data-qid]');
+    const qCtrl = activeEl.getAttribute('data-qctrl');
+    if (qCard && qCtrl) {
+      restoreFocus = { qid: qCard.dataset.qid, ctrl: qCtrl };
+    }
+  }
+
   let correct = 0;
   let answered = 0;
+  const perStation = {};
   for (const q of QUIZ_QUESTIONS) {
+    const st = q.station || 1;
+    if (!perStation[st]) perStation[st] = { total: 0, ok: 0 };
+    perStation[st].total++;
     if (isQuestionAnswered(q)) {
       answered++;
-      if (isQuestionCorrect(q)) correct++;
+      if (isQuestionCorrect(q)) {
+        correct++;
+        perStation[st].ok++;
+      }
     }
   }
   dom.quizScoreText.textContent = state.learn.teacherMode
     ? zh
-      ? `已答 ${answered}/${QUIZ_QUESTIONS.length}（教師模式已隱藏答案與分數）`
-      : `Answered ${answered}/${QUIZ_QUESTIONS.length} (Teacher Mode: answers & score hidden)`
+      ? `已答 ${answered}/${QUIZ_QUESTIONS.length}（教師模式：答案預設隱藏）`
+      : `Answered ${answered}/${QUIZ_QUESTIONS.length} (Teacher Mode: answers hidden)`
     : zh
       ? `已答 ${answered}/${QUIZ_QUESTIONS.length} · 答對 ${correct}`
       : `Answered ${answered}/${QUIZ_QUESTIONS.length} · Correct ${correct}`;
 
   document.querySelectorAll('[data-qfilter]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.qfilter === state.learn.quizFilter);
+    const active = b.dataset.qfilter === state.learn.quizFilter;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
 
   const filtered = QUIZ_QUESTIONS.filter((q) => {
     const done = isQuestionAnswered(q);
+    if (state.learn.quizFilter === 'station') return q.station === state.station;
     if (state.learn.quizFilter === 'wrong') return done && !isQuestionCorrect(q);
     if (state.learn.quizFilter === 'unanswered') return !done;
     return true;
   });
 
   dom.quizList.innerHTML = '';
+
+  if (answered === QUIZ_QUESTIONS.length && !state.learn.teacherMode) {
+    const sum = document.createElement('div');
+    sum.className = 'quiz-summary-card';
+    const title = document.createElement('div');
+    title.className = 'quiz-summary-title';
+    title.textContent = `${t('quizSummaryTitle')} (${correct}/${QUIZ_QUESTIONS.length})`;
+    const grid = document.createElement('div');
+    grid.className = 'quiz-summary-grid';
+    [1, 2, 3, 4, 5].forEach((stId) => {
+      const info = perStation[stId] || { total: 0, ok: 0 };
+      const cell = document.createElement('div');
+      cell.className = 'quiz-summary-cell';
+      const pct = info.total > 0 ? Math.round((info.ok / info.total) * 100) : 0;
+      cell.innerHTML = `<strong>S${stId}</strong><span>${info.ok}/${info.total} (${pct}%)</span>`;
+      grid.appendChild(cell);
+    });
+    sum.append(title, grid);
+    dom.quizList.appendChild(sum);
+  }
+
   if (filtered.length === 0) {
-    dom.quizList.innerHTML = `<p style="color:var(--muted);text-align:center">${zh ? '此篩選暫無題目。' : 'No questions match this filter.'}</p>`;
+    const empty = document.createElement('div');
+    empty.className = 'q-empty';
+    empty.style.cssText = 'color:var(--muted);text-align:center;padding:18px 8px;display:flex;flex-direction:column;align-items:center;gap:10px;';
+    const p = document.createElement('p');
+    p.textContent = zh ? '此篩選暫無題目。' : 'No questions match this filter.';
+    const showAllBtn = document.createElement('button');
+    showAllBtn.type = 'button';
+    showAllBtn.className = 'btn-sm';
+    showAllBtn.textContent = t('quizShowAll');
+    showAllBtn.addEventListener('click', () => {
+      state.learn.quizFilter = 'all';
+      renderQuiz();
+    });
+    empty.append(p, showAllBtn);
+    dom.quizList.appendChild(empty);
     return;
   }
 
@@ -2995,6 +3522,8 @@ function renderQuiz() {
     const isNumeric = q.kind === 'numeric';
     const done = isQuestionAnswered(q);
     const ok = isQuestionCorrect(q);
+    const revealedInTeacher = Boolean(state.learn.teacherMode && state.learn.teacherRevealed[q.id]);
+    const showOutcome = (!state.learn.teacherMode && done) || revealedInTeacher;
     const hints = Array.isArray(copy.hints) ? copy.hints : [];
     const shownHints = Math.min(hints.length, Number((state.learn.quizHints && state.learn.quizHints[q.id]) || 0));
 
@@ -3004,7 +3533,7 @@ function renderQuiz() {
     const titleEl = document.createElement('div');
     titleEl.className = 'q-title';
     titleEl.textContent = `${q.id.toUpperCase()}. ${copy.q}`;
-    if (q.hide) {
+    if (q.hide && (!done || state.learn.teacherMode) && !revealedInTeacher) {
       const sp = document.createElement('span');
       sp.className = 'q-badge-spoiler';
       sp.textContent = t('quizSpoilerActive');
@@ -3021,12 +3550,14 @@ function renderQuiz() {
       inp.type = 'number';
       inp.step = 'any';
       inp.className = 'q-num-input';
+      inp.dataset.qctrl = 'num-input';
       inp.placeholder = t('quizNumericPlaceholder');
       inp.value = draft.value !== undefined && draft.value !== null ? String(draft.value) : '';
       inp.setAttribute('aria-label', `${q.id.toUpperCase()} numeric answer`);
 
       const sel = document.createElement('select');
       sel.className = 'q-unit-select';
+      sel.dataset.qctrl = 'num-unit';
       sel.setAttribute('aria-label', `${q.id.toUpperCase()} unit`);
       const units = Array.isArray(q.units) ? q.units : ['T', 'mT', 'μT'];
       for (const u of units) {
@@ -3040,6 +3571,7 @@ function renderQuiz() {
       const submitBtn = document.createElement('button');
       submitBtn.type = 'button';
       submitBtn.className = 'btn-sm';
+      submitBtn.dataset.qctrl = 'num-submit';
       submitBtn.textContent = t('quizSubmitBtn');
 
       const submitNumeric = () => {
@@ -3047,6 +3579,7 @@ function renderQuiz() {
         if (!state.learn.quizResults) state.learn.quizResults = {};
         state.learn.quizNumericDrafts[q.id] = { value: inp.value, unit: sel.value };
         state.learn.quizResults[q.id] = checkNumericAnswer(q.expectedSI, inp.value, sel.value, q.quantity || 'B', 0.015);
+        saveQuizProgress(state.learn);
         renderQuiz();
       };
       submitBtn.addEventListener('click', submitNumeric);
@@ -3075,13 +3608,21 @@ function renderQuiz() {
         const ob = document.createElement('button');
         ob.type = 'button';
         ob.className = 'q-opt';
-        if (!state.learn.teacherMode && pick !== undefined) {
-          if (idx === pick) ob.classList.add(pick === q.ans ? 'selected-ok' : 'selected-err');
-          else if (idx === q.ans && pick !== q.ans) ob.classList.add('reveal-ok');
+        ob.dataset.qctrl = `opt-${idx}`;
+        if (showOutcome) {
+          if (pick !== undefined) {
+            if (idx === pick) ob.classList.add(pick === q.ans ? 'selected-ok' : 'selected-err');
+            else if (idx === q.ans && pick !== q.ans) ob.classList.add('reveal-ok');
+          } else if (revealedInTeacher && idx === q.ans) {
+            ob.classList.add('reveal-ok');
+          }
+        } else if (state.learn.teacherMode && pick === idx) {
+          ob.classList.add('selected-teacher');
         }
         ob.textContent = `${String.fromCharCode(65 + idx)}. ${label}`;
         ob.addEventListener('click', () => {
           state.learn.quizAnswers[q.id] = idx;
+          saveQuizProgress(state.learn);
           renderQuiz();
         });
         opts.appendChild(ob);
@@ -3108,11 +3649,13 @@ function renderQuiz() {
       const hintBtn = document.createElement('button');
       hintBtn.type = 'button';
       hintBtn.className = 'btn-sm';
+      hintBtn.dataset.qctrl = 'hint';
       hintBtn.textContent = `${t('quizHintBtn')} (${shownHints}/${hints.length})`;
       hintBtn.disabled = shownHints >= hints.length;
       hintBtn.addEventListener('click', () => {
         if (!state.learn.quizHints) state.learn.quizHints = {};
         state.learn.quizHints[q.id] = Math.min(hints.length, shownHints + 1);
+        saveQuizProgress(state.learn);
         renderQuiz();
       });
       footLeft.appendChild(hintBtn);
@@ -3121,20 +3664,23 @@ function renderQuiz() {
     const demoBtn = document.createElement('button');
     demoBtn.type = 'button';
     demoBtn.className = 'btn-sm';
+    demoBtn.dataset.qctrl = 'demo';
     demoBtn.textContent = t('quizDemo3D');
     demoBtn.addEventListener('click', () => {
       q.demo(state);
       quizDemoActive = true;
       state.learn.quizOpen = false;
-      state.pres.quizHideMask = (!isQuestionAnswered(q) || state.learn.teacherMode) && q.hide ? { ...q.hide } : null;
+      state.pres.quizHideMask = (!isQuestionAnswered(q) || (state.learn.teacherMode && !revealedInTeacher)) && q.hide ? { ...q.hide } : null;
       dom.quizBackdrop.classList.add('hidden');
       dom.btnReturnQuiz.classList.remove('hidden');
       syncQuizRevealUI();
       syncS0OverlayVisibility();
       syncCamHudUI();
+      syncS5PlotTabsUI();
       snapCamForStation(state.station);
       renderStationTabs();
       renderStationControls();
+      populatePartPicker();
       renderInspector();
       renderStudyDrawer();
       refreshEngineLabels();
@@ -3142,14 +3688,37 @@ function renderQuiz() {
       updateTelemetry();
     });
     footLeft.appendChild(demoBtn);
+
+    if (state.learn.teacherMode) {
+      const revBtn = document.createElement('button');
+      revBtn.type = 'button';
+      revBtn.className = 'btn-sm';
+      revBtn.dataset.qctrl = 'teacher-reveal';
+      revBtn.setAttribute('aria-pressed', revealedInTeacher ? 'true' : 'false');
+      revBtn.textContent = revealedInTeacher ? t('quizHideAns') : t('quizShowHint');
+      revBtn.addEventListener('click', () => {
+        state.learn.teacherRevealed[q.id] = !revealedInTeacher;
+        renderQuiz();
+      });
+      footLeft.appendChild(revBtn);
+    }
+
     foot.appendChild(footLeft);
     card.appendChild(foot);
 
-    if (state.learn.teacherMode) {
+    if (state.learn.teacherMode && !revealedInTeacher) {
       const note = document.createElement('div');
       note.className = 'q-exp';
       note.textContent = t('quizTeacherHidden');
       card.appendChild(note);
+    } else if (revealedInTeacher) {
+      const exp = document.createElement('div');
+      exp.className = 'q-exp q-ok';
+      const ansPrefix = isNumeric
+        ? (zh ? '參考解釋：' : 'Solution: ')
+        : `${zh ? '答案' : 'Answer'}: ${String.fromCharCode(65 + q.ans)} — `;
+      exp.textContent = `${ansPrefix}${copy.exp}`;
+      card.appendChild(exp);
     } else if (done) {
       const exp = document.createElement('div');
       if (isNumeric) {
@@ -3171,30 +3740,88 @@ function renderQuiz() {
     }
     dom.quizList.appendChild(card);
   }
+
+  if (restoreFocus) {
+    const target = dom.quizList.querySelector(
+      `[data-qid="${restoreFocus.qid}"] [data-qctrl="${restoreFocus.ctrl}"]`
+    );
+    if (target && !target.disabled && typeof target.focus === 'function') {
+      target.focus();
+    }
+  }
 }
 
 // =========================================================================
 // EVENTS & RESIZE
 // =========================================================================
-function resizeAll() {
-  const rect = dom.stage3d.getBoundingClientRect();
-  engine.resize(rect.width, rect.height);
-  if (window.innerWidth > 680 || state.pres.mobile2dOpen) {
-    renderCrossSection2D(dom.cross2d, state);
-    renderGraph2D(dom.graph2d, state);
-  }
-}
+let _lastViewportW = window.innerWidth;
+let _lastViewportH = window.innerHeight;
 
-const ro = new ResizeObserver(() => resizeAll());
-ro.observe(dom.stage3d);
-ro.observe(dom.cross2d.parentElement);
-ro.observe(dom.graph2d.parentElement);
-window.addEventListener('resize', () => {
-  if (window.innerWidth > 680) {
+function syncViewportMode() {
+  _lastViewportW = window.innerWidth;
+  _lastViewportH = window.innerHeight;
+  const portMobile = isPortraitMobile();
+  if (!portMobile) {
     dom.mobileCaption.classList.add('hidden');
     setCamMenuOpen(false);
     setMobileLayersOpen(false);
   }
+  if (!isDrawerMode() && state.pres.drawerOpen) {
+    setDrawerOpen(false);
+  } else {
+    setDrawerOpen(state.pres.drawerOpen);
+  }
+  syncSpeedControlPlacement();
+  if (_lastLayerPortrait !== portMobile) {
+    _lastLayerPortrait = portMobile;
+    syncResponsiveChipLabels();
+    syncS0TitleText();
+  }
+}
+
+function resizeAll() {
+  if (window.innerWidth !== _lastViewportW || window.innerHeight !== _lastViewportH) {
+    syncViewportMode();
+  }
+  const rect = dom.stage3d.getBoundingClientRect();
+  engine.resize(rect.width, rect.height);
+  if (isStage2dVisible()) {
+    const mobilePort = isPortraitMobile();
+    if (!mobilePort || state.pres.mobile2dTab === 'cross') {
+      const cWrap = dom.cross2d.parentElement;
+      if (cWrap) {
+        const cr = cWrap.getBoundingClientRect();
+        syncCanvas2DSize(dom.cross2d, cr.width, cr.height);
+      }
+      renderCrossSection2D(dom.cross2d, state);
+    }
+    if (!mobilePort || state.pres.mobile2dTab !== 'cross') {
+      const gWrap = dom.graph2d.parentElement;
+      if (gWrap) {
+        const gr = gWrap.getBoundingClientRect();
+        syncCanvas2DSize(dom.graph2d, gr.width, gr.height);
+      }
+      renderGraph2D(dom.graph2d, state);
+    }
+  }
+}
+
+const ro = new ResizeObserver(() => resizeAll());
+ro.observe(document.documentElement);
+ro.observe(dom.stage3d);
+if (dom.cross2d.parentElement) ro.observe(dom.cross2d.parentElement);
+if (dom.graph2d.parentElement) ro.observe(dom.graph2d.parentElement);
+
+const mqDrawer = window.matchMedia('(max-width: 960px) and (min-height: 461px)');
+if (mqDrawer.addEventListener) {
+  mqDrawer.addEventListener('change', () => {
+    syncViewportMode();
+    resizeAll();
+  });
+}
+
+window.addEventListener('resize', () => {
+  syncViewportMode();
   resizeAll();
   const nextPortrait = isPortraitStage();
   if (nextPortrait !== lastPortraitMode) {
@@ -3217,13 +3844,89 @@ if (dom.btnCamMenu) {
 dom.glCanvas.addEventListener('pointerdown', () => {
   setCamMenuOpen(false);
   setMobileLayersOpen(false);
+  setAssumpOpen(false);
 });
+if (dom.btnAssumpInfo) {
+  dom.btnAssumpInfo.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setAssumpOpen(dom.assumpPopover ? dom.assumpPopover.classList.contains('hidden') : false);
+  });
+}
+if (dom.btnAssumpClose) {
+  dom.btnAssumpClose.addEventListener('click', () => setAssumpOpen(false));
+}
+if (dom.btnS0Close) {
+  dom.btnS0Close.addEventListener('click', () => {
+    s0Dismissed = true;
+    syncS0OverlayVisibility();
+  });
+}
+if (dom.btnS0Reopen) {
+  dom.btnS0Reopen.addEventListener('click', () => {
+    s0Dismissed = false;
+    syncS0OverlayVisibility();
+  });
+}
 if (dom.btnS0Toggle) {
   dom.btnS0Toggle.addEventListener('click', () => {
     s0MobileExpanded = !s0MobileExpanded;
     dom.s0Overlay.classList.toggle('s0-expanded', s0MobileExpanded);
     dom.btnS0Toggle.setAttribute('aria-expanded', s0MobileExpanded ? 'true' : 'false');
     dom.btnS0Toggle.textContent = s0MobileExpanded ? t('s0Collapse') : t('s0Expand');
+  });
+}
+if (dom.mobile2dSwitch) {
+  const m2dTabs = Array.from(dom.mobile2dSwitch.querySelectorAll('.m2d-tab'));
+  m2dTabs.forEach((btn, idx) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.getAttribute('data-m2d');
+      if (tab === 'cross' || tab === 'graph') setMobile2dTab(tab);
+    });
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : -1) + m2dTabs.length) % m2dTabs.length;
+      m2dTabs[nextIdx].focus();
+      m2dTabs[nextIdx].click();
+    });
+  });
+}
+if (dom.sideTabBar) {
+  const sideTabs = Array.from(dom.sideTabBar.querySelectorAll('.side-tab'));
+  sideTabs.forEach((btn, idx) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.getAttribute('data-sidetab');
+      if (tab === 'controls' || tab === 'study' || tab === 'presets') setSideTab(tab);
+    });
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : -1) + sideTabs.length) % sideTabs.length;
+      sideTabs[nextIdx].focus();
+      sideTabs[nextIdx].click();
+    });
+  });
+}
+if (dom.btnDrawerSize) {
+  dom.btnDrawerSize.addEventListener('click', () => {
+    setDrawerDetent(state.pres.drawerDetent === 'full' ? 'half' : 'full');
+  });
+}
+if (dom.tourSubtitle) {
+  dom.tourSubtitle.addEventListener('click', () => {
+    dom.tourSubtitle.classList.toggle('sub-expanded');
+  });
+}
+if (dom.tourChapterDots) {
+  dom.tourChapterDots.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const dots = Array.from(dom.tourChapterDots.querySelectorAll('.tour-dot'));
+    const cur = dots.indexOf(document.activeElement);
+    if (cur < 0) return;
+    e.preventDefault();
+    const nextIdx = (cur + (e.key === 'ArrowRight' ? 1 : -1) + dots.length) % dots.length;
+    dots[nextIdx].focus();
+    dots[nextIdx].click();
   });
 }
 if (dom.btnTourChapters) {
@@ -3337,6 +4040,11 @@ if (dom.tourProgress) {
 
 dom.btnQuiz.addEventListener('click', () => (state.learn.quizOpen ? closeQuiz(true) : openQuiz()));
 dom.btnQuizClose.addEventListener('click', () => closeQuiz(true));
+if (dom.quizBackdrop) {
+  dom.quizBackdrop.addEventListener('click', (e) => {
+    if (e.target === dom.quizBackdrop) closeQuiz(true);
+  });
+}
 if (dom.btnQuizReveal3D) {
   dom.btnQuizReveal3D.addEventListener('click', () => {
     clearQuizMask();
@@ -3369,15 +4077,44 @@ dom.btnQuizRetryWrong.addEventListener('click', () => {
       if (pick !== undefined && pick !== q.ans) delete state.learn.quizAnswers[q.id];
     }
   }
+  saveQuizProgress(state.learn);
   state.learn.quizFilter = 'unanswered';
   renderQuiz();
 });
+if (dom.btnQuizClearAll) {
+  dom.btnQuizClearAll.addEventListener('click', () => {
+    clearQuizProgress(state.learn);
+    state.learn.quizFilter = state.station >= 1 ? 'station' : 'all';
+    renderQuiz();
+  });
+}
 document.querySelectorAll('[data-qfilter]').forEach((b) => {
   b.addEventListener('click', () => {
     state.learn.quizFilter = b.dataset.qfilter;
     renderQuiz();
   });
 });
+
+if (dom.btnShortcuts) {
+  dom.btnShortcuts.addEventListener('click', () => setShortcutsOpen(true));
+}
+if (dom.btnShortcutsClose) {
+  dom.btnShortcutsClose.addEventListener('click', () => setShortcutsOpen(false));
+}
+if (dom.shortcutsBackdrop) {
+  dom.shortcutsBackdrop.addEventListener('click', (e) => {
+    if (e.target === dom.shortcutsBackdrop) setShortcutsOpen(false);
+  });
+}
+if (dom.btnToastUndo) {
+  dom.btnToastUndo.addEventListener('click', () => {
+    const fn = toastUndoFn;
+    toastUndoFn = null;
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+    if (dom.toastBar) dom.toastBar.classList.add('hidden');
+    if (typeof fn === 'function') fn();
+  });
+}
 
 dom.btnTeacher.addEventListener('click', () => {
   state.learn.teacherMode = !state.learn.teacherMode;
@@ -3392,7 +4129,7 @@ dom.drawerBackdrop.addEventListener('click', () => setDrawerOpen(false));
 
 dom.btnCollapseSide.addEventListener('click', () => {
   state.pres.sideCollapsed = !state.pres.sideCollapsed;
-  dom.workspace.classList.toggle('side-collapsed', state.pres.sideCollapsed);
+  syncSideCollapseUI();
   resizeAll();
 });
 
@@ -3432,6 +4169,7 @@ function togglePlay() {
   if (!state.pres.paused) applyGapInertiaNudgeIfNeeded();
   updateTransportUI();
   updateTelemetry();
+  announceSr(state.pres.paused ? t('btnPause') : t('btnPlay'));
 }
 
 dom.btnPlay.addEventListener('click', togglePlay);
@@ -3446,26 +4184,29 @@ if (dom.partPicker) {
   });
 }
 
-dom.btnReset.addEventListener('click', () => {
-  const keepLang = state.prefs.lang;
+function resetCurrentStation() {
   const keepStation = state.station;
-  const fresh = createInitialState();
-  fresh.prefs.lang = keepLang;
-  fresh.station = keepStation;
-  Object.assign(state.sci, fresh.sci);
-  Object.assign(state.pres, fresh.pres);
+  stateStack.push('reset', state);
+  resetStationSci(state, keepStation);
+  state.pres.explode = 0;
+  state.pres.viewMode = 'cutaway';
+  state.pres.speed = 0.25;
+  state.pres.paused = false;
+  state.pres.camPreset = 'iso';
+  state.pres.ecoMode = false;
+  state.pres.drawerOpen = false;
   state.learn.activePreset = null;
   state.learn.selectedPart = null;
+  s0Dismissed = false;
   clearQuizMask();
   motorOmega = 0;
   gapKickActive = false;
+  document.body.classList.remove('eco-mode');
   engine.setEcoMode(false);
-  document.querySelectorAll('.cam-hud .hud-btn[data-cam]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.cam === 'iso');
-  });
   syncLayoutClasses();
   syncS0OverlayVisibility();
   syncCamHudUI();
+  syncS5PlotTabsUI();
   snapCamForStation(keepStation);
   renderStationControls();
   renderInspector();
@@ -3473,7 +4214,30 @@ dom.btnReset.addEventListener('click', () => {
   renderPresetButtons();
   updateTransportUI();
   updateTelemetry();
-});
+  announceSr(t('resetDoneToast'));
+  showToast(t('resetDoneToast'), () => {
+    if (!stateStack.pop('reset', state)) return;
+    motorOmega = 0;
+    gapKickActive = false;
+    document.body.classList.toggle('eco-mode', Boolean(state.pres.ecoMode));
+    engine.setEcoMode(Boolean(state.pres.ecoMode));
+    syncLayoutClasses();
+    syncS0OverlayVisibility();
+    syncCamHudUI();
+    syncS5PlotTabsUI();
+    snapCamForStation(state.station);
+    renderStationTabs();
+    renderStationControls();
+    populatePartPicker();
+    renderInspector();
+    renderStudyDrawer();
+    renderPresetButtons();
+    updateTransportUI();
+    updateTelemetry();
+  });
+}
+
+dom.btnReset.addEventListener('click', resetCurrentStation);
 
 dom.speedSelect.addEventListener('change', () => {
   state.pres.speed = Number(dom.speedSelect.value) || 0.25;
@@ -3504,6 +4268,7 @@ dom.btnTogHand.addEventListener('click', () => {
 if (dom.btnTogEco) {
   dom.btnTogEco.addEventListener('click', () => {
     state.pres.ecoMode = !state.pres.ecoMode;
+    document.body.classList.toggle('eco-mode', state.pres.ecoMode);
     engine.setEcoMode(state.pres.ecoMode);
     resizeAll();
     updateTransportUI();
@@ -3512,7 +4277,15 @@ if (dom.btnTogEco) {
 
 // Keyboard shortcuts + Modal Focus Trap
 document.addEventListener('keydown', (e) => {
+  const tag = e.target && e.target.tagName ? e.target.tagName : '';
+  const role = e.target && e.target.getAttribute ? e.target.getAttribute('role') : '';
+  const isTextInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  const shortcutsOpen = Boolean(dom.shortcutsBackdrop && !dom.shortcutsBackdrop.classList.contains('hidden'));
+  const assumpOpen = Boolean(dom.assumpPopover && !dom.assumpPopover.classList.contains('hidden'));
+
   if (e.key === 'Escape') {
+    if (shortcutsOpen) { e.preventDefault(); setShortcutsOpen(false); return; }
+    if (assumpOpen) { e.preventDefault(); setAssumpOpen(false); return; }
     if (state.learn.quizOpen) { e.preventDefault(); closeQuiz(true); return; }
     if (document.body.classList.contains('mobile-layers-open')) { e.preventDefault(); setMobileLayersOpen(false); return; }
     if (dom.camHud && dom.camHud.classList.contains('cam-open')) { e.preventDefault(); setCamMenuOpen(false); return; }
@@ -3521,22 +4294,78 @@ document.addEventListener('keydown', (e) => {
     if (state.pres.drawerOpen) { e.preventDefault(); setDrawerOpen(false); return; }
     if (state.pres.theatreMode) { e.preventDefault(); toggleTheatre(false); return; }
   }
-  if (e.key === 'Tab' && state.learn.quizOpen) {
-    const focusables = dom.quizModal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])');
-    if (focusables.length === 0) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
+
+  if (e.key === 'Tab' && (state.learn.quizOpen || shortcutsOpen)) {
+    const modal = state.learn.quizOpen ? dom.quizModal : dom.shortcutsBackdrop.querySelector('.shortcuts-modal');
+    if (modal) {
+      const focusables = modal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     }
   }
-  if (e.code === 'Space' && !state.learn.quizOpen && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
+
+  if (e.code === 'Space' && !state.learn.quizOpen && !shortcutsOpen) {
+    if (tag !== 'BUTTON' && tag !== 'SUMMARY' && role !== 'slider' && !isTextInput) {
+      e.preventDefault();
+      if (state.learn.tourOpen && tourAudio) {
+        tourAudio.togglePlay().then(() => updateTourUI());
+      } else {
+        togglePlay();
+      }
+      return;
+    }
+  }
+
+  const isTypingField = tag === 'TEXTAREA' || (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(e.target.type));
+  if (!state.learn.quizOpen && !isTypingField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === '?' || e.key === '？' || (e.shiftKey && (e.key === '/' || e.code === 'Slash'))) {
+      e.preventDefault();
+      setShortcutsOpen(!shortcutsOpen);
+      return;
+    }
+  }
+  if (state.learn.quizOpen || isTextInput || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (shortcutsOpen) return;
+
+  if (/^[0-5]$/.test(e.key)) {
     e.preventDefault();
-    togglePlay();
+    setStation(Number(e.key));
+    return;
+  }
+  if (e.key === 'v' || e.key === 'V') {
+    e.preventDefault();
+    const allowed = getAllowedCamPresets();
+    const idx = allowed.indexOf(state.pres.camPreset);
+    setCamPreset(allowed[(idx + 1) % allowed.length]);
+    return;
+  }
+  if (e.key === 't' || e.key === 'T') {
+    e.preventDefault();
+    toggleTheatre();
+    return;
+  }
+  if (
+    (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+    state.pres.paused &&
+    (state.station === 3 || state.station === 4) &&
+    role !== 'tab' &&
+    role !== 'slider'
+  ) {
+    e.preventDefault();
+    const delta = e.key === 'ArrowRight' ? 5 : -5;
+    state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + (delta * Math.PI) / 180);
+    motorOmega = 0;
+    gapKickActive = false;
+    updateTelemetry();
   }
 });
 
@@ -3546,25 +4375,41 @@ document.addEventListener('keydown', (e) => {
 let telemetryTick = 0;
 
 if (dom.s5PlotTabs) {
-  dom.s5PlotTabs.querySelectorAll('.s5-plot-tab').forEach((btn) => {
+  const s5Tabs = Array.from(dom.s5PlotTabs.querySelectorAll('.s5-plot-tab'));
+  s5Tabs.forEach((btn, idx) => {
     btn.addEventListener('click', () => {
       const tab = btn.getAttribute('data-s5tab');
       if (tab === 'wave' || tab === 'loss' || tab === 'grid') {
         state.pres.s5PlotTab = tab;
         syncS5PlotTabsUI();
+        if (state.station === 5) renderStationControls();
         updateTelemetry();
       }
     });
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : -1) + s5Tabs.length) % s5Tabs.length;
+      const nextBtn = s5Tabs[nextIdx];
+      nextBtn.focus();
+      nextBtn.click();
+    });
   });
+}
+
+function isStage2dVisible() {
+  return Boolean(!state.pres.theatreMode && dom.stage2d && dom.stage2d.offsetParent !== null);
 }
 
 function tick(nowMs) {
   const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
+  let stateMoved = false;
 
   // Smoothly decay S5 D.C. switch make/break transient pulse back to 0 V steady state
   if (state.sci.txDcTransient > 0) {
     state.sci.txDcTransient = Math.max(0, state.sci.txDcTransient - dt * 1.25);
+    stateMoved = true;
     if (state.station === 5) updateTelemetry();
   }
 
@@ -3580,6 +4425,7 @@ function tick(nowMs) {
     const spd = state.pres.speed || 0.25;
     if (state.station === 0) {
       state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + 0.7 * dt * spd);
+      stateMoved = true;
     } else if (state.station === 3) {
       const isPractical = state.sci.machineBuild === 'practical';
       const ms = computeMotorState({
@@ -3607,8 +4453,10 @@ function tick(nowMs) {
         motorOmega += (tauNorm * 14.0 * turnSpeedFactor - 4.0 * motorOmega) * dt * spd;
       }
       state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + motorOmega * dt * spd);
+      stateMoved = true;
     } else if (state.station === 4) {
       state.sci.thetaRad = normalizeAngleRad(state.sci.thetaRad + state.sci.genOmega * dt * spd);
+      stateMoved = true;
     }
   }
 
@@ -3619,13 +4467,18 @@ function tick(nowMs) {
   }
 
   engine.sync(state, dt);
-  if (!state.pres.theatreMode && (window.innerWidth > 680 || state.pres.mobile2dOpen)) {
-    renderCrossSection2D(dom.cross2d, state);
-    renderGraph2D(dom.graph2d, state);
+  if (isStage2dVisible()) {
+    const mobilePort = isPortraitMobile();
+    if (!mobilePort || state.pres.mobile2dTab === 'cross') {
+      renderCrossSection2D(dom.cross2d, state);
+    }
+    if (!mobilePort || state.pres.mobile2dTab !== 'cross') {
+      renderGraph2D(dom.graph2d, state);
+    }
   }
 
   telemetryTick += dt;
-  if (telemetryTick >= 0.08) {
+  if (telemetryTick >= 0.08 && stateMoved) {
     telemetryTick = 0;
     updateTelemetry();
   }
@@ -3645,13 +4498,23 @@ document.addEventListener('visibilitychange', () => {
 // =========================================================================
 // INIT & QA HOOKS
 // =========================================================================
-if (state.pres.ecoMode) engine.setEcoMode(true);
+if (state.pres.ecoMode) {
+  engine.setEcoMode(true);
+  document.body.classList.add('eco-mode');
+}
+syncSpeedControlPlacement();
+setSideTab(state.pres.sideTab || 'controls');
+setMobile2dTab(state.pres.mobile2dTab || 'graph');
+setDrawerDetent(state.pres.drawerDetent || 'half');
+setAssumpOpen(false);
 updateStaticCopy();
 syncS0OverlayVisibility();
 syncCamHudUI();
+syncSideCollapseUI();
 if (state.pres.theatreMode) toggleTheatre(true);
 if (state.learn.tourOpen) openTour();
 if (state.learn.quizOpen) openQuiz();
+setDrawerOpen(state.pres.drawerOpen);
 resizeAll();
 lastPortraitMode = isPortraitStage();
 snapCamForStation(state.station);
@@ -3662,14 +4525,21 @@ window.__sim = {
   getState: () => JSON.parse(JSON.stringify(state)),
   setStation,
   setLang: (lang) => { state.prefs.lang = lang === 'en' ? 'en' : 'zh'; saveLang(state.prefs.lang); updateStaticCopy(); reloadTourAudioForLang(0); },
-  setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); syncS0OverlayVisibility(); renderStationControls(); snapCamForStation(state.station); },
-  setViewMode: (vm) => { if (['exterior', 'cutaway', 'xray'].includes(vm)) { state.pres.viewMode = vm; syncS0OverlayVisibility(); renderStationControls(); } },
+  setSideTab,
+  setMobile2dTab,
+  setDrawerDetent,
+  setDrawerOpen,
+  resetStation: () => resetCurrentStation(),
+  openShortcuts: () => setShortcutsOpen(true),
+  closeShortcuts: () => setShortcutsOpen(false),
+  setExplode: (v) => { state.pres.explode = Math.max(0, Math.min(1, Number(v) || 0)); syncS0OverlayVisibility(); renderStationControls(); updateLayerAvailability(); snapCamForStation(state.station); },
+  setViewMode: (vm) => { if (['exterior', 'cutaway', 'xray'].includes(vm)) { state.pres.viewMode = vm; syncS0OverlayVisibility(); renderStationControls(); updateLayerAvailability(); } },
   setBuild: (b) => { if (['simple', 'practical'].includes(b)) { state.sci.machineBuild = b; state.sci.softIronCore = b === 'practical'; renderStationControls(); renderStudyDrawer(); updateTelemetry(); } },
   setSimpleTurns: (n) => { state.sci.simpleTurns = Number(n) === 4 ? 4 : 1; renderStationControls(); updateTelemetry(); },
   setHandMode: (m) => { if (['none', 'left', 'right', 'both'].includes(m)) { state.pres.handMode = m; state.pres.showHand = m !== 'none'; renderStationControls(); updateTransportUI(); } },
   setAnimateCurrent: (v) => { state.pres.animateCurrent = Boolean(v); renderStationControls(); },
-  setEcoMode: (v) => { state.pres.ecoMode = Boolean(v); engine.setEcoMode(state.pres.ecoMode); resizeAll(); updateTransportUI(); },
-  setS1Mode: (m) => { if (['wire', 'coil', 'solenoid'].includes(m)) { state.sci.s1Mode = m; syncCamHudUI(); renderStationControls(); updateTelemetry(); } },
+  setEcoMode: (v) => { state.pres.ecoMode = Boolean(v); document.body.classList.toggle('eco-mode', state.pres.ecoMode); engine.setEcoMode(state.pres.ecoMode); resizeAll(); updateTransportUI(); },
+  setS1Mode: (m) => { if (['wire', 'coil', 'solenoid'].includes(m)) { state.sci.s1Mode = m; syncCamHudUI(); renderStationControls(); updateLayerAvailability(); updateTelemetry(); } },
   setS1Probe: (rM, phiRad) => {
     if (Number.isFinite(Number(rM))) state.sci.s1Radius = Math.max(0.01, Math.min(0.12, Number(rM)));
     if (Number.isFinite(Number(phiRad))) state.sci.s1ProbePhi = Number(phiRad);
@@ -3705,6 +4575,7 @@ window.__sim = {
       syncCamHudUI();
       renderStationControls();
       refreshEngineLabels();
+      updateLayerAvailability();
       updateTelemetry();
       if (prevMode === 'charge' || m === 'charge') {
         snapCamForStation(2);
@@ -3792,6 +4663,7 @@ window.__sim = {
     if (tab === 'wave' || tab === 'loss' || tab === 'grid') {
       state.pres.s5PlotTab = tab;
       syncS5PlotTabsUI();
+      if (state.station === 5) renderStationControls();
       updateTelemetry();
     }
   },
@@ -3866,7 +4738,7 @@ window.__sim = {
   },
   openQuiz,
   closeQuiz: () => closeQuiz(true),
-  answerQuiz: (id, idx) => { state.learn.quizAnswers[id] = idx; if (state.learn.quizOpen) renderQuiz(); },
+  answerQuiz: (id, idx) => { state.learn.quizAnswers[id] = idx; saveQuizProgress(state.learn); if (state.learn.quizOpen) renderQuiz(); },
   answerQuizNumeric: (id, value, unit) => {
     const q = QUIZ_QUESTIONS.find((x) => x.id === id && x.kind === 'numeric');
     if (!q) return null;
@@ -3876,6 +4748,7 @@ window.__sim = {
     state.learn.quizNumericDrafts[id] = { value: String(value), unit: u };
     const res = checkNumericAnswer(q.expectedSI, value, u, q.quantity || 'B', 0.015);
     state.learn.quizResults[id] = res;
+    saveQuizProgress(state.learn);
     if (state.learn.quizOpen) renderQuiz();
     return res;
   },
@@ -3883,11 +4756,18 @@ window.__sim = {
     if (!state.learn.quizHints) state.learn.quizHints = {};
     const next = Number.isFinite(Number(count)) ? Number(count) : ((state.learn.quizHints[id] || 0) + 1);
     state.learn.quizHints[id] = Math.max(0, next);
+    saveQuizProgress(state.learn);
     if (state.learn.quizOpen) renderQuiz();
   },
   revealQuiz3D: () => { clearQuizMask(); updateTelemetry(); },
   toggleTeacherMode: (v) => { state.learn.teacherMode = typeof v === 'boolean' ? v : !state.learn.teacherMode; updateTransportUI(); if (state.learn.quizOpen) renderQuiz(); },
-  pickPart: (id) => { state.learn.selectedPart = id; engine.labels.setFocus(id); renderInspector(); updateMobileCaption(id); },
+  pickPart: (id) => {
+    state.learn.selectedPart = id;
+    engine.labels.setFocus(id);
+    renderInspector();
+    if (id && !state.learn.tourOpen) setSideTab('study');
+    updateMobileCaption(id);
+  },
   setCamPreset,
   auditExplodeOverlaps: () => engine.auditExplodeOverlaps(),
   auditForceArrows: () => engine.auditForceArrows(),
@@ -3927,6 +4807,10 @@ window.__sim = {
         : null,
       transportHidden: trStyle ? trStyle.display === 'none' : true,
       mobile2dOpen: Boolean(state.pres.mobile2dOpen),
+      drawerOpen: Boolean(state.pres.drawerOpen),
+      drawerDetent: state.pres.drawerDetent,
+      sideTab: state.pres.sideTab,
+      mobile2dTab: state.pres.mobile2dTab,
     };
   },
 };

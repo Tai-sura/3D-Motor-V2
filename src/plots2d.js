@@ -33,10 +33,44 @@ const C = {
   blue: '#3b82f6',
 };
 
+const _canvasSizeCache = new WeakMap();
+const _canvasRenderKey = new WeakMap();
+
+export function syncCanvas2DSize(canvas, width, height) {
+  if (!canvas) return;
+  const w = Math.max(120, Math.floor(width || canvas.clientWidth || 0));
+  const h = Math.max(90, Math.floor(height || canvas.clientHeight || 0));
+  _canvasSizeCache.set(canvas, { w, h });
+  _canvasRenderKey.delete(canvas);
+}
+
+function getPlotStateKey(state, w, h, kind) {
+  const s = state.sci;
+  const p = state.pres || {};
+  const mask = p.quizHideMask ? `${maskKey(p.quizHideMask)}` : '';
+  const animFlow = p.animateCurrent !== false && (state.station === 5 || !p.paused);
+  const flowBucket = animFlow ? Math.round((p._flowPhase || 0) * 60) : 0;
+  return `${kind}|${w}x${h}|${state.prefs.lang}|${state.station}|${s.s1Mode}|${s.s1Current}|${s.s1Radius}|${s.s1Turns}|${s.s1SoftIron}|${s.s1SolLength}|${s.s2Mode}|${s.s2Current}|${s.s2Current2}|${s.s2Sep}|${s.s2SameDir}|${s.s2AngleDeg}|${s.s2ShowCatapult}|${s.s2FieldB}|${s.s2ParallelView}|${s.s2ParallelStep}|${s.s2ParallelTarget}|${s.fieldB}|${s.thetaRad.toFixed(3)}|${s.machineBuild}|${s.softIronCore}|${s.polesSwapped}|${s.motorCurrent}|${s.simpleTurns}|${s.motorRingType}|${s.batteryReversed}|${s.magnetEnabled}|${s.circuitClosed}|${s.backEmfEnabled}|${s.genRingType}|${s.genOmega}|${s.genLoadConnected}|${s.s5Laminated}|${s.txVp}|${s.txNp}|${s.txNs}|${s.s5VoltageKv}|${s.txSourceType}|${s.txLoadConnected}|${s.txCopperThick}|${s.txFluxClosed}|${s.txSoftIron}|${(s.txDcTransient || 0).toFixed(2)}|${p.s5PlotTab}|${p.viewingBack}|${p.paused}|${flowBucket}|${mask}`;
+}
+
+function maskKey(m) {
+  return `${m.B ? 'B' : ''}${m.I ? 'I' : ''}${m.F ? 'F' : ''}${m.hand ? 'H' : ''}`;
+}
+
 function prepCanvas(canvas) {
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(120, Math.floor(rect.width));
-  const h = Math.max(90, Math.floor(rect.height));
+  let cached = _canvasSizeCache.get(canvas);
+  if (!cached) {
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    if (cw > 0 && ch > 0) {
+      cached = { w: Math.max(120, Math.floor(cw)), h: Math.max(90, Math.floor(ch)) };
+    } else {
+      const rect = canvas.getBoundingClientRect();
+      cached = { w: Math.max(120, Math.floor(rect.width)), h: Math.max(90, Math.floor(rect.height)) };
+    }
+    _canvasSizeCache.set(canvas, cached);
+  }
+  const { w, h } = cached;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
     canvas.width = w * dpr;
@@ -113,12 +147,16 @@ function drawArrow2D(ctx, x1, y1, x2, y2, color, lw = 2.4) {
   ctx.restore();
 }
 
-function drawTitle(ctx, text, x = 10, y = 14, color = C.text) {
+function drawTitle(ctx, text, x = 10, y = 14, color = C.text, maxWidth = 0) {
   ctx.fillStyle = color;
   ctx.font = '600 11px "Noto Sans HK", system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, x, y);
+  if (maxWidth > 20) {
+    ctx.fillText(text, x, y, maxWidth);
+  } else {
+    ctx.fillText(text, x, y);
+  }
 }
 
 /**
@@ -126,6 +164,20 @@ function drawTitle(ctx, text, x = 10, y = 14, color = C.text) {
  * Guarantees sx === sy across every geometric plot!
  */
 export function renderCrossSection2D(canvas, state) {
+  let cachedSize = _canvasSizeCache.get(canvas);
+  if (!cachedSize) {
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    cachedSize = cw > 0 && ch > 0
+      ? { w: Math.max(120, Math.floor(cw)), h: Math.max(90, Math.floor(ch)) }
+      : null;
+    if (cachedSize) _canvasSizeCache.set(canvas, cachedSize);
+  }
+  if (cachedSize) {
+    const rKey = getPlotStateKey(state, cachedSize.w, cachedSize.h, 'cross');
+    if (_canvasRenderKey.get(canvas) === rKey) return;
+    _canvasRenderKey.set(canvas, rKey);
+  }
   const { ctx, w, h } = prepCanvas(canvas);
   const zh = state.prefs.lang === 'zh';
   const s = state.sci;
@@ -972,9 +1024,19 @@ export function renderCrossSection2D(canvas, state) {
       softIron,
     });
     const dcSteady = tx.dcSteadyZero;
-    drawTitle(ctx, zh ? '1:1 變壓器剖面 · 磁通與渦流' : '1:1 Transformer Core & Flux');
-    const bw = unit * 1.56;
-    const bh = unit * 1.08;
+    const isNarrowLeft = w < 260;
+    drawTitle(
+      ctx,
+      isNarrowLeft
+        ? (zh ? '1:1 變壓器剖面' : '1:1 Transformer')
+        : (zh ? '1:1 變壓器剖面 · 磁通與渦流' : '1:1 Transformer Core & Flux'),
+      10,
+      14,
+      C.text,
+      w - 20
+    );
+    const bw = Math.min(unit * 1.40, Math.max(88, w - 82));
+    const bh = Math.min(unit * 1.04, h - 52);
     const limb = bw * 0.21;
     const xL = cx - bw / 2;
     const yT = cy - bh / 2;
@@ -1085,8 +1147,10 @@ export function renderCrossSection2D(canvas, state) {
       ctx.font = '8.5px system-ui';
       ctx.fillText(`${turnsVal}`, tagX, cy + 8);
     };
-    drawCoil2D(xL - 5, bh * pFrac, Number(s.txNp) || 1000, 2000, C.gold, 'Nₚ', xL - 9, 'right');
-    drawCoil2D(xL + bw - limb - 5, bh * sFrac, Number(s.txNs) || 50, 2000, '#0ea5e9', 'Nₛ', xL + bw + 9, 'left');
+    const pTagX = Math.max(26, xL - 12);
+    const sTagX = Math.min(w - 26, xL + bw + 12);
+    drawCoil2D(xL - 5, bh * pFrac, Number(s.txNp) || 1000, 2000, C.gold, 'Nₚ', pTagX, 'right');
+    drawCoil2D(xL + bw - limb - 5, bh * sFrac, Number(s.txNs) || 50, 2000, '#0ea5e9', 'Nₛ', sTagX, 'left');
 
     const ratioTxt = tx.kind === 'step_up'
       ? (zh ? '升壓' : 'Step-Up')
@@ -1443,6 +1507,20 @@ export function renderCrossSection2D(canvas, state) {
  * Right / Secondary Canvas: Live Waveform / Torque / B(r) / Oscilloscope / Loss Chart.
  */
 export function renderGraph2D(canvas, state) {
+  let cachedSize = _canvasSizeCache.get(canvas);
+  if (!cachedSize) {
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    cachedSize = cw > 0 && ch > 0
+      ? { w: Math.max(120, Math.floor(cw)), h: Math.max(90, Math.floor(ch)) }
+      : null;
+    if (cachedSize) _canvasSizeCache.set(canvas, cachedSize);
+  }
+  if (cachedSize) {
+    const rKey = getPlotStateKey(state, cachedSize.w, cachedSize.h, 'graph');
+    if (_canvasRenderKey.get(canvas) === rKey) return;
+    _canvasRenderKey.set(canvas, rKey);
+  }
   const { ctx, w, h } = prepCanvas(canvas);
   const zh = state.prefs.lang === 'zh';
   const s = state.sci;
@@ -2088,16 +2166,19 @@ export function renderGraph2D(canvas, state) {
     const tab = (state.pres && state.pres.s5PlotTab) || 'wave';
 
     if (tab === 'wave') {
-      // Reserve top 26px so left heading never touches top-right #s5PlotTabs
+      const narrow = w < 320;
       ctx.fillStyle = C.text;
       ctx.font = '600 10.5px "Noto Sans HK", system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.fillText(
         sourceType === 'dc'
           ? (zh ? 'D.C. 直流輸入 vs Vₛ(t) 輸出' : 'D.C. Input vs Vₛ(t) Output')
-          : (zh ? '示波器：Vₚ(t) 金 vs Vₛ(t) 青（50 Hz 同頻）' : 'Scope: Vₚ(t) Gold vs Vₛ(t) Cyan (50 Hz)'),
+          : narrow
+            ? (zh ? '示波器 Vₚ(金) / Vₛ(青)' : 'Scope Vₚ vs Vₛ')
+            : (zh ? '示波器：Vₚ(t) 金 vs Vₛ(t) 青（50 Hz 同頻）' : 'Scope: Vₚ(t) Gold vs Vₛ(t) Cyan (50 Hz)'),
         10,
-        15
+        15,
+        Math.max(80, w - 20)
       );
       const px0 = 42;
       const px1 = w - 12;
@@ -2177,19 +2258,20 @@ export function renderGraph2D(canvas, state) {
       const summary = sourceType === 'dc'
         ? (transient > 0.01
             ? (zh ? `開關瞬態脈衝 Vₛ ≈ ${formatSigFigs(tx.Vs, 3)} V` : `Transient spike Vₛ ≈ ${formatSigFigs(tx.Vs, 3)} V`)
-            : (zh ? 'D.C. 穩定態：ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V（僅開關瞬間跳動）' : 'Steady D.C.: ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V'))
+            : (zh ? 'D.C. 穩定態：ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V' : 'Steady D.C.: ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V'))
         : (zh
-            ? `Vₚ = ${formatSigFigs(tx.Vp, 3)} V → Vₛ = ${formatSigFigs(tx.Vs, 3)} V · 匝比 ${formatSigFigs(tx.turnsRatio, 3)}× · ${s.txLoadConnected === false ? '開路空載 · 效率 η = N/A' : `效率 ${formatSigFigs(tx.efficiency * 100, 3)}%`}`
-            : `Vₚ = ${formatSigFigs(tx.Vp, 3)} V → Vₛ = ${formatSigFigs(tx.Vs, 3)} V · Ratio ${formatSigFigs(tx.turnsRatio, 3)}× · ${s.txLoadConnected === false ? 'Open secondary · η = N/A' : `η = ${formatSigFigs(tx.efficiency * 100, 3)}%`}`);
+            ? `Vₚ ${formatSigFigs(tx.Vp, 3)}V → Vₛ ${formatSigFigs(tx.Vs, 3)}V · ${s.txLoadConnected === false ? '開路 η=N/A' : `η=${formatSigFigs(tx.efficiency * 100, 3)}%`}`
+            : `Vₚ ${formatSigFigs(tx.Vp, 3)}V → Vₛ ${formatSigFigs(tx.Vs, 3)}V · ${s.txLoadConnected === false ? 'Open η=N/A' : `η=${formatSigFigs(tx.efficiency * 100, 3)}%`}`);
       ctx.fillStyle = tx.dcSteadyZero ? C.red : C.muted;
-      ctx.fillText(summary, px0, h - 6);
+      ctx.fillText(summary, px0, h - 6, Math.max(80, w - px0 - 8));
       return;
     }
 
     if (tab === 'loss') {
+      const narrow = w < 320;
       const drawBarRow = (y, label, val, maxVal, col, txt) => {
-        const bx = 76;
-        const maxBw = Math.max(40, w - bx - 78);
+        const bx = narrow ? 66 : 76;
+        const maxBw = Math.max(40, w - bx - (narrow ? 62 : 78));
         ctx.fillStyle = C.text;
         ctx.font = '10px "Noto Sans HK", system-ui';
         ctx.textAlign = 'left';
@@ -2211,9 +2293,12 @@ export function renderGraph2D(canvas, state) {
       ctx.fillText(
         sourceType === 'dc'
           ? (zh ? '渦流損耗（D.C. 穩定態 = 0 W）' : 'Eddy Loss (D.C. steady = 0 W)')
-          : (zh ? '渦流對比（獨立 100 W 基準，N=20 疊層）' : 'Eddy Ref (independent 100 W scale, N=20)'),
+          : narrow
+            ? (zh ? '渦流基準（獨立 100 W）' : 'Eddy Ref (100 W scale)')
+            : (zh ? '渦流對比（獨立 100 W 基準，N=20 疊層）' : 'Eddy Ref (independent 100 W scale, N=20)'),
         10,
-        15
+        15,
+        Math.max(80, w - 20)
       );
       drawBarRow(26, zh ? '實心鐵芯' : 'Solid', sourceType === 'dc' ? 0 : ed.P_solid, 100, C.red, sourceType === 'dc' ? '0.00 W' : `${formatSigFigs(ed.P_solid, 3)} W`);
       drawBarRow(42, zh ? '疊層鐵芯' : 'Laminated', sourceType === 'dc' ? 0 : ed.P_laminated, 100, C.green, sourceType === 'dc' ? '0.00 W' : `${formatSigFigs(ed.P_laminated, 3)} W`);
@@ -2235,7 +2320,8 @@ export function renderGraph2D(canvas, state) {
       ctx.fillText(
         zh ? `四大能量損耗 · 效率 η = ${effTxt}` : `4 Loss Factors · Efficiency η = ${effTxt}`,
         10,
-        sepY + 13
+        sepY + 13,
+        Math.max(80, w - 20)
       );
       const scaleL = 22;
       drawBarRow(sepY + 20, zh ? '渦流損耗' : 'Eddy', lb.eddyPct, scaleL, s.s5Laminated ? C.green : C.red, `${formatSigFigs(lb.eddyPct, 3)}%`);
@@ -2246,40 +2332,53 @@ export function renderGraph2D(canvas, state) {
     }
 
     // 'grid' tab: End-to-end HV A.C. transmission schematic + baseline 10 kV vs current V comparison
+    const narrowGrid = w < 340;
     ctx.fillStyle = C.text;
     ctx.font = '600 10.5px "Noto Sans HK", system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(zh ? '高壓輸電網因果圖（1 MW, R = 2 Ω）' : 'HV A.C. Grid Flow (1 MW, R = 2 Ω)', 10, 15);
+    ctx.fillText(
+      narrowGrid
+        ? (zh ? '高壓輸電網（1 MW, 2 Ω）' : 'HV Grid (1 MW, 2 Ω)')
+        : (zh ? '高壓輸電網因果圖（1 MW, R = 2 Ω）' : 'HV A.C. Grid Flow (1 MW, R = 2 Ω)'),
+      10,
+      15,
+      Math.max(80, w - 20)
+    );
 
     const midSchY = Math.round(h * 0.42);
-    const padX = 14;
-    const spanW = Math.max(220, w - padX * 2);
+    const padX = narrowGrid ? 10 : 14;
+    const spanW = Math.max(200, w - padX * 2);
     const homeEffTxt = gCur.effPct >= 99.95 ? `${gCur.effPct.toFixed(2)}%` : `${formatSigFigs(gCur.effPct, 3)}%`;
-    const nodes = [
-      { f: 0.0, w: 0.17, title: zh ? '發電廠' : 'Plant', sub: '1 MW', col: '#1e293b', stroke: C.gold },
-      { f: 0.21, w: 0.16, title: zh ? '升壓' : 'Step-Up', sub: `${s.s5VoltageKv} kV`, col: '#172554', stroke: C.cyan },
-      { f: 0.63, w: 0.16, title: zh ? '降壓' : 'Step-Dn', sub: '220 V', col: '#172554', stroke: C.cyan },
-      { f: 0.83, w: 0.17, title: zh ? '用戶' : 'Home', sub: homeEffTxt, col: '#0f2d25', stroke: C.green },
+    const nodeSpecs = [
+      { f: 0.0, wf: 0.17, title: zh ? '發電廠' : 'Plant', sub: '1 MW', col: '#1e293b', stroke: C.gold },
+      { f: 0.21, wf: 0.16, title: zh ? '升壓' : 'Step-Up', sub: `${s.s5VoltageKv} kV`, col: '#172554', stroke: C.cyan },
+      { f: 0.63, wf: 0.16, title: zh ? '降壓' : 'Step-Dn', sub: '220 V', col: '#172554', stroke: C.cyan },
+      { f: 0.83, wf: 0.17, title: zh ? '用戶' : 'Home', sub: homeEffTxt, col: '#0f2d25', stroke: C.green },
     ];
-    nodes.forEach((n) => {
+    const boxes = nodeSpecs.map((n) => {
+      const nw = Math.max(narrowGrid ? 40 : 44, n.wf * spanW);
       const nx = padX + n.f * spanW;
-      const nw = Math.max(38, n.w * spanW);
+      return { ...n, nx, nw };
+    });
+    // Ensure Step-Up right edge never squeezes the cable gap on narrow canvases
+    const cX0 = boxes[1].nx + boxes[1].nw;
+    const cX1 = boxes[2].nx;
+    const cableGap = Math.max(24, cX1 - cX0);
+    boxes.forEach((n) => {
       ctx.fillStyle = n.col;
       ctx.strokeStyle = n.stroke;
       ctx.lineWidth = 1.4;
-      ctx.fillRect(nx, midSchY - 22, nw, 40);
-      ctx.strokeRect(nx, midSchY - 22, nw, 40);
+      ctx.fillRect(n.nx, midSchY - 22, n.nw, 40);
+      ctx.strokeRect(n.nx, midSchY - 22, n.nw, 40);
       ctx.fillStyle = C.text;
-      ctx.font = 'bold 9.5px "Noto Sans HK", system-ui';
+      ctx.font = narrowGrid ? 'bold 9px "Noto Sans HK", system-ui' : 'bold 9.5px "Noto Sans HK", system-ui';
       ctx.textAlign = 'center';
-      ctx.fillText(n.title, nx + nw / 2, midSchY - 5);
+      ctx.fillText(n.title, n.nx + n.nw / 2, midSchY - 5, n.nw - 4);
       ctx.fillStyle = n.stroke;
-      ctx.font = '9px system-ui';
-      ctx.fillText(n.sub, nx + nw / 2, midSchY + 9);
+      ctx.font = narrowGrid ? '8.5px system-ui' : '9px system-ui';
+      ctx.fillText(n.sub, n.nx + n.nw / 2, midSchY + 9, n.nw - 4);
     });
-    // Cable line between Step-Up & Step-Down with heat-coded glow
-    const cX0 = padX + 0.37 * spanW;
-    const cX1 = padX + 0.63 * spanW;
+    // Cable line between actual clamped Step-Up & Step-Down edges
     const hot = Math.min(1, gCur.lossPct / 2.0);
     const cableCol = hot > 0.45 ? C.red : hot > 0.15 ? C.gold : C.cyan;
     ctx.strokeStyle = cableCol;
@@ -2288,16 +2387,21 @@ export function renderGraph2D(canvas, state) {
     ctx.moveTo(cX0, midSchY - 2);
     ctx.lineTo(cX1, midSchY - 2);
     ctx.stroke();
-    // Connectors Plant->StepUp and StepDown->Home
-    drawArrow2D(ctx, padX + 0.17 * spanW, midSchY - 2, padX + 0.21 * spanW, midSchY - 2, C.gold, 1.5);
-    drawArrow2D(ctx, padX + 0.79 * spanW, midSchY - 2, padX + 0.83 * spanW, midSchY - 2, C.green, 1.5);
+    drawArrow2D(ctx, boxes[0].nx + boxes[0].nw, midSchY - 2, boxes[1].nx, midSchY - 2, C.gold, 1.5);
+    drawArrow2D(ctx, boxes[2].nx + boxes[2].nw, midSchY - 2, boxes[3].nx, midSchY - 2, C.green, 1.5);
     ctx.fillStyle = cableCol;
-    ctx.font = 'bold 9.5px system-ui';
+    ctx.font = narrowGrid ? 'bold 8.5px system-ui' : 'bold 9.5px system-ui';
     ctx.textAlign = 'center';
-    ctx.fillText(`I = ${formatSigFigs(gCur.I_line, 3)} A`, (cX0 + cX1) * 0.5, midSchY - 10);
+    const cableLabel = narrowGrid
+      ? `${formatSigFigs(gCur.I_line, 3)} A`
+      : `I = ${formatSigFigs(gCur.I_line, 3)} A`;
+    ctx.fillText(cableLabel, (cX0 + cX1) * 0.5, midSchY - 10, cableGap - 4);
     ctx.fillStyle = C.muted;
-    ctx.font = '9px system-ui';
-    ctx.fillText(`P_loss = ${formatSigFigs(gCur.P_loss, 3)} W`, (cX0 + cX1) * 0.5, midSchY + 14);
+    ctx.font = narrowGrid ? '8px system-ui' : '9px system-ui';
+    const lossLabel = narrowGrid
+      ? `${formatSigFigs(gCur.P_loss, 3)} W`
+      : `P_loss = ${formatSigFigs(gCur.P_loss, 3)} W`;
+    ctx.fillText(lossLabel, (cX0 + cX1) * 0.5, midSchY + 14, cableGap - 4);
 
     // Bottom comparison bars (explicitly distinguishing baseline 10 kV vs current V!)
     const barTop = Math.round(h * 0.66);

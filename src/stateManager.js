@@ -2,6 +2,7 @@
 // and allowlist-only internal URL deep link parser (NO JSON.parse, NO public Share UI).
 
 export function createInitialState() {
+  const savedQuiz = readSavedQuiz();
   return {
     station: 0, // 0: Overview, 1: Wire/B, 2: Force/Parallel, 3: Motor, 4: Generator, 5: Eddy/Tx/Grid
     sci: {
@@ -64,12 +65,13 @@ export function createInitialState() {
       tourStep: 0,
       quizOpen: false,
       quizIndex: 0,
-      quizAnswers: {},
-      quizHints: {},
-      quizNumericDrafts: {},
-      quizResults: {},
-      quizFilter: 'all', // 'all' | 'wrong' | 'unanswered'
+      quizAnswers: savedQuiz.quizAnswers,
+      quizHints: savedQuiz.quizHints,
+      quizNumericDrafts: savedQuiz.quizNumericDrafts,
+      quizResults: savedQuiz.quizResults,
+      quizFilter: 'all', // 'all' | 'station' | 'wrong' | 'unanswered'
       teacherMode: false,
+      teacherRevealed: {},
     },
     pres: {
       paused: false,
@@ -89,7 +91,10 @@ export function createInitialState() {
       _flowPhase: 0,
       theatreMode: false,
       mobile2dOpen: false,
+      mobile2dTab: 'graph', // 'cross' | 'graph'
       drawerOpen: false,
+      drawerDetent: 'half', // 'half' | 'full'
+      sideTab: 'controls', // 'controls' | 'study' | 'presets'
       sideCollapsed: false,
       camPreset: 'iso',
       s5PlotTab: 'wave', // 'wave' | 'loss' | 'grid'
@@ -98,6 +103,134 @@ export function createInitialState() {
       lang: readSavedLang(),
     },
   };
+}
+
+const QUIZ_STORAGE_KEY = 'motor-v2-quiz-v1';
+
+function readSavedQuiz() {
+  const empty = { quizAnswers: {}, quizHints: {}, quizNumericDrafts: {}, quizResults: {} };
+  try {
+    const raw = localStorage.getItem(QUIZ_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return empty;
+    return {
+      quizAnswers: parsed.quizAnswers && typeof parsed.quizAnswers === 'object' ? parsed.quizAnswers : {},
+      quizHints: parsed.quizHints && typeof parsed.quizHints === 'object' ? parsed.quizHints : {},
+      quizNumericDrafts: parsed.quizNumericDrafts && typeof parsed.quizNumericDrafts === 'object' ? parsed.quizNumericDrafts : {},
+      quizResults: parsed.quizResults && typeof parsed.quizResults === 'object' ? parsed.quizResults : {},
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveQuizProgress(learn) {
+  try {
+    localStorage.setItem(
+      QUIZ_STORAGE_KEY,
+      JSON.stringify({
+        quizAnswers: learn.quizAnswers || {},
+        quizHints: learn.quizHints || {},
+        quizNumericDrafts: learn.quizNumericDrafts || {},
+        quizResults: learn.quizResults || {},
+      })
+    );
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+export function clearQuizProgress(learn) {
+  learn.quizAnswers = {};
+  learn.quizHints = {};
+  learn.quizNumericDrafts = {};
+  learn.quizResults = {};
+  learn.teacherRevealed = {};
+  try {
+    localStorage.removeItem(QUIZ_STORAGE_KEY);
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+export function resetStationSci(state, stationId) {
+  const fresh = createInitialState().sci;
+  if (stationId === 1) {
+    Object.assign(state.sci, {
+      s1Mode: fresh.s1Mode,
+      s1Current: fresh.s1Current,
+      s1Radius: fresh.s1Radius,
+      s1Turns: fresh.s1Turns,
+      s1SoftIron: fresh.s1SoftIron,
+      s1ProbePhi: fresh.s1ProbePhi,
+      s1SolLength: fresh.s1SolLength,
+    });
+  } else if (stationId === 2) {
+    Object.assign(state.sci, {
+      s2Mode: fresh.s2Mode,
+      s2Current: fresh.s2Current,
+      s2Current2: fresh.s2Current2,
+      s2Sep: fresh.s2Sep,
+      s2SameDir: fresh.s2SameDir,
+      s2AngleDeg: fresh.s2AngleDeg,
+      s2ShowCatapult: fresh.s2ShowCatapult,
+      s2FieldB: fresh.s2FieldB,
+      s2ParallelView: fresh.s2ParallelView,
+      s2ParallelStep: fresh.s2ParallelStep,
+      s2ParallelTarget: fresh.s2ParallelTarget,
+    });
+  } else if (stationId === 3) {
+    Object.assign(state.sci, {
+      fieldB: fresh.fieldB,
+      thetaRad: fresh.thetaRad,
+      machineBuild: fresh.machineBuild,
+      softIronCore: fresh.softIronCore,
+      polesSwapped: fresh.polesSwapped,
+      motorCurrent: fresh.motorCurrent,
+      motorTurns: fresh.motorTurns,
+      simpleTurns: fresh.simpleTurns,
+      motorRingType: fresh.motorRingType,
+      batteryReversed: fresh.batteryReversed,
+      magnetEnabled: fresh.magnetEnabled,
+      circuitClosed: fresh.circuitClosed,
+      backEmfEnabled: fresh.backEmfEnabled,
+    });
+  } else if (stationId === 4) {
+    Object.assign(state.sci, {
+      fieldB: fresh.fieldB,
+      thetaRad: fresh.thetaRad,
+      machineBuild: fresh.machineBuild,
+      softIronCore: fresh.softIronCore,
+      polesSwapped: fresh.polesSwapped,
+      simpleTurns: fresh.simpleTurns,
+      genRingType: fresh.genRingType,
+      genOmega: fresh.genOmega,
+      genLoadConnected: fresh.genLoadConnected,
+    });
+  } else if (stationId === 5) {
+    Object.assign(state.sci, {
+      s5Laminated: fresh.s5Laminated,
+      txVp: fresh.txVp,
+      txNp: fresh.txNp,
+      txNs: fresh.txNs,
+      s5VoltageKv: fresh.s5VoltageKv,
+      txSourceType: fresh.txSourceType,
+      txLoadConnected: fresh.txLoadConnected,
+      txCopperThick: fresh.txCopperThick,
+      txFluxClosed: fresh.txFluxClosed,
+      txSoftIron: fresh.txSoftIron,
+      txDcTransient: 0,
+    });
+    state.pres.s5PlotTab = 'wave';
+  } else {
+    Object.assign(state.sci, {
+      thetaRad: fresh.thetaRad,
+      machineBuild: fresh.machineBuild,
+      softIronCore: fresh.softIronCore,
+      polesSwapped: fresh.polesSwapped,
+    });
+  }
 }
 
 function readSavedLang() {
@@ -166,7 +299,7 @@ const VALID_VIEW = new Set(['exterior', 'cutaway', 'xray']);
 const VALID_HAND = new Set(['none', 'left', 'right', 'both']);
 const VALID_S1_MODE = new Set(['wire', 'coil', 'solenoid']);
 const VALID_S2_MODE = new Set(['wire', 'parallel', 'charge']);
-const VALID_CAM = new Set(['iso', 'front', 'comm', 'back', 'paper-front', 'paper-back']);
+const VALID_CAM = new Set(['iso', 'front', 'top-proof', 'comm', 'back', 'paper-front', 'paper-back']);
 const VALID_SPEED = new Set([0.25, 0.5, 1, 1.5, 2]);
 
 /**

@@ -802,7 +802,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
       {
         tZh: 11.62,
         tEn: 12.46,
-        lerpDur: 3.6,
+        lerpDur: 3.0,
         subZh: '同功率升壓 10 → 100 kV（×10）：電流 ÷10，電纜 I²R 損耗跌至 1/100！',
         subEn: 'Constant power, V 10 → 100 kV (×10): current ÷10 cuts I²R cable loss by 100×!',
         badgeZh: '⚡ 升壓 10→100 kV：I²R 損耗 ÷100！',
@@ -814,7 +814,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
           s.pres.s5PlotTab = 'grid';
         },
         lerp: (s, u) => {
-          s.sci.s5VoltageKv = Math.round(10 + 90 * u);
+          s.sci.s5VoltageKv = u >= 0.94 ? 100 : Math.round((10 + 90 * u) / 10) * 10;
         },
       },
     ],

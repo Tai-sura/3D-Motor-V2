@@ -12,7 +12,7 @@
 //   At theta = pi/2 (90 deg): Side A at Top (0, +r), coil plane vertical (dead spot for motor; max flux for generator).
 
 export const MU_0 = 4 * Math.PI * 1e-7; // T m A^-1
-export const G_EARTH = 9.81; // m s^-2 (HKEAA data sheet)
+export const G_EARTH = 9.81; // m s^-2 (standard gravitational acceleration)
 export const TWO_PI = Math.PI * 2;
 export const DEFAULT_IRON_MU_R = 200; // Illustrative unsaturated soft-iron core multiplier for S1 solenoid
 export const DEFAULT_MOTOR_IRON_BOOST = 2.5; // Illustrative air-gap flux boost with laminated soft-iron rotor core

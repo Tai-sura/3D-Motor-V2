@@ -186,15 +186,18 @@ export class Section {
  * Hidden automatically on narrow mobile viewports (< 768px) to protect canvas clarity.
  */
 export class Labels {
-  constructor(container, camera, canvas, { margin = 16, gap = 6 } = {}) {
+  constructor(container, camera, canvas, { margin = 14, gap = 6, onPick = null } = {}) {
     this.container = container;
     this.camera = camera;
     this.canvas = canvas;
     this.margin = margin;
     this.gap = gap;
+    this.onPick = onPick;
     this.items = [];
     this.enabled = true;
     this.selectedId = null;
+    this.vpW = 0;
+    this.vpH = 0;
 
     container.style.pointerEvents = 'none';
     this.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -210,6 +213,11 @@ export class Labels {
     container.appendChild(this.svg);
   }
 
+  setViewportSize(w, h) {
+    this.vpW = Math.max(0, Math.floor(w));
+    this.vpH = Math.max(0, Math.floor(h));
+  }
+
   clear() {
     for (const it of this.items) {
       it.el.remove();
@@ -218,9 +226,19 @@ export class Labels {
     this.items = [];
   }
 
-  add(object, text, { id = '', anchor = [0, 0, 0], note = '', isExt = false } = {}) {
-    const el = document.createElement('div');
+  add(object, text, { id = '', anchor = [0, 0, 0], note = '', isExt = false, interactive = true } = {}) {
+    const canPick = Boolean(interactive && id && typeof this.onPick === 'function' && !id.startsWith('s2p-'));
+    const el = document.createElement(canPick ? 'button' : 'div');
+    if (canPick) {
+      el.type = 'button';
+      el.setAttribute('aria-label', `${text}${note ? ` — ${note}` : ''}`);
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.onPick(id);
+      });
+    }
     el.className = isExt ? 'part-label is-ext' : 'part-label';
+    if (canPick) el.classList.add('is-clickable');
     const b = document.createElement('b');
     b.textContent = text;
     el.appendChild(b);
@@ -234,12 +252,19 @@ export class Labels {
       left: '0',
       top: '0',
       whiteSpace: 'nowrap',
+      visibility: 'hidden',
     });
 
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     line.setAttribute('class', 'leader-line');
     this.container.appendChild(el);
     this.svg.appendChild(line);
+
+    const w = el.offsetWidth || 104;
+    const h = el.offsetHeight || 28;
+    el.style.visibility = '';
+    el.style.display = 'none';
+    line.style.display = 'none';
 
     const item = {
       id,
@@ -251,12 +276,35 @@ export class Labels {
       focus: false,
       sx: 0,
       sy: 0,
-      w: 96,
-      h: 24,
+      w,
+      h,
       ly: 0,
+      _vis: false,
+      _x: -999,
+      _y: -999,
+      _align: '',
+      _d: '',
+      _focus: false,
     };
     this.items.push(item);
     return item;
+  }
+
+  measureAll() {
+    const prevStates = this.items.map((it) => it.el.style.display);
+    for (const it of this.items) {
+      it.el.style.visibility = 'hidden';
+      it.el.style.display = '';
+    }
+    for (const it of this.items) {
+      it.w = it.el.offsetWidth || it.w || 104;
+      it.h = it.el.offsetHeight || it.h || 28;
+    }
+    this.items.forEach((it, i) => {
+      it.el.style.display = prevStates[i];
+      it.el.style.visibility = '';
+      it._d = '';
+    });
   }
 
   setItemVisible(id, visible) {
@@ -264,7 +312,8 @@ export class Labels {
     for (const it of this.items) {
       if (it.id !== id) continue;
       it.hidden = hide;
-      if (hide) {
+      if (hide && it._vis) {
+        it._vis = false;
         it.el.style.display = 'none';
         it.line.style.display = 'none';
       }
@@ -275,8 +324,11 @@ export class Labels {
     this.enabled = Boolean(on);
     if (!this.enabled) {
       for (const it of this.items) {
-        it.el.style.display = 'none';
-        it.line.style.display = 'none';
+        if (it._vis) {
+          it._vis = false;
+          it.el.style.display = 'none';
+          it.line.style.display = 'none';
+        }
       }
     }
   }
@@ -289,18 +341,23 @@ export class Labels {
   }
 
   update() {
-    const r = this.canvas.getBoundingClientRect();
-    const isNarrow = r.width < 680 || !this.enabled;
-    if (isNarrow || r.width < 10 || r.height < 10) {
+    const rw = this.vpW || this.canvas.clientWidth || 0;
+    const rh = this.vpH || this.canvas.clientHeight || 0;
+    const isNarrow = rw < 680 || !this.enabled;
+    if (isNarrow || rw < 10 || rh < 10) {
       for (const it of this.items) {
-        it.el.style.display = 'none';
-        it.line.style.display = 'none';
+        if (it._vis) {
+          it._vis = false;
+          it.el.style.display = 'none';
+          it.line.style.display = 'none';
+        }
       }
       return;
     }
 
-    const mid = r.width / 2;
+    const mid = rw / 2;
     const shown = [];
+    // Pass 1: pure projection reads (zero DOM writes interleaved!)
     for (const it of this.items) {
       let ancestorVisible = true;
       for (let p = it.object; p; p = p.parent) {
@@ -310,27 +367,24 @@ export class Labels {
         }
       }
       if (it.hidden || !ancestorVisible) {
-        it.el.style.display = 'none';
-        it.line.style.display = 'none';
+        it._nextVis = false;
         continue;
       }
       _v.copy(it.anchor);
       it.object.localToWorld(_v);
       _v.project(this.camera);
       const visible = _v.z < 1 && _v.z > -1 && Math.abs(_v.x) < 1.02 && Math.abs(_v.y) < 1.02;
-      it.el.style.display = visible ? '' : 'none';
-      it.line.style.display = visible ? '' : 'none';
+      it._nextVis = visible;
       if (!visible) continue;
-      it.sx = (_v.x * 0.5 + 0.5) * r.width;
-      it.sy = (-_v.y * 0.5 + 0.5) * r.height;
-      it.w = it.el.offsetWidth || 96;
-      it.h = it.el.offsetHeight || 24;
+      it.sx = (_v.x * 0.5 + 0.5) * rw;
+      it.sy = (-_v.y * 0.5 + 0.5) * rh;
       shown.push(it);
     }
 
     // Reserve top & bottom safe margins so labels never collide with stage HUD chips
     const topSafe = 54;
     const botSafe = 48;
+    const writes = [];
     for (const left of [true, false]) {
       const col = shown.filter((it) => (it.sx < mid) === left).sort((a, b) => a.sy - b.sy);
       let y = topSafe;
@@ -338,18 +392,50 @@ export class Labels {
         it.ly = Math.max(it.sy - it.h / 2, y);
         y = it.ly + it.h + this.gap;
       }
-      const over = y - this.gap - (r.height - botSafe);
+      const over = y - this.gap - (rh - botSafe);
       if (over > 0) {
         for (const it of col) it.ly = Math.max(topSafe, it.ly - over);
       }
       for (const it of col) {
-        const x = left ? this.margin : r.width - this.margin - it.w;
-        it.el.style.transform = `translate(${x.toFixed(1)}px, ${it.ly.toFixed(1)}px)`;
-        it.el.style.textAlign = left ? 'left' : 'right';
+        const x = left ? this.margin : rw - this.margin - it.w;
+        const align = left ? 'left' : 'right';
         const ex = left ? x + it.w + 4 : x - 4;
         const ey = it.ly + it.h / 2;
         const bend = left ? ex + 14 : ex - 14;
-        it.line.setAttribute('d', `M${ex.toFixed(1)},${ey.toFixed(1)} L${bend.toFixed(1)},${ey.toFixed(1)} L${it.sx.toFixed(1)},${it.sy.toFixed(1)}`);
+        const d = `M${ex.toFixed(1)},${ey.toFixed(1)} L${bend.toFixed(1)},${ey.toFixed(1)} L${it.sx.toFixed(1)},${it.sy.toFixed(1)}`;
+        writes.push({ it, x, y: it.ly, align, d });
+      }
+    }
+
+    // Pass 2: batched dirty-checked DOM/SVG writes
+    for (const it of this.items) {
+      if (!it._nextVis && it._vis) {
+        it._vis = false;
+        it.el.style.display = 'none';
+        it.line.style.display = 'none';
+      }
+    }
+    for (const { it, x, y, align, d } of writes) {
+      if (!it._vis) {
+        it._vis = true;
+        it.el.style.display = '';
+        it.line.style.display = '';
+      }
+      if (Math.abs(x - it._x) >= 0.25 || Math.abs(y - it._y) >= 0.25) {
+        it._x = x;
+        it._y = y;
+        it.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      }
+      if (it._align !== align) {
+        it._align = align;
+        it.el.style.textAlign = align;
+      }
+      if (it._d !== d) {
+        it._d = d;
+        it.line.setAttribute('d', d);
+      }
+      if (it._focus !== it.focus) {
+        it._focus = it.focus;
         it.el.classList.toggle('focus', it.focus);
         it.line.classList.toggle('focus', it.focus);
       }
@@ -375,6 +461,7 @@ export class Picker {
     this.downPos = null;
 
     this._onMove = (e) => {
+      if (e.pointerType === 'touch' || this.downPos !== null) return;
       const p = this._pick(e);
       if (p !== this.hot) {
         this._highlight(this.hot, false);
@@ -395,10 +482,14 @@ export class Picker {
       const p = this._pick(e);
       if (this.onPick) this.onPick(p);
     };
+    this._onCancel = () => {
+      this.downPos = null;
+    };
 
     canvas.addEventListener('pointermove', this._onMove);
     canvas.addEventListener('pointerdown', this._onDown);
     canvas.addEventListener('pointerup', this._onUp);
+    canvas.addEventListener('pointercancel', this._onCancel);
   }
 
   setParts(parts) {
@@ -466,5 +557,6 @@ export class Picker {
     this.canvas.removeEventListener('pointermove', this._onMove);
     this.canvas.removeEventListener('pointerdown', this._onDown);
     this.canvas.removeEventListener('pointerup', this._onUp);
+    this.canvas.removeEventListener('pointercancel', this._onCancel);
   }
 }
