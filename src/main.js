@@ -167,6 +167,26 @@ function getCameraForStation(station, camName = 'iso', explodeT = 0) {
   return applyPortraitFraming(cam, station, camName, ex);
 }
 
+function getTourCameraForStation(station, camName = 'iso', explodeT = 0) {
+  if ((station === 0 || station === 3 || station === 4) && camName === 'iso') {
+    const ex = Math.max(0, Math.min(1, Number(explodeT) || 0));
+    const raw = Math.max(0, Math.min(1, ex / (2 / 3)));
+    const e = raw * raw * (3 - 2 * raw);
+    const lerpArr = (a, b) => a.map((v, i) => v + (b[i] - v) * e);
+    const base = station === 0
+      ? { pos: [3.85, 2.35, 5.55], target: [-0.25, -0.48, 0] }
+      : { pos: [2.85, 2.05, 4.35], target: [0, -0.35, 0.10] };
+    const exp = { pos: [10.4, 4.9, 8.6], target: [0, -0.32, 0.35] };
+    return applyPortraitFraming(
+      { pos: lerpArr(base.pos, exp.pos), target: lerpArr(base.target, exp.target), up: [0, 1, 0] },
+      station,
+      camName,
+      ex
+    );
+  }
+  return getCameraForStation(station, camName, explodeT);
+}
+
 const state = createInitialState();
 applyAllowlistedDeepLinks(state);
 const stateStack = new SessionStateStack();
@@ -2609,10 +2629,10 @@ function syncTourChoreography(curSec, { force = false } = {}) {
             effectiveCam,
             state.pres.explode
           )
-        : getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
+        : getTourCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
       engine.flyTo(camTarget.pos, camTarget.target, force ? 420 : 680, camTarget.up || [0, 1, 0]);
     } else if (state.pres.explode !== prevExplode && !tourUserOrbited && !engine.camAnim) {
-      const camTarget = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
+      const camTarget = getTourCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
       engine.camera.position.set(camTarget.pos[0], camTarget.pos[1], camTarget.pos[2]);
       engine.controls.target.set(camTarget.target[0], camTarget.target[1], camTarget.target[2]);
     }
@@ -2661,7 +2681,7 @@ function syncTourChoreography(curSec, { force = false } = {}) {
     if (Math.abs(state.pres.explode - prevExp) > 0.0005 && !tourUserOrbited) {
       if (Math.abs(state.pres.explode - (tourLastLerpExplode ?? -1)) > 0.004) {
         tourLastLerpExplode = state.pres.explode;
-        const camT = getCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
+        const camT = getTourCameraForStation(state.station, state.pres.camPreset, state.pres.explode);
         if (engine.camAnim) {
           engine.camAnim.toPos.set(camT.pos[0], camT.pos[1], camT.pos[2]);
           engine.camAnim.toTarget.set(camT.target[0], camT.target[1], camT.target[2]);

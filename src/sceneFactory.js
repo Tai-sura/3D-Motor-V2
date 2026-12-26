@@ -1748,7 +1748,7 @@ export class EmSceneEngine {
       });
 
     // 1. HOUSING (finned cast-iron frame, feet, terminal box)
-    const housing = makePart('housing', { shell: true, stage: 0, explode: [0, 2.05, 0] });
+    const housing = makePart('housing', { shell: true, stage: 0, explode: [0, 2.25, 0] });
     const housingMat = mkCastMat(0x28405a);
     housing.add(
       makeMesh(

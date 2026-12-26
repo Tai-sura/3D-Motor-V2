@@ -21,6 +21,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [3.85, 2.35, 5.55], target: [-0.25, -0.48, 0] },
         apply: (s) => {
           s.station = 0;
           s.sci.machineBuild = 'practical';
@@ -38,10 +39,10 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         tZh: 2.88,
         tEn: 4.08,
         lerpDur: 3.4,
-        subZh: '以可拆解工業級摩打作核心，半剖透視內部磁路、繞組與換向結構。',
+        subZh: '以可拆解工業級摩打作核心，半剖分階展開內部磁路、繞組與換向結構。',
         subEn: 'Starting with a cutaway industrial motor, opening up the core, coils, and commutator.',
-        badgeZh: '🔧 半剖＋微拆解：透視內部結構',
-        badgeEn: '🔧 Cutaway & Explode: Inspect Internals',
+        badgeZh: '🔧 半剖＋分階拆解：透視內部結構',
+        badgeEn: '🔧 Cutaway & Staged Explode: Inspect Internals',
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
@@ -50,13 +51,12 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
           s.pres.showLabels = true;
         },
         lerp: (s, u) => {
-          s.pres.explode = 0.45 * u;
+          s.pres.explode = 0.90 * u;
         },
       },
       {
         tZh: 8.5,
         tEn: 10.46,
-        lerpDur: 2.8,
         subZh: '順序掌握：電生磁 (I→B) → 磁生力 (F) → 磁生電 (ε) → 高壓輸電網。',
         subEn: 'Causal chain: Electromagnetism (I→B) → Force (F) → Induction (ε) → HV Grid.',
         badgeZh: '⚡ 電生磁 → 磁生力 → 磁生電 → 高壓輸電',
@@ -64,12 +64,11 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 'armatureCoils',
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [9.2, 4.35, 7.6], target: [0, -0.32, 0.55] },
         apply: (s) => {
           s.pres.viewMode = 'cutaway';
           s.pres.showLabels = true;
-        },
-        lerp: (s, u) => {
-          s.pres.explode = 0.45 - 0.3 * u;
+          s.pres.explode = 0.90;
         },
       },
     ],
@@ -146,6 +145,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [2.85, 2.25, 4.25], target: [0.05, -0.34, 0] },
         apply: (s) => {
           s.station = 1;
           s.sci.s1Mode = 'solenoid';
@@ -168,7 +168,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '👍 Curl Right Fingers with I → Thumb Points N',
         spotlight: null,
         highlight2D: false,
-        cam: 'iso',
         apply: (s) => {
           s.sci.s1SoftIron = false;
         },
@@ -182,7 +181,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '🧲 Soft-Iron Core Inserted: Flux Concentrates & B Jumps',
         spotlight: 's1IronCore',
         highlight2D: false,
-        cam: 'iso',
         apply: (s) => {
           s.sci.s1SoftIron = true;
         },
@@ -202,6 +200,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'front',
+        camOverride: { pos: [0, 0.24, 4.85], target: [0, -0.06, 0] },
         apply: (s) => {
           s.station = 2;
           s.sci.s2Mode = 'wire';
@@ -224,7 +223,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '⊗ Current Into Page: Catapult & Force Flip Down',
         spotlight: null,
         highlight2D: false,
-        cam: 'front',
         apply: (s) => {
           s.sci.s2Current = -4.0;
         },
@@ -238,7 +236,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '🏹 Catapult Field: Dense Pushes Toward B = 0 Null',
         spotlight: null,
         highlight2D: false,
-        cam: 'front',
         apply: (s) => {
           s.sci.s2Current = 4.0;
           s.sci.s2FieldB = 0.5;
@@ -253,7 +250,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '🔄 Reverse Bipolar B (N↔S Swap) → Force Flips',
         spotlight: null,
         highlight2D: false,
-        cam: 'front',
         apply: (s) => {
           s.sci.s2FieldB = -0.5;
           s.sci.s2Current = 4.0;
@@ -274,6 +270,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: true,
         cam: 'top-proof',
+        camOverride: { pos: [1.52, 4.15, 2.95], target: [0.0, -0.26, -0.08] },
         apply: (s) => {
           s.station = 2;
           s.sci.s2Mode = 'parallel';
@@ -295,11 +292,10 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         tEn: 6.4,
         subZh: '② 切到弗萊明左手：B₁(↑) 配上 I₂(⊙) ⇒ 導線 2 受力 F₂ 向左拉！',
         subEn: '② Fleming Left-Hand: B₁(↑) + I₂(⊙) ⇒ Wire 2 feels F₂ pulling LEFT!',
-        badgeZh: '② 弗萊明左手：B₁(⊗) + I₂(↑) ⇒ F₂ 向左拉',
+        badgeZh: '② 弗萊明左手：B₁(↑) + I₂(⊙) ⇒ F₂ 向左拉',
         badgeEn: '② L-Hand Rule: B₁(↑) + I₂(⊙) ⇒ F₂ Pulls LEFT',
         spotlight: null,
         highlight2D: true,
-        cam: 'top-proof',
         apply: (s) => {
           s.sci.s2ParallelView = 'causal';
           s.sci.s2ParallelStep = 2;
@@ -316,7 +312,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '🧲 Same-Direction I: Mutual Attraction (F₁ = F₂)',
         spotlight: null,
         highlight2D: false,
-        cam: 'top-proof',
         apply: (s) => {
           s.sci.s2ParallelView = 'causal';
           s.sci.s2ParallelStep = 3;
@@ -333,7 +328,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '⚡ Opposite I: B₁ Fixed, I₂ Flips → Repel',
         spotlight: null,
         highlight2D: true,
-        cam: 'top-proof',
         apply: (s) => {
           s.sci.s2ParallelView = 'causal';
           s.sci.s2ParallelStep = 3;
@@ -356,6 +350,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [2.85, 3.35, 3.95], target: [0, -0.36, 0] },
         apply: (s) => {
           s.station = 2;
           s.sci.s2Mode = 'charge';
@@ -377,7 +372,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '🌀 Tilting 90° → 30° Oblique: 3D Helix Forms',
         spotlight: null,
         highlight2D: false,
-        cam: 'iso',
         apply: () => {},
         lerp: (s, u) => {
           s.sci.s2AngleDeg = Number((90 - 60 * u).toFixed(1));
@@ -392,7 +386,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '📐 Circular v⊥ + Drift v∥ = 3D Helical Path',
         spotlight: null,
         highlight2D: false,
-        cam: 'iso',
         apply: (s) => {
           s.sci.s2AngleDeg = 30;
         },
@@ -412,6 +405,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [2.70, 1.95, 4.15], target: [0, -0.38, 0.12] },
         apply: (s) => {
           s.station = 3;
           s.sci.machineBuild = 'simple';
@@ -440,7 +434,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '👐 Dual Fleming Left: Up/Down Force Couple',
         spotlight: 'armatureCoils',
         highlight2D: false,
-        cam: 'iso',
         apply: (s) => {
           s.sci.simpleTurns = 1;
           s.pres.handMode = 'both';
@@ -456,6 +449,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 'armatureCoils',
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [2.45, 1.72, 3.75], target: [0, -0.44, 0.08] },
         apply: (s) => {
           s.sci.simpleTurns = 4;
         },
@@ -475,6 +469,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [2.70, 1.95, 4.15], target: [0, -0.38, 0.12] },
         apply: (s) => {
           s.station = 3;
           s.sci.machineBuild = 'simple';
@@ -503,6 +498,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 'commutatorRig',
         highlight2D: false,
         cam: 'comm',
+        camOverride: { pos: [1.75, 1.00, 2.72], target: [0, -0.28, 0.60] },
         apply: (s) => {
           s.sci.thetaRad = Math.PI / 2;
           s.pres.paused = true;
@@ -518,7 +514,6 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '💨 Inertia Crosses Gap → Split Rings Swap Current',
         spotlight: 'commutatorRig',
         highlight2D: false,
-        cam: 'comm',
         apply: (s) => {
           s.pres.paused = true;
         },
@@ -536,6 +531,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [2.70, 1.95, 4.15], target: [0, -0.38, 0.12] },
         apply: (s) => {
           s.sci.thetaRad = (112 * Math.PI) / 180;
           s.pres.paused = false;
@@ -583,6 +579,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 'statorPoles',
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [6.8, 3.25, 5.8], target: [0.0, -0.35, -0.10] },
         apply: (s) => {
           s.pres.explode = 1.0;
         },
@@ -597,6 +594,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 'rotorCore',
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [4.6, 2.35, 4.35], target: [0.0, -0.30, 0.0] },
         apply: (s) => {
           s.pres.explode = 1.0;
         },
@@ -611,6 +609,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 'armatureCoils',
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [3.95, 2.05, 6.25], target: [0.0, -0.28, 2.45] },
         apply: (s) => {
           s.pres.explode = 1.0;
         },
@@ -625,6 +624,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 'commutatorRig',
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [3.25, 1.55, 6.15], target: [0.0, -0.25, 3.45] },
         apply: (s) => {
           s.pres.explode = 1.0;
         },
@@ -644,6 +644,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [3.15, 1.95, 4.95], target: [0.22, -0.68, 0.35] },
         apply: (s) => {
           s.station = 4;
           s.sci.machineBuild = 'simple';
@@ -669,6 +670,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: true,
         cam: 'front',
+        camOverride: { pos: [0.12, 0.22, 5.55], target: [0.12, -0.52, 0] },
         apply: (s) => {
           s.sci.thetaRad = 0;
           s.pres.paused = true;
@@ -684,6 +686,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: true,
         cam: 'iso',
+        camOverride: { pos: [3.15, 1.95, 4.95], target: [0.22, -0.68, 0.35] },
         apply: (s) => {
           s.pres.paused = false;
         },
@@ -703,6 +706,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: false,
         cam: 'iso',
+        camOverride: { pos: [2.95, 1.72, 4.80], target: [0.22, -0.78, 0.45] },
         apply: (s) => {
           s.station = 4;
           s.sci.machineBuild = 'simple';
@@ -726,7 +730,8 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         badgeEn: '🔁 Split-Ring Commutator → Pulsating DC',
         spotlight: 'commutatorRig',
         highlight2D: true,
-        cam: 'iso',
+        cam: 'comm',
+        camOverride: { pos: [1.85, 1.05, 2.85], target: [0.0, -0.24, 0.62] },
         apply: (s) => {
           s.sci.genRingType = 'commutator';
           s.sci.genLoadConnected = false;
@@ -742,7 +747,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: 's4Bulb',
         highlight2D: false,
         cam: 'iso',
-        camOverride: { pos: [2.85, 1.65, 4.65], target: [0.22, -0.88, 0.45] },
+        camOverride: { pos: [2.95, 1.72, 4.80], target: [0.22, -0.78, 0.45] },
         apply: (s) => {
           s.sci.genRingType = 'commutator';
           s.sci.genLoadConnected = true;
@@ -763,7 +768,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         spotlight: null,
         highlight2D: true,
         cam: 'iso',
-        camOverride: { pos: [3.35, 1.85, 5.45], target: [0, -0.95, 0.25] },
+        camOverride: { pos: [4.35, 2.55, 7.15], target: [0.0, -0.95, 0.35] },
         apply: (s) => {
           s.station = 5;
           s.sci.s5Laminated = false;
@@ -775,7 +780,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
           s.sci.txSoftIron = true;
           s.sci.txDcTransient = 0;
           s.pres.s5PlotTab = 'loss';
-          s.pres.explode = 0.25;
+          s.pres.explode = 0.60;
           s.pres.paused = false;
           s.pres.viewingBack = false;
         },

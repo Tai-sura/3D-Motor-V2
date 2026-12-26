@@ -885,6 +885,23 @@ def verify_tour_choreography(browser, errors, report):
     cs0 = page.evaluate("() => window.__sim.getTourCueState()")
     assert cs0["markerCount"] >= 2, f"Expected >=2 cue markers on ch00, got {cs0}"
 
+    # ch00: explode 0 -> 0.90 (zero overlaps) and stays 0.90 on Beat 2 (no retraction overlap)
+    page.wait_for_function(
+        "() => { const ts = window.__sim.getTourState(); return ts.step === 0 && ts.duration > 3 && (ts.src || '').includes('ch00.mp3'); }",
+        timeout=15000,
+    )
+    if page.evaluate("() => window.__sim.getTourState().audioState === 'PLAYING'"):
+        page.click("#btnTourPlay")
+        page.wait_for_function("() => window.__sim.getTourState().audioState === 'PAUSED'", timeout=5000)
+    for ch0_t in (6.5, 12.0):
+        page.evaluate(f"() => window.__sim.seekTourSec({ch0_t})")
+        page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().explode - 0.9) < 0.03", timeout=10000)
+        page.wait_for_timeout(160)
+        exp0 = page.evaluate("() => window.__sim.getState().pres.explode")
+        ov0 = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
+        assert exp0 >= 0.88, f"ch00 at {ch0_t}s expected explode >= 0.88, got {exp0}"
+        assert len(ov0["overlaps"]) == 0, f"ch00 at {ch0_t}s has overlaps: {ov0['overlaps']}"
+
     # ch01 (TC-01): viewingBack flips true on auto paper-back, stays false when user orbited from front
     _wait_tour_chapter_loaded(page, 1, "ch01")
     page.evaluate("() => window.__sim.seekTourSec(13.0)")
@@ -940,6 +957,15 @@ def verify_tour_choreography(browser, errors, report):
     s3_2 = page.evaluate("() => window.__sim.getState().sci")
     assert s3_2["s2FieldB"] < 0, f"ch03 15.0s expected s2FieldB < 0: {s3_2}"
 
+    # ch04: top-down badge parity & top-proof preset inheritance
+    _wait_tour_chapter_loaded(page, 4, "ch04")
+    page.evaluate("() => window.__sim.seekTourSec(6.5)")
+    page.wait_for_timeout(220)
+    cs4_1 = page.evaluate("() => window.__sim.getTourCueState()")
+    st4_1 = page.evaluate("() => window.__sim.getState().pres")
+    assert st4_1["camPreset"] == "top-proof", f"ch04 6.5s camPreset mismatch: {st4_1}"
+    assert "B₁(↑) + I₂(⊙)" in cs4_1["cueBadgeText"], f"ch04 6.5s badge mismatch: {cs4_1}"
+
     # ch05: charge pitch angle 90 -> 30
     _wait_tour_chapter_loaded(page, 5, "ch05")
     page.evaluate("() => window.__sim.seekTourSec(1.0)")
@@ -984,33 +1010,42 @@ def verify_tour_choreography(browser, errors, report):
     page.wait_for_timeout(120)
     assert page.evaluate("() => window.__sim.getTourCueState().userOrbited") is True, "User orbit did not set userOrbited flag"
 
-    # ch08: explode 0->1 + sequential part spotlighting
+    # ch08: explode 0->1 (zero overlaps) + sequential part spotlighting & follow-focus camera shift
     _wait_tour_chapter_loaded(page, 8, "ch08")
     page.evaluate("() => window.__sim.seekTourSec(0.2)")
     page.wait_for_timeout(120)
     assert page.evaluate("() => window.__sim.getState().pres.explode") < 0.2
     page.evaluate("() => window.__sim.seekTourSec(6.0)")
-    page.wait_for_timeout(180)
+    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().explode - 1.0) < 0.02", timeout=10000)
+    page.wait_for_timeout(850)
     assert abs(page.evaluate("() => window.__sim.getState().pres.explode") - 1.0) < 0.01
     assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "statorPoles"
+    ov8 = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
+    assert len(ov8["overlaps"]) == 0, f"ch08 exploded overlaps: {ov8['overlaps']}"
+    cam8_1 = page.evaluate("() => window.__sim.getSceneMetrics().cameraPosY")
     page.evaluate("() => window.__sim.seekTourSec(9.5)")
     page.wait_for_timeout(160)
     assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "rotorCore"
     page.evaluate("() => window.__sim.seekTourSec(13.5)")
-    page.wait_for_timeout(650)
+    page.wait_for_timeout(850)
     assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "armatureCoils"
+    cam8_3 = page.evaluate("() => window.__sim.getSceneMetrics().cameraPosY")
+    assert abs(cam8_1 - cam8_3) > 0.8, f"ch08 follow-focus cameraPosY did not shift between statorPoles and armatureCoils: {cam8_1} vs {cam8_3}"
     _check_cue_badge_no_overlap(page, "desk_ch08")
     page.screenshot(path=str(OUT_DIR / "choreo_ch08_spotlight.png"))
 
-    # ch10: slip open -> commutator -> load bulb ON + spotlight
+    # ch10: slip open -> commutator close-up -> load bulb ON + spotlight
     _wait_tour_chapter_loaded(page, 10, "ch10")
     page.evaluate("() => window.__sim.seekTourSec(1.0)")
     page.wait_for_timeout(120)
     s10_0 = page.evaluate("() => window.__sim.getState().sci")
     assert s10_0["genRingType"] == "slip" and s10_0["genLoadConnected"] is False
     page.evaluate("() => window.__sim.seekTourSec(4.5)")
-    page.wait_for_timeout(160)
-    assert page.evaluate("() => window.__sim.getState().sci.genRingType") == "commutator"
+    page.wait_for_timeout(200)
+    s10_1 = page.evaluate("() => window.__sim.getState()")
+    assert s10_1["sci"]["genRingType"] == "commutator"
+    assert s10_1["pres"]["camPreset"] == "comm", f"ch10 4.5s expected comm preset: {s10_1['pres']}"
+    assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "commutatorRig"
     assert page.evaluate("() => window.__sim.getTourCueState().highlight2D") is True
     page.evaluate("() => window.__sim.seekTourSec(10.0)")
     page.wait_for_timeout(180)
@@ -1018,12 +1053,17 @@ def verify_tour_choreography(browser, errors, report):
     assert s10_2["genLoadConnected"] is True
     assert page.evaluate("() => window.__sim.getTourCueState().spotlight") == "s4Bulb"
 
-    # ch11: solid -> laminated -> 10->100 kV + 2D highlight
+    # ch11: 60% zero-overlap explode + solid -> laminated -> 10->100 kV + 2D highlight
     _wait_tour_chapter_loaded(page, 11, "ch11")
     page.evaluate("() => window.__sim.seekTourSec(1.0)")
-    page.wait_for_timeout(140)
-    s11_0 = page.evaluate("() => window.__sim.getState().sci")
+    page.wait_for_function("() => Math.abs(window.__sim.getSceneMetrics().txExplode - 0.6) < 0.03", timeout=10000)
+    page.wait_for_timeout(160)
+    s11_0_full = page.evaluate("() => window.__sim.getState()")
+    s11_0 = s11_0_full["sci"]
+    ov11 = page.evaluate("() => window.__sim.auditExplodeOverlaps()")
     assert s11_0["s5Laminated"] is False and s11_0["s5VoltageKv"] == 10
+    assert s11_0_full["pres"]["explode"] >= 0.58, f"ch11 expected explode >= 0.58: {s11_0_full['pres']}"
+    assert len(ov11["overlaps"]) == 0, f"ch11 exploded overlaps: {ov11['overlaps']}"
     page.evaluate("() => window.__sim.seekTourSec(5.0)")
     page.wait_for_timeout(180)
     assert page.evaluate("() => window.__sim.getState().sci.s5Laminated") is True
