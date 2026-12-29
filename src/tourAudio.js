@@ -109,7 +109,7 @@ export class TourAudioMaster {
   async _fetchBlobUrl(src, signal) {
     if (this.blobCache.has(src)) return this.blobCache.get(src);
     if (this.inflightFetches.has(src)) return this.inflightFetches.get(src);
-    const p = fetch(src, { signal, cache: 'force-cache' })
+    const p = fetch(src, { signal, cache: 'default' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.blob();

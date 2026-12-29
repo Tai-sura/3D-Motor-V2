@@ -2,7 +2,7 @@
 // 12-part motor inspector cards, P1-P8 teaching presets, 18 POE quiz questions,
 // and Scheme A v2 12-chapter MiniMax voice-guided tour scripts.
 
-import { TOUR_AUDIO_TRACKS } from './tourManifest.js';
+import { TOUR_AUDIO_TRACKS } from './tourManifest.js?v=20261229b';
 
 export const STATIONS = [
   { id: 0, code: 'S0', zh: '總覽因果', en: 'Overview', tag: 'core' },

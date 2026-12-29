@@ -288,7 +288,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         },
       },
       {
-        tZh: 7.05,
+        tZh: 6.85,
         tEn: 6.4,
         subZh: '② 切到弗林明左手定則：B₁(↑) 配上 I₂(⊙) ⇒ 導線 2 受力 F₂ 向左拉！',
         subEn: '② Fleming Left-Hand: B₁(↑) + I₂(⊙) ⇒ Wire 2 feels F₂ pulling LEFT!',
@@ -304,7 +304,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         },
       },
       {
-        tZh: 11.40,
+        tZh: 11.08,
         tEn: 10.8,
         subZh: '③ 同向通電：兩線同時受力指向對方 → 互相吸引（F₁ = F₂）。',
         subEn: '③ Same-direction currents pull inward toward each other (F₁ = F₂).',
@@ -320,7 +320,7 @@ export const TOUR_CHOREOGRAPHY = Object.freeze({
         },
       },
       {
-        tZh: 15.50,
+        tZh: 15.18,
         tEn: 13.8,
         subZh: '反向通電：B₁ 方向不變、只係 I₂ 反轉 → F₂ 即刻反轉向外相斥！',
         subEn: 'Opposite currents: B₁ stays fixed while I₂ flips → wires repel!',

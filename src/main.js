@@ -21,8 +21,8 @@ import {
   formatSigFigs,
   formatAutoPrefix,
 } from './emPhysics.js';
-import { EmSceneEngine } from './sceneFactory.js';
-import { renderCrossSection2D, renderGraph2D, syncCanvas2DSize } from './plots2d.js';
+import { EmSceneEngine } from './sceneFactory.js?v=20261229b';
+import { renderCrossSection2D, renderGraph2D, syncCanvas2DSize } from './plots2d.js?v=20261229b';
 import {
   createInitialState,
   saveLang,
@@ -40,9 +40,9 @@ import {
   TOUR_CHAPTERS,
   QUIZ_QUESTIONS,
   STUDY_CONTENT,
-} from './i18nData.js';
-import { TourAudioMaster, AUDIO_STATES } from './tourAudio.js';
-import { TOUR_CHOREOGRAPHY, evaluateTourCue } from './tourChoreography.js';
+} from './i18nData.js?v=20261229b';
+import { TourAudioMaster, AUDIO_STATES } from './tourAudio.js?v=20261229b';
+import { TOUR_CHOREOGRAPHY, evaluateTourCue } from './tourChoreography.js?v=20261229b';
 
 // Camera presets per station
 const CAM_PRESETS = {
