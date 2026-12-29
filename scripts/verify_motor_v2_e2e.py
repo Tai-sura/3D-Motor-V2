@@ -988,13 +988,13 @@ def verify_tour_choreography(browser, errors, report):
     page.evaluate("() => window.__sim.seekTourSec(1.0)")
     page.wait_for_timeout(200)
     assert page.evaluate("() => window.__sim.getSceneMetrics().s2ParallelIArrowsVisible") is True, "ch04 Step 1 expected I1/I2 arrows visible"
-    page.evaluate("() => window.__sim.seekTourSec(6.5)")
+    page.evaluate("() => window.__sim.seekTourSec(8.0)")
     page.wait_for_timeout(220)
     assert page.evaluate("() => window.__sim.getSceneMetrics().s2ParallelIArrowsVisible") is True, "ch04 Step 2 expected I1/I2 arrows visible"
     cs4_1 = page.evaluate("() => window.__sim.getTourCueState()")
     st4_1 = page.evaluate("() => window.__sim.getState().pres")
-    assert st4_1["camPreset"] == "top-proof", f"ch04 6.5s camPreset mismatch: {st4_1}"
-    assert "B₁(↑) + I₂(⊙)" in cs4_1["cueBadgeText"], f"ch04 6.5s badge mismatch: {cs4_1}"
+    assert st4_1["camPreset"] == "top-proof", f"ch04 8.0s camPreset mismatch: {st4_1}"
+    assert "B₁(↑) + I₂(⊙)" in cs4_1["cueBadgeText"], f"ch04 8.0s badge mismatch: {cs4_1}"
 
     # ch05: charge pitch angle 90 -> 30
     _wait_tour_chapter_loaded(page, 5, "ch05")
@@ -2016,7 +2016,7 @@ def verify_s2_parallel_pedagogy(browser, errors, report):
     assert m1["s2ParallelBAtTargetVisible"] is True, f"Step 1 B1 arrow should be visible: {m1}"
     assert m1["s2ParallelF1Visible"] is False and m1["s2ParallelF2Visible"] is False, f"Step 1 should hide F arrows: {m1}"
     s1_labels = page.inner_text("#labelsOverlay")
-    assert "B₁" in s1_labels and "右手定則" in s1_labels, f"Expected S2 parallel 3D labels on Step 1, got: {s1_labels!r}"
+    assert "B₁" in s1_labels and "右手握拳定則" in s1_labels, f"Expected S2 parallel 3D labels on Step 1, got: {s1_labels!r}"
     page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_step1_b1.png"))
 
     # Step 2: Fleming Left-Hand ONLY + F2 ONLY (thumb leftward = -1)
@@ -2026,6 +2026,8 @@ def verify_s2_parallel_pedagogy(browser, errors, report):
     m2 = page.evaluate("() => window.__sim.getSceneMetrics()")
     assert m2["s2ParallelF1Visible"] is False and m2["s2ParallelF2Visible"] is True, f"Step 2 should show only F2: {m2}"
     assert m2["s2ParallelLeftThumbDirX"] == -1, f"Step 2 attract thumbX expected -1: {m2}"
+    s2_labels = page.inner_text("#labelsOverlay")
+    assert "弗林明左手" in s2_labels, f"Expected S2 parallel 3D label on Step 2, got: {s2_labels!r}"
     page.screenshot(path=str(OUT_DIR / "qa_s2_parallel_step2_f2.png"))
 
     # Step 3: Attract (both hands, both F arrows, zero arrow overlap)
@@ -2089,7 +2091,7 @@ def verify_s2_parallel_pedagogy(browser, errors, report):
     page.evaluate("() => window.__sim.setTourStep(4, { autoPlay: false })")
     page.wait_for_function("() => { const ts = window.__sim.getTourState(); return ts.step === 4 && ts.duration > 3 && (ts.src || '').includes('ch04.mp3'); }", timeout=15000)
     ch4_states = []
-    for t_sec, exp_step, exp_same in [(1.0, 1, True), (6.5, 2, True), (11.0, 3, True), (14.5, 3, False)]:
+    for t_sec, exp_step, exp_same in [(1.0, 1, True), (8.0, 2, True), (12.5, 3, True), (16.2, 3, False)]:
         page.evaluate(f"() => window.__sim.seekTourSec({t_sec})")
         page.wait_for_timeout(280)
         st = page.evaluate("() => ({ step: window.__sim.getState().sci.s2ParallelStep, same: window.__sim.getState().sci.s2SameDir, cam: window.__sim.getState().pres.camPreset })")

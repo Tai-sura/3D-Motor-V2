@@ -3680,7 +3680,7 @@ export class EmSceneEngine {
     if (hasSrc && (step === 1 || step === 3)) {
       this.labels.add(
         srcObj,
-        zh ? `① 導線 ${srcWire} · 右手定則` : `① Wire ${srcWire} · R-Hand Grip`,
+        zh ? `① 導線 ${srcWire} · 右手握拳定則` : `① Wire ${srcWire} · R-Hand Grip`,
         {
           id: 's2p-src',
           anchor: [0, 0.85, 0],
@@ -3706,7 +3706,7 @@ export class EmSceneEngine {
       const iSub = targetWire === 1 ? '₁' : '₂';
       this.labels.add(
         tgtObj,
-        zh ? `② 導線 ${targetWire} · 弗萊明左手` : `② Wire ${targetWire} · L-Hand Rule`,
+        zh ? `② 導線 ${targetWire} · 弗林明左手` : `② Wire ${targetWire} · L-Hand Rule`,
         {
           id: 's2p-tgt',
           anchor: [outSign * 0.34, 0.44, 0.36],

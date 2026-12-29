@@ -70,9 +70,9 @@ export const TOUR_AUDIO_TRACKS = Object.freeze(
   "ch04": {
     "zh": {
       "src": "./assets/audio/tour_zh/ch04.mp3",
-      "durationSec": 16.34,
+      "durationSec": 17.41,
       "lufs": -20.94,
-      "bytes": 262316
+      "bytes": 279596
     },
     "en": {
       "src": "./assets/audio/tour_en/ch04.mp3",
@@ -98,9 +98,9 @@ export const TOUR_AUDIO_TRACKS = Object.freeze(
   "ch06": {
     "zh": {
       "src": "./assets/audio/tour_zh/ch06.mp3",
-      "durationSec": 15.82,
-      "lufs": -20.97,
-      "bytes": 254252
+      "durationSec": 15.91,
+      "lufs": -20.95,
+      "bytes": 255404
     },
     "en": {
       "src": "./assets/audio/tour_en/ch06.mp3",
@@ -140,9 +140,9 @@ export const TOUR_AUDIO_TRACKS = Object.freeze(
   "ch09": {
     "zh": {
       "src": "./assets/audio/tour_zh/ch09.mp3",
-      "durationSec": 18.44,
-      "lufs": -20.94,
-      "bytes": 296108
+      "durationSec": 18.73,
+      "lufs": -20.95,
+      "bytes": 300716
     },
     "en": {
       "src": "./assets/audio/tour_en/ch09.mp3",

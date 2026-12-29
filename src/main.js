@@ -829,7 +829,7 @@ function renderStudyDrawer() {
     condText = zh ? '開路：感生電動勢 ε 存在，但 I_ind = 0、楞次阻力 = 0。' : 'Open circuit: ε present, I_ind = 0, Lenz drag = 0.';
   } else if (state.station === 5) {
     if (state.sci.txSourceType === 'dc') {
-      condText = zh ? '⚠ D.C. 直流輸入：穩定態 ΔΦ/Δt = 0 ⇒ Vₛ = 0 V；僅開關瞬間出現短暫感生脈衝！' : '⚠ D.C. input: steady ΔΦ/Δt = 0 ⇒ Vₛ = 0 V; only switch make/break induces a brief pulse.';
+      condText = zh ? '⚠ D.C. 直流輸入：接通後 ΔΦ/Δt = 0 ⇒ 副電壓 0 V；僅開關瞬間出現短暫感生脈衝！' : '⚠ D.C. input: steady ΔΦ/Δt = 0 ⇒ Vₛ = 0 V; only switch make/break induces a brief pulse.';
       condWarn = true;
     } else if (state.sci.txLoadConnected === false) {
       condText = zh ? '副線圈開路空載：Vₛ 存在，但 Iₛ = 0、Iₚ ≈ 0（無功率輸出）。' : 'Secondary open: Vₛ remains, while Iₛ = 0 and Iₚ ≈ 0 (zero output power).';
@@ -1820,7 +1820,7 @@ function renderStationControls() {
       // 4-way Fleming Left-Hand comparison mode (bidirectional sync with bottom Hand toggle)
       grp.appendChild(
         mkSegGroup(
-          zh ? '弗萊明左手示範' : 'Fleming Left-Hand',
+          zh ? '弗林明左手示範' : 'Fleming Left-Hand',
           [
             { value: 'none', label: t('handNone') },
             { value: 'left', label: t('handLeft') },
@@ -2449,12 +2449,12 @@ function updateTelemetry() {
           : `Wire ${srcWire} carries I${bSub} = 0, so B${bSub} = 0.`;
       } else if (step === 1) {
         banner = zh
-          ? `① 右手握拳：I${bSub} 沿導線 ${srcWire} → 穿過導線 ${targetWire} 的磁場 B${bSub} 方向為${bDirZh}。`
+          ? `① 右手握拳定則：I${bSub} 沿導線 ${srcWire} → 穿過導線 ${targetWire} 的磁場 B${bSub} 方向為${bDirZh}。`
           : `① Right-Hand Grip: I${bSub} on Wire ${srcWire} makes B${bSub} at Wire ${targetWire} point ${bDirEn}.`;
         bCls = 'status-swap';
       } else if (step === 2 && snap.interaction !== 'zero') {
         banner = zh
-          ? `② 弗萊明左手（俯視）：食指 B${bSub}（${bZSign < 0 ? '↑ / −Z' : '↓ / +Z'}）＋中指 I${iSub}（${sTgt > 0 ? '⊙ / +Y' : '⊗ / −Y'}）⇒ 拇指 F${iSub} ${fWordZh}。`
+          ? `② 弗林明左手定則（俯視）：食指 B${bSub}（${bZSign < 0 ? '↑ / −Z' : '↓ / +Z'}）＋中指 I${iSub}（${sTgt > 0 ? '⊙ / +Y' : '⊗ / −Y'}）⇒ 拇指 F${iSub} ${fWordZh}。`
           : `② Fleming Left-Hand (top-down): B${bSub} (${bZSign < 0 ? '↑ / −Z' : '↓ / +Z'}) + I${iSub} (${sTgt > 0 ? '⊙ / +Y' : '⊗ / −Y'}) ⇒ thumb F${iSub} ${fWordEn}.`;
         bCls = '';
       } else if (snap.unequalCurrents && !mask.F) {

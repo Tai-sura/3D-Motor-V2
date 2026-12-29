@@ -27,6 +27,10 @@ const BANNED_STRINGS = [
   '眾服',
   '誰值',
   '嘅源',
+  // Unified HKDSE terminology guards
+  '弗萊明',
+  '穩態',
+  '穩定態',
 ];
 
 function collectDefaultFiles() {

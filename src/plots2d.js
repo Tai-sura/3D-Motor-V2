@@ -2258,7 +2258,7 @@ export function renderGraph2D(canvas, state) {
       const summary = sourceType === 'dc'
         ? (transient > 0.01
             ? (zh ? `開關瞬態脈衝 Vₛ ≈ ${formatSigFigs(tx.Vs, 3)} V` : `Transient spike Vₛ ≈ ${formatSigFigs(tx.Vs, 3)} V`)
-            : (zh ? 'D.C. 穩定態：ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V' : 'Steady D.C.: ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V'))
+            : (zh ? 'D.C. 直流電：ΔΦ/Δt = 0 ⇒ 副電壓 0.00 V' : 'Steady D.C.: ΔΦ/Δt = 0 ⇒ Vₛ = 0.00 V'))
         : (zh
             ? `Vₚ ${formatSigFigs(tx.Vp, 3)}V → Vₛ ${formatSigFigs(tx.Vs, 3)}V · ${s.txLoadConnected === false ? '開路 η=N/A' : `η=${formatSigFigs(tx.efficiency * 100, 3)}%`}`
             : `Vₚ ${formatSigFigs(tx.Vp, 3)}V → Vₛ ${formatSigFigs(tx.Vs, 3)}V · ${s.txLoadConnected === false ? 'Open η=N/A' : `η=${formatSigFigs(tx.efficiency * 100, 3)}%`}`);
@@ -2292,7 +2292,7 @@ export function renderGraph2D(canvas, state) {
       ctx.textAlign = 'left';
       ctx.fillText(
         sourceType === 'dc'
-          ? (zh ? '渦流損耗（D.C. 穩定態 = 0 W）' : 'Eddy Loss (D.C. steady = 0 W)')
+          ? (zh ? '渦流損耗（D.C. 直流電 = 0 W）' : 'Eddy Loss (D.C. steady = 0 W)')
           : narrow
             ? (zh ? '渦流基準（獨立 100 W）' : 'Eddy Ref (100 W scale)')
             : (zh ? '渦流對比（獨立 100 W 基準，N=20 疊層）' : 'Eddy Ref (independent 100 W scale, N=20)'),
